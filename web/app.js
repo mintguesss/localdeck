@@ -155,11 +155,10 @@ function update() {
 const SKELETON = {
   overview: () => html`<div class="stack">
     <div class="grid g-hero">
-      <section class="glass card" id="vramHero"></section>
+      <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
       <section class="glass card"><h2>${t('scheduler')}<span class="spacer"></span><span id="modePill"></span></h2><div id="schedBox"></div></section>
     </div>
     <section class="glass card" id="tilesBox"></section>
-    <section class="glass card"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></section>
     <div class="grid g-2">
       <section class="glass card"><h2>${t('services')}</h2><div class="list" id="svcList"></div></section>
       <section class="glass card"><h2>${t('alerts')}</h2><div class="list" id="alertList"></div></section>
@@ -167,10 +166,9 @@ const SKELETON = {
   services: () => html`<div class="grid g-cards" id="svcCards"></div>`,
   gpu: () => html`<div class="stack">
     <div class="grid g-hero">
-      <section class="glass card" id="vramHero"></section>
+      <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
       <section class="glass card"><h2>${t('scheduler')}<span class="spacer"></span><label class="row small"><span>${t('mode_enforce')}</span><span class="switch"><input type="checkbox" id="enforceSw"><i></i></span></label></h2><div id="schedBox"></div></section>
     </div>
-    <section class="glass card"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></section>
     <div class="grid g-2">
       <section class="glass card"><h2>${t('workloads')}</h2><div class="scroll-x" id="wlBox"></div></section>
       <section class="glass card"><h2>${t('per_process')}</h2><div class="scroll-x" id="procBox"></div></section>
@@ -245,16 +243,28 @@ function vramHero() {
     <div class="legend">${parts.map((x) => html`<span><i class="sw" style="background:${seriesColor(x.id === '_other' ? '' : x.id)}"></i>${svcName(x.id)} <b class="num">${gb(x.mb)}</b></span>`)}${sys > 64 ? html`<span><i class="sw" style="background:var(--s-other);opacity:.5"></i>system <b class="num">${gb(sys)}</b></span>` : ''}</div>`);
 }
 
+// Priority ladder: who holds VRAM now vs. what each may need at peak, highest priority first.
+function ladder() {
+  const total = S.st?.gpu?.totalMB; if (!total) return '';
+  const rows = S.cfg.services.filter((s) => s.gpu).sort((a, b) => b.gpu.priority - a.gpu.priority);
+  return html`<div class="mt small muted">${t('workloads')}</div><div class="ladder">${rows.map((s) => {
+    const used = S.st.statuses?.[s.id]?.vramMB || 0; const c = seriesColor(s.id);
+    return html`<div class="rung"><span class="prio num">${s.gpu.priority}</span><span class="nm ellipsis">${s.name || s.id}</span>
+      <span class="track"><i class="peak" style="width:${(s.gpu.peakMB / total * 100).toFixed(1)}%;color:${c}"></i><i class="cur" style="width:${(used / total * 100).toFixed(1)}%;background:${c}"></i></span>
+      <span class="num small">${gb(used)}<span class="faint"> / ${gb(s.gpu.peakMB)}</span></span></div>`;
+  })}</div>`;
+}
 function schedBox() {
   const el = $('#schedBox'); const sc = S.st?.scheduler; if (!el) return;
   const mp = $('#modePill'); if (mp && sc) set(mp, pill(sc.enforce ? 'good' : 'idle', sc.enforce ? t('mode_enforce') : t('mode_advise')));
   if (!sc || !sc.ok) return set(el, html`<div class="muted">${sc?.reason || '–'}</div>`);
   const demands = sc.demands || [];
   const actions = (S.gpu?.log || []).slice(0, 4);
-  set(el, html`<div class="tiles">
-      <div class="tile"><div class="k">${t('free_mb')}</div><div class="v num">${gb(Math.max(0, sc.free))}</div></div>
-      <div class="tile"><div class="k">${t('needed')}</div><div class="v num">${gb(sc.needed)}</div></div>
-      <div class="tile"><div class="k">${t('deficit')}</div><div class="v num">${sc.deficit > 0 ? gb(sc.deficit) : '0'}</div></div></div>
+  set(el, html`<div class="stats3">
+      <div><div class="k">${t('free_mb')}</div><div class="v num">${gb(Math.max(0, sc.free))}</div></div>
+      <div><div class="k">${t('needed')}</div><div class="v num">${gb(sc.needed)}</div></div>
+      <div><div class="k">${t('deficit')}</div><div class="v num">${sc.deficit > 0 ? gb(sc.deficit) : '0'}</div></div></div>
+    ${ladder()}
     <div class="mt small muted">${t('demands')}</div>
     <div class="list">${demands.length ? demands.map((d) => html`<div class="it"><i class="sw" style="background:${seriesColor(d.owner)}"></i><div class="grow ellipsis">${svcName(d.owner)} <span class="faint">${d.reason}</span></div><span class="num">${gb(d.mb)}</span></div>`) : html`<div class="it faint">${t('none')}</div>`}</div>
     ${Object.keys(S.gpu?.preempted || {}).length ? html`<div class="mt small">${pill('warning', `${t('preempted')}: ${Object.keys(S.gpu.preempted).map(svcName).join(', ')}`)}</div>` : ''}
@@ -300,7 +310,11 @@ function history() {
   const areas = ids.map((id, k) => {
     const top = h.map((p, i) => `${x(p.t).toFixed(1)},${y(stacks[i][k][1]).toFixed(1)}`);
     const bot = h.map((p, i) => `${x(p.t).toFixed(1)},${y(stacks[i][k][0]).toFixed(1)}`).reverse();
-    return `<path d="M${top.join('L')}L${bot.join('L')}Z" fill="${seriesColor(id === '_other' ? '' : id)}" fill-opacity="${id === '_other' ? 0.45 : 0.75}" stroke="var(--surface)" stroke-width="1.5" stroke-linejoin="round"/>`;
+    const c = seriesColor(id === '_other' ? '' : id); const a = id === '_other' ? 0.5 : 1;
+    // glassy fill: stronger at the top edge, fading down; a crisp 1.5px edge carries the series colour
+    return `<linearGradient id="hg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity="${0.62 * a}"/><stop offset="1" stop-color="${c}" stop-opacity="${0.22 * a}"/></linearGradient>`
+      + `<path d="M${top.join('L')}L${bot.join('L')}Z" fill="url(#hg${k})" stroke="rgba(4,8,18,.55)" stroke-width="1" stroke-linejoin="round"/>`
+      + `<path d="M${top.join('L')}" fill="none" stroke="${c}" stroke-opacity="${a}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }).join('');
   const totalLine = `<path class="total-line" d="M${h.map((p) => `${x(p.t).toFixed(1)},${y(p.used).toFixed(1)}`).join('L')}"/>`;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(total * f)}" y2="${y(total * f)}"/><text class="axis-text" x="${L - 6}" y="${y(total * f) + 4}" text-anchor="end">${(total * f / 1024).toFixed(0)}G</text>`).join('');
