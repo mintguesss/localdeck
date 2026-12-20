@@ -24,9 +24,15 @@ $config = Join-Path $root 'config.local.json'
 
 function Say($m) { Write-Host "[localdeck] $m" }
 
+# Stopping the task ends the PowerShell wrapper but not its node child, so end that too.
+function Stop-LocalDeck {
+  Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'localdeck\.js"?\s+serve' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
 if ($Uninstall) {
   if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Stop-LocalDeck
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     Say "removed scheduled task $TaskName"
   } else { Say "no scheduled task $TaskName" }
@@ -36,7 +42,7 @@ if ($Uninstall) {
 
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 if (-not $node) { throw 'Node.js 20+ is required (https://nodejs.org).' }
-$ver = [int]((& $node -p 'process.versions.node.split(".")[0]'))
+$ver = [int](((& $node --version) -replace '^v', '').Split('.')[0])
 if ($ver -lt 20) { throw "Node.js 20+ is required; found $ver." }
 
 Push-Location $root
@@ -66,7 +72,7 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAM
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 
 if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-  Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  Stop-LocalDeck
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
 }
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description 'LocalDeck dashboard (starts at logon)' | Out-Null

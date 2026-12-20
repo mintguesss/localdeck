@@ -35,6 +35,12 @@ export function activeWindows(windows, now = new Date()) {
 
 // sessions: [{ course_id, started_at, ended_at|duration_s }]
 // Returns windows for slots seen at least `minCount` times in the last `days` days.
+// A recording someone forgot to stop should not stretch the window: use the 75th percentile end.
+function typicalEnd(slot) {
+  const e = [...slot.ends].sort((a, b) => a - b);
+  return Math.max(slot.startMin + 30, e[Math.min(e.length - 1, Math.floor(e.length * 0.75))]);
+}
+
 export function inferWindows(sessions, { now = new Date(), days = 120, minCount = 3, roundMin = 30, forService = 'nobook', label = (k) => k } = {}) {
   const since = now.getTime() - days * 86400000;
   const slots = new Map();
@@ -45,13 +51,23 @@ export function inferWindows(sessions, { now = new Date(), days = 120, minCount 
     const dur = s.duration_s ?? ((Date.parse(s.ended_at) - t) / 1000);
     if (!Number.isFinite(dur) || dur < 15 * 60) continue; // ignore short test recordings
     const key = `${s.course_id || 'session'}|${d.getDay()}|${startMin}`;
-    const slot = slots.get(key) || { course: s.course_id || 'session', day: d.getDay(), startMin, count: 0, maxEndMin: 0, last: 0 };
+    const slot = slots.get(key) || { course: s.course_id || 'session', day: d.getDay(), startMin, count: 0, maxEndMin: 0, ends: [], last: 0 };
     slot.count++; slot.last = Math.max(slot.last, t);
-    slot.maxEndMin = Math.max(slot.maxEndMin, startMin + Math.ceil((d.getMinutes() % roundMin + dur / 60) / roundMin) * roundMin);
+    const endMin = startMin + Math.ceil((d.getMinutes() % roundMin + dur / 60) / roundMin) * roundMin;
+    slot.maxEndMin = Math.max(slot.maxEndMin, endMin); slot.ends.push(endMin);
     slots.set(key, slot);
   }
-  return [...slots.values()].filter((s) => s.count >= minCount).sort((a, b) => a.day - b.day || a.startMin - b.startMin).map((s) => ({
-    for: forService, days: [DAY_NAMES[s.day]], start: hhmm(s.startMin), end: hhmm(Math.min(s.maxEndMin, 1439)),
+  // The same class drifts a little between weeks (09:00 one week, 09:30 the next): merge
+  // overlapping or touching slots of one course on one day before counting.
+  const merged = [];
+  for (const x of [...slots.values()].sort((a, b) => a.course.localeCompare(b.course) || a.day - b.day || a.startMin - b.startMin)) {
+    const prev = merged.at(-1);
+    if (prev && prev.course === x.course && prev.day === x.day && x.startMin <= prev.maxEndMin) {
+      prev.count += x.count; prev.maxEndMin = Math.max(prev.maxEndMin, x.maxEndMin); prev.ends.push(...x.ends); prev.last = Math.max(prev.last, x.last);
+    } else merged.push({ ...x, ends: [...x.ends] });
+  }
+  return merged.filter((s) => s.count >= minCount).sort((a, b) => a.day - b.day || a.startMin - b.startMin).map((s) => ({
+    for: forService, days: [DAY_NAMES[s.day]], start: hhmm(s.startMin), end: hhmm(Math.min(typicalEnd(s), 1439)),
     label: label(s.course), seen: s.count, lastSeen: new Date(s.last).toISOString(), leadMin: 10,
   }));
 }

@@ -140,3 +140,20 @@ test('config merge and validation', () => {
   const e = validate(c);
   assert.ok(e.length >= 2);
 });
+
+test('inferWindows merges a class that drifts between neighbouring slots', async () => {
+  const now = new Date('2026-12-20T12:00:00');
+  const mk = (month, d, h, m) => ({ course_id: 'net', started_at: new Date(2026, month, d, h, m).toISOString(), duration_s: 6000 });
+  // Tuesdays: two weeks around 14:05, two weeks around 15:02
+  const w = inferWindows([mk(10, 24, 15, 2), mk(11, 1, 14, 5), mk(11, 8, 14, 5), mk(11, 15, 15, 2)], { now, minCount: 3 });
+  assert.equal(w.length, 1);
+  assert.equal(w[0].start, '14:00');
+  assert.equal(w[0].seen, 4);
+});
+
+test('inferWindows ignores a forgotten long recording when picking the end', () => {
+  const now = new Date('2026-12-20T12:00:00');
+  const mk = (d, dur) => ({ course_id: 'mis', started_at: new Date(2026, 10, d, 13, 20).toISOString(), duration_s: dur });
+  const w = inferWindows([mk(2, 6600), mk(9, 6600), mk(16, 6600), mk(23, 6600), mk(30, 4 * 3600)], { now, minCount: 3 });
+  assert.equal(w[0].end, '15:30'); // 13:20 + 110 min, rounded up; the 4 h outlier would give 17:30
+});
