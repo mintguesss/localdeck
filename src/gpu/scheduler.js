@@ -157,8 +157,11 @@ export class GpuScheduler {
     const t = this.now().getTime();
     const outstanding = [...this.leases.values()].filter((l) => l.state === 'granted' && !l.owner && t - l.grantedAt < 90000).reduce((a, l) => a + l.mb, 0);
     const workloads = this.workloads(ctx.services, ctx.statuses);
-    const d = decideLease({ totalMB: gpu.totalMB, usedMB: gpu.usedMB, safetyMB: this.settings.safetyMB, outstandingMB: outstanding, workloads, request: { client, mb, priority: prio, owner } });
-    if (d.decision === 'wait') { this.record({ type: 'lease-wait', client, mb, shortMB: d.shortMB }); return { ...d, retryAfterSec: 15 }; }
+    // An owner that already holds memory (e.g. the model is still loaded) only needs the difference.
+    const held = owner ? (workloads.find((w) => w.id === owner)?.usageMB || 0) : 0;
+    const need = Math.max(0, mb - held);
+    const d = decideLease({ totalMB: gpu.totalMB, usedMB: gpu.usedMB, safetyMB: this.settings.safetyMB, outstandingMB: outstanding, workloads, request: { client, mb: need, priority: prio, owner } });
+    if (d.decision === 'wait') { this.record({ type: 'lease-wait', client, mb, shortMB: d.shortMB }); return { ...d, reason: `short ~${d.shortMB} MB that lower-priority work cannot free`, retryAfterSec: 15 }; }
     for (const a of d.actions) { const s = ctx.services.find((x) => x.id === a.id); if (this.settings.enforce) await this.run(a, s); }
     const id = `L${Date.now().toString(36)}${(++leaseSeq).toString(36)}`;
     const lease = { id, client: String(client).slice(0, 60), mb, priority: prio, owner: owner || null, state: 'granted', grantedAt: t, expiresAt: t + ttlSec * 1000 };

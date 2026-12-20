@@ -1,1 +1,243 @@
-export function createAssistant() { return null; }
+// Chat assistant over LocalDeck's own state.
+// Providers: Anthropic (official SDK, optional dependency), any OpenAI-compatible
+// /chat/completions endpoint, or a local Ollama model (which takes a VRAM lease first).
+// The model can read state and logs; it can only *propose* actions — the UI asks the
+// person to confirm before anything is started or stopped.
+
+const ACTIONS = ['start', 'stop', 'restart', 'autostart-on', 'autostart-off', 'unload-ollama'];
+
+const SYSTEM = `You are the assistant inside LocalDeck, a dashboard for the services, side projects and GPU on one person's machine.
+Answer from the tools, not from guesses: read state before you say what is running, how much VRAM is used, or why something is down.
+You cannot start, stop or change anything yourself. When an action would help, call propose_action; the dashboard shows the person a button and they decide.
+The GPU is shared by priority (higher wins). Never suggest stopping a higher-priority service to make room for a lower one.
+Keep replies short and concrete: numbers with units, service names as shown. Reply in the language the person writes in.`;
+
+const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
+
+export const TOOLS = [
+  { name: 'get_overview', description: 'Current machine state: GPU totals and per-service VRAM, every service with up/down, ports, health and autostart, CPU, RAM, disks and open alerts.', input_schema: obj({}) },
+  { name: 'get_service', description: 'Full detail for one service: config (ports, startup backend, GPU priority and peak) plus live status.', input_schema: obj({ id: { type: 'string', description: 'Service id, e.g. "nobook"' } }) },
+  { name: 'tail_log', description: 'Last lines of a service log file.', input_schema: obj({ id: { type: 'string' }, lines: { type: 'integer', description: '1-300' } }) },
+  { name: 'get_gpu', description: 'VRAM scheduler: free/needed memory, reserved time windows, active leases, preempted services, recent scheduler actions and a one-hour usage summary.', input_schema: obj({}) },
+  { name: 'list_projects', description: 'Projects on disk with size by category (venv, node_modules, models, data, git...) and git status.', input_schema: obj({}) },
+  { name: 'get_maintenance', description: 'Upkeep findings: cleanable folders, git reminders, port/exposure rule checks, SERVERS.md drift, free ports.', input_schema: obj({}) },
+  {
+    name: 'propose_action',
+    description: 'Suggest an action for the person to confirm in the dashboard. Nothing runs until they click it.',
+    input_schema: obj({ service: { type: 'string' }, action: { type: 'string', enum: ACTIONS }, why: { type: 'string', description: 'One sentence the person will read' } }),
+  },
+];
+
+const clip = (v, n = 12000) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > n ? `${s.slice(0, n)}…(truncated)` : s; };
+const MB = (b) => (b == null ? null : Math.round(b / 1048576));
+
+export function makeToolRunner(hub) {
+  const proposals = [];
+  const svcView = (s) => {
+    const st = hub.state.statuses?.[s.id] || {};
+    return { id: s.id, name: s.name || s.id, up: st.up, ports: s.ports, healthOk: st.health?.ok, vramMB: st.vramMB, memMB: st.memMB, autostart: st.autostart, gpuPriority: s.gpu?.priority, optional: Boolean(s.optional) };
+  };
+  const run = async (name, input = {}) => {
+    switch (name) {
+      case 'get_overview': {
+        const st = hub.state;
+        return { at: st.at, gpu: st.gpu, unclaimedVramMB: st.unclaimedVramMB, services: hub.services.map(svcView), cpuPct: st.cpuPct, mem: st.mem, disks: st.disks, alerts: st.alerts, ollamaLoaded: st.ollama };
+      }
+      case 'get_service': {
+        const s = hub.service(input.id);
+        if (!s) return { error: `unknown service ${input.id}; known: ${hub.services.map((x) => x.id).join(', ')}` };
+        const { auth, token, ...safe } = s; // never hand secrets to a model
+        return { config: safe, status: hub.state.statuses?.[s.id] || null };
+      }
+      case 'tail_log': {
+        const s = hub.service(input.id); if (!s) return { error: `unknown service ${input.id}` };
+        const r = hub.tailLog(s.id, Math.max(1, Math.min(300, Number(input.lines) || 80)));
+        return r.ok ? { file: r.path, text: clip(r.lines.join('\n'), 10000) } : { error: r.message };
+      }
+      case 'get_gpu': {
+        const used = hub.history.map((x) => x.used);
+        return {
+          scheduler: hub.scheduler.last, leases: [...hub.scheduler.leases.values()], preempted: Object.fromEntries(hub.scheduler.preempted),
+          windows: hub.config.gpu.windows, activeWindows: hub.state.activeWindows, enforce: hub.config.gpu.enforce, recentActions: hub.scheduler.log.slice(-15),
+          lastHour: used.length ? { minMB: Math.min(...used), maxMB: Math.max(...used), points: used.length } : null,
+        };
+      }
+      case 'list_projects':
+        return hub.projects.map((p) => ({
+          name: p.name, path: p.path, group: p.group || null,
+          sizeMB: MB(p.size?.total), byKindMB: p.size ? Object.fromEntries(Object.entries(p.size.totals).map(([k, v]) => [k, MB(v)])) : null,
+          git: p.git?.isRepo ? { branch: p.git.branch, changed: p.git.changed, untracked: p.git.untracked, ahead: p.git.ahead, behind: p.git.behind, lastCommitAt: p.git.lastCommitAt } : null,
+        }));
+      case 'get_maintenance':
+        return hub.maintenance();
+      case 'propose_action': {
+        const s = hub.service(input.service);
+        if (!s) return { error: `unknown service ${input.service}` };
+        if (!ACTIONS.includes(input.action)) return { error: `action must be one of ${ACTIONS.join(', ')}` };
+        if (s.self && ['stop', 'restart'].includes(input.action)) return { error: 'LocalDeck cannot stop itself from here' };
+        proposals.push({ service: s.id, action: input.action, why: String(input.why || '').slice(0, 300) });
+        return { ok: true, note: 'Shown to the person as a button; not run yet.' };
+      }
+      default: return { error: `unknown tool ${name}` };
+    }
+  };
+  return { run, proposals };
+}
+
+// ---------------------------------------------------------------- providers
+
+async function loadAnthropicSdk() {
+  try { return (await import('@anthropic-ai/sdk')).default; } catch { return null; }
+}
+
+function anthropicProvider(cfg, Anthropic) {
+  const keyEnv = cfg.apiKeyEnv || 'ANTHROPIC_API_KEY';
+  // The zero-arg client resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile.
+  const client = keyEnv !== 'ANTHROPIC_API_KEY' && process.env[keyEnv] ? new Anthropic({ apiKey: process.env[keyEnv] }) : new Anthropic();
+  const model = cfg.model || 'claude-opus-5-5';
+  const tools = TOOLS.map((t) => ({ ...t, strict: true }));
+  return {
+    name: 'anthropic', model,
+    async chat(history, runner, maxSteps) {
+      const messages = history.map((m) => ({ role: m.role, content: m.content }));
+      const steps = [];
+      for (let i = 0; i < maxSteps; i++) {
+        let res;
+        try {
+          res = await client.beta.messages.create({
+            model, max_tokens: 16000, system: SYSTEM, tools, messages,
+            thinking: { type: 'adaptive' }, output_config: { effort: cfg.effort || 'medium' },
+            ...(cfg.fallbacks === false ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
+          });
+        } catch (e) {
+          if (e instanceof Anthropic.AuthenticationError) throw new Error('Anthropic: not signed in (run `ant auth login` or set ANTHROPIC_API_KEY)');
+          if (e instanceof Anthropic.RateLimitError) throw new Error('Anthropic: rate limited, try again shortly');
+          if (e instanceof Anthropic.APIError) throw new Error(`Anthropic API ${e.status}: ${e.message}`);
+          throw e;
+        }
+        const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+        if (res.stop_reason === 'refusal') return { reply: text || 'The model declined this request.', steps };
+        if (res.stop_reason === 'max_tokens') return { reply: `${text}\n…(cut off)`, steps };
+        messages.push({ role: 'assistant', content: res.content }); // keep thinking and tool_use blocks unchanged
+        if (res.stop_reason === 'pause_turn') continue;
+        const calls = res.content.filter((b) => b.type === 'tool_use');
+        if (res.stop_reason !== 'tool_use' || !calls.length) return { reply: text, steps };
+        const results = [];
+        for (const c of calls) {
+          steps.push({ tool: c.name });
+          let out; try { out = await runner.run(c.name, c.input); } catch (e) { out = { error: e.message }; }
+          results.push({ type: 'tool_result', tool_use_id: c.id, content: clip(out), ...(out?.error ? { is_error: true } : {}) });
+        }
+        messages.push({ role: 'user', content: results }); // all results of one turn in one message
+      }
+      return { reply: 'Stopped after too many tool steps.', steps };
+    },
+  };
+}
+
+const fnTools = () => TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+const parseArgs = (a) => { if (a && typeof a === 'object') return a; try { return JSON.parse(a || '{}'); } catch { return null; } };
+
+async function postJson(url, body, headers = {}, timeoutMs = 120000) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}: ${text.slice(0, 300)}`);
+  return JSON.parse(text);
+}
+
+async function runFunctionCalls(msg, runner, steps, toMessage) {
+  const out = [];
+  for (const c of msg.tool_calls) {
+    steps.push({ tool: c.function.name });
+    const args = parseArgs(c.function.arguments);
+    const res = args ? await runner.run(c.function.name, args).catch((e) => ({ error: e.message })) : { error: 'arguments were not valid JSON' };
+    out.push(toMessage(c, clip(res)));
+  }
+  return out;
+}
+
+function openaiProvider(cfg) {
+  const base = String(cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const key = process.env[cfg.apiKeyEnv || 'OPENAI_API_KEY'] || '';
+  return {
+    name: 'openai', model: cfg.model,
+    async chat(history, runner, maxSteps) {
+      const messages = [{ role: 'system', content: SYSTEM }, ...history];
+      const steps = [];
+      for (let i = 0; i < maxSteps; i++) {
+        const res = await postJson(`${base}/chat/completions`, { model: cfg.model, messages, tools: fnTools() }, key ? { authorization: `Bearer ${key}` } : {});
+        const msg = res.choices?.[0]?.message; if (!msg) throw new Error('empty response');
+        messages.push(msg);
+        if (!msg.tool_calls?.length) return { reply: msg.content || '', steps };
+        messages.push(...await runFunctionCalls(msg, runner, steps, (c, content) => ({ role: 'tool', tool_call_id: c.id, content })));
+      }
+      return { reply: 'Stopped after too many tool steps.', steps };
+    },
+  };
+}
+
+function ollamaProvider(cfg, hub) {
+  const base = String(cfg.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+  return {
+    name: 'ollama', model: cfg.model,
+    async chat(history, runner, maxSteps) {
+      // A local model needs VRAM: ask the scheduler like any other client would.
+      const ctx = { gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} };
+      const owner = hub.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id;
+      const lease = await hub.scheduler.requestLease({ client: 'localdeck-assistant', mb: cfg.vramMB || 4000, owner }, ctx);
+      if (lease.decision !== 'grant') return { reply: `The GPU is reserved right now (${lease.reason || 'higher-priority work'}). Try again later, or switch the assistant to a cloud provider.`, steps: [] };
+      try {
+        const messages = [{ role: 'system', content: SYSTEM }, ...history];
+        const steps = [];
+        for (let i = 0; i < maxSteps; i++) {
+          const res = await postJson(`${base}/api/chat`, { model: cfg.model, messages, tools: fnTools(), stream: false, keep_alive: '2m', think: false, options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
+          const msg = res.message; if (!msg) throw new Error('empty response from Ollama');
+          messages.push(msg);
+          if (!msg.tool_calls?.length) return { reply: msg.content || '', steps };
+          messages.push(...await runFunctionCalls(msg, runner, steps, (c, content) => ({ role: 'tool', tool_name: c.function.name, content })));
+        }
+        return { reply: 'Stopped after too many tool steps.', steps };
+      } finally {
+        hub.scheduler.releaseLease(lease.lease.id);
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------- factory
+
+export async function createAssistant({ config, hub, sdk = null }) {
+  const ai = config.ai || {};
+  const want = ai.provider || 'auto';
+  if (want === 'off' || want === 'none') return null;
+  const tryAnthropic = async () => { const A = sdk || await loadAnthropicSdk(); return A ? anthropicProvider(ai.anthropic || {}, A) : null; };
+  let provider = null;
+  if (want === 'anthropic') provider = await tryAnthropic();
+  else if (want === 'openai' && ai.openai?.model) provider = openaiProvider(ai.openai);
+  else if (want === 'ollama' && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub);
+  else if (want === 'auto') {
+    if (process.env[ai.anthropic?.apiKeyEnv || 'ANTHROPIC_API_KEY'] || process.env.ANTHROPIC_AUTH_TOKEN) provider = await tryAnthropic();
+    if (!provider && ai.openai?.model && process.env[ai.openai.apiKeyEnv || 'OPENAI_API_KEY']) provider = openaiProvider(ai.openai);
+    if (!provider && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub);
+  }
+  if (!provider) return null;
+  const maxSteps = Math.max(1, Math.min(12, ai.maxSteps || 6));
+  return {
+    info: () => ({ available: true, provider: provider.name, model: provider.model }),
+    async chat(messages) {
+      const history = messages
+        .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+        .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
+      while (history.length && history[0].role !== 'user') history.shift();
+      if (!history.length || history.at(-1).role !== 'user') return { reply: '', steps: [], proposals: [] };
+      const runner = makeToolRunner(hub);
+      try {
+        const r = await provider.chat(history, runner, maxSteps);
+        hub.audit?.({ actor: 'assistant', action: 'chat', provider: provider.name, tools: r.steps.map((s) => s.tool), proposals: runner.proposals.length });
+        return { ...r, proposals: runner.proposals };
+      } catch (e) {
+        return { reply: '', error: e.message, steps: [], proposals: runner.proposals };
+      }
+    },
+  };
+}

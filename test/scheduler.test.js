@@ -115,3 +115,13 @@ test('admission blocks a low-priority start while a higher one holds a reservati
   const a = s.admission(services[1], { totalMB: 12000, usedMB: 9000 }, statuses(false));
   assert.equal(a.ok, false);
 });
+
+test('runtime: a lease for an owner that already holds memory only needs the difference', async () => {
+  const { s } = makeScheduler();
+  const ctx = { gpu: { totalMB: 12000, usedMB: 9000 }, services, statuses: statuses() };
+  const r = await s.requestLease({ client: 'assistant', mb: 4000, owner: 'ollama' }, ctx); // 3000 already loaded
+  assert.equal(r.decision, 'grant');
+  const w = await s.requestLease({ client: 'big', mb: 6000, owner: 'ollama' }, { ...ctx, gpu: { totalMB: 12000, usedMB: 11000 } });
+  assert.equal(w.decision, 'wait');
+  assert.match(w.reason, /short/);
+});

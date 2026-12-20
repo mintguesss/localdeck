@@ -33,7 +33,7 @@ export const DEFAULTS = {
   notify: { channels: [], minLevel: 'warn' },
   ai: {
     provider: 'auto',
-    anthropic: { model: 'claude-sonnet-5-5', apiKeyEnv: 'ANTHROPIC_API_KEY' },
+    anthropic: { model: 'claude-opus-5-5', apiKeyEnv: 'ANTHROPIC_API_KEY', effort: 'medium', fallbacks: true },
     openai: { model: '', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' },
     ollama: { model: 'qwen3-vl:4b', baseUrl: 'http://127.0.0.1:11434', vramMB: 4000 },
     maxSteps: 6,

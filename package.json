@@ -26,5 +26,8 @@
     "mcp",
     "windows"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "optionalDependencies": {
+    "@anthropic-ai/sdk": "^1.23.0"
+  }
 }

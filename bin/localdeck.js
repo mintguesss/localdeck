@@ -31,7 +31,7 @@ async function serve(config, Hub) {
   const { createServer } = await import('../src/server/http.js');
   const { createAssistant } = await import('../src/ai/assistant.js');
   const hub = new Hub(config);
-  const assistant = createAssistant({ config, hub });
+  const assistant = await createAssistant({ config, hub });
   const server = createServer({ hub, config, assistant });
   await hub.start();
   server.listen(config.server.port, config.server.host, () => console.log(`LocalDeck on http://${config.server.host}:${config.server.port}  (config ${config.__file})`));

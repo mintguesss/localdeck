@@ -539,7 +539,7 @@ async function chatInit() {
     renderChat();
     const r = await api('/api/assistant', { method: 'POST', body: { messages: S.chat.filter((m) => !m.pending).map(({ role, content }) => ({ role, content })) } });
     S.chat.pop();
-    S.chat.push({ role: 'assistant', content: r.ok ? (r.data.reply || '') : `✕ ${r.data.error || r.status}`, tools: r.data.steps?.map((s) => s.tool) || [], proposals: r.data.proposals || [] });
+    S.chat.push({ role: 'assistant', content: r.ok && !r.data.error ? (r.data.reply || '') : `✕ ${r.data.error || r.status}`, tools: r.data.steps?.map((s) => s.tool) || [], proposals: r.data.proposals || [] });
     sessionStorage.setItem('ld-chat', JSON.stringify(S.chat.slice(-40)));
     renderChat();
   };

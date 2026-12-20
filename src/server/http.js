@@ -139,7 +139,7 @@ export function createServer({ hub, config, assistant, logger = console }) {
       if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/log$/))) return send(res, 200, hub.tailLog(m[1], Math.min(Number(url.searchParams.get('lines')) || 200, 2000)));
       if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/(start|stop|restart|autostart-on|autostart-off|unload-ollama)$/)) && req.method === 'POST') {
         const b = await body(req);
-        const r = await hub.act(m[1], m[2], { force: Boolean(b.force), actor: 'ui' });
+        const r = await hub.act(m[1], m[2], { force: Boolean(b.force), actor: req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui' });
         return send(res, r.blocked ? 409 : r.ok ? 200 : 500, r);
       }
       if (p === '/api/gpu/settings' && req.method === 'POST') {
