@@ -1,0 +1,92 @@
+{
+  "server": { "host": "127.0.0.1", "port": 8800 },
+  "ui": { "lang": "auto", "title": "LocalDeck" },
+  "projectRoots": ["C:\\code"],
+  "projects": [],
+  "services": [
+    {
+      "id": "transcriber",
+      "name": "Lecture transcriber",
+      "project": "C:\\code\\transcriber",
+      "ports": [8000],
+      "health": "http://127.0.0.1:8000/api/health",
+      "startup": { "type": "scheduled-task", "task": "transcriber" },
+      "log": "C:\\code\\transcriber\\server.log",
+      "match": ["C:\\code\\transcriber"],
+      "gpu": {
+        "priority": 100,
+        "peakMB": 8000,
+        "idleMB": 1500,
+        "preempt": "none",
+        "activeProbe": { "path": "active_sessions", "nonEmpty": true }
+      }
+    },
+    {
+      "id": "comfyui",
+      "name": "ComfyUI",
+      "project": "C:\\code\\ComfyUI",
+      "ports": [8188],
+      "health": "http://127.0.0.1:8188/",
+      "startup": { "type": "command", "argv": ["C:\\code\\ComfyUI\\venv\\Scripts\\python.exe", "main.py", "--port", "8188"], "cwd": "C:\\code\\ComfyUI" },
+      "match": ["C:\\code\\ComfyUI"],
+      "gpu": { "priority": 50, "peakMB": 6000, "idleMB": 2000, "preempt": "stop-service" }
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "ports": [11434],
+      "ollamaUrl": "http://127.0.0.1:11434",
+      "startup": { "type": "startup-folder", "file": "Ollama.lnk" },
+      "stopAlso": ["ollama app.exe"],
+      "match": ["\\Programs\\Ollama\\"],
+      "gpu": { "priority": 10, "peakMB": 9000, "idleMB": 0, "preempt": "ollama-unload" }
+    },
+    {
+      "id": "webapp",
+      "name": "Side project",
+      "project": "C:\\code\\webapp",
+      "ports": [3000],
+      "startup": { "type": "pm2", "name": "webapp" },
+      "match": ["C:\\code\\webapp"]
+    },
+    {
+      "id": "localdeck",
+      "name": "LocalDeck",
+      "ports": [8800],
+      "self": true,
+      "health": "http://127.0.0.1:8800/api/health",
+      "startup": { "type": "scheduled-task", "task": "LocalDeck" },
+      "match": ["localdeck"]
+    }
+  ],
+  "gpu": {
+    "enforce": true,
+    "safetyMB": 600,
+    "restoreAfterSec": 180,
+    "windows": [
+      { "for": "transcriber", "days": ["mon", "wed"], "start": "09:00", "end": "12:00", "leadMin": 10, "label": "Morning lectures" }
+    ]
+  },
+  "rules": {
+    "reservedHttpsPorts": { "443": "transcriber" },
+    "funnelAllowed": [443, 8443, 10000],
+    "serversMd": "",
+    "portSearchFrom": 8800
+  },
+  "notify": {
+    "minLevel": "warn",
+    "channels": [
+      { "type": "ntfy", "enabled": false, "url": "https://ntfy.sh", "topic": "pick-a-long-random-topic" },
+      { "type": "telegram", "enabled": false, "botTokenEnv": "TELEGRAM_BOT_TOKEN", "chatId": "123456789" },
+      { "type": "discord", "enabled": false, "urlEnv": "DISCORD_WEBHOOK_URL" },
+      { "type": "webhook", "enabled": false, "url": "http://127.0.0.1:9000/hook" }
+    ]
+  },
+  "ai": {
+    "provider": "auto",
+    "anthropic": { "model": "claude-opus-5-5", "effort": "medium" },
+    "openai": { "model": "", "baseUrl": "https://api.openai.com/v1", "apiKeyEnv": "OPENAI_API_KEY" },
+    "ollama": { "model": "qwen3-vl:4b", "baseUrl": "http://127.0.0.1:11434", "vramMB": 4000 }
+  },
+  "mcp": { "allowActions": false }
+}

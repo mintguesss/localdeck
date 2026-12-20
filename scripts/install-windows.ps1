@@ -1,0 +1,98 @@
+<#
+.SYNOPSIS
+  Install LocalDeck on Windows: config, autostart at logon, optional tailnet access.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+  powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Tailscale
+  powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Uninstall
+
+  -Tailscale publishes the dashboard to your own tailnet only (tailscale serve, never Funnel).
+  Nothing here needs administrator rights: the task runs as you, at logon.
+#>
+param(
+  [string]$TaskName = 'LocalDeck',
+  [switch]$Tailscale,
+  [switch]$NoStart,
+  [switch]$Uninstall
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$stateDir = Join-Path $root '.state'
+$log = Join-Path $stateDir 'autostart.log'
+$config = Join-Path $root 'config.local.json'
+
+function Say($m) { Write-Host "[localdeck] $m" }
+
+if ($Uninstall) {
+  if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    Say "removed scheduled task $TaskName"
+  } else { Say "no scheduled task $TaskName" }
+  Say 'config.local.json and .state were left in place. If you published it with tailscale serve, run: tailscale serve --https=<port> off'
+  return
+}
+
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $node) { throw 'Node.js 20+ is required (https://nodejs.org).' }
+$ver = [int]((& $node -p 'process.versions.node.split(".")[0]'))
+if ($ver -lt 20) { throw "Node.js 20+ is required; found $ver." }
+
+Push-Location $root
+try {
+  if (-not (Test-Path (Join-Path $root 'node_modules'))) {
+    Say 'installing optional packages (Anthropic SDK for the assistant)'
+    & npm install --omit=dev --no-fund --no-audit | Out-Null
+  }
+  if (-not (Test-Path $config)) {
+    Say 'writing config.local.json (edit it to describe your services)'
+    & $node bin\localdeck.js init --config $config
+  }
+  $cfg = Get-Content -Raw -Encoding UTF8 $config | ConvertFrom-Json
+  $port = if ($cfg.server -and $cfg.server.port) { [int]$cfg.server.port } else { 8800 }
+} finally { Pop-Location }
+
+New-Item -ItemType Directory -Force $stateDir | Out-Null
+
+# A hidden PowerShell loop keeps the server running and restarts it 30 s after any exit.
+$q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+$cmd = '& ' + (& $q $node) + ' bin\localdeck.js serve'
+$tpl = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Set-Location -LiteralPath __CWD__; function W($m){ $m | Out-File -LiteralPath __LOG__ -Append -Encoding utf8 }; while($true){ W (''==== '' + (Get-Date -Format s) + '' start''); try { & { __CMD__ } *>&1 | ForEach-Object { W ([string]$_) } } catch { W (''error: '' + $_) }; W ''exited; retry in 30 s''; Start-Sleep 30 }'
+$body = $tpl.Replace('__CWD__', (& $q $root)).Replace('__LOG__', (& $q $log)).Replace('__CMD__', $cmd)
+$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $enc"
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"; $trigger.Delay = 'PT30S'
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+
+if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+  Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+}
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description 'LocalDeck dashboard (starts at logon)' | Out-Null
+Say "scheduled task $TaskName registered (at logon + 30 s, log $log)"
+
+if (-not $NoStart) {
+  Start-ScheduledTask -TaskName $TaskName
+  $ok = $false
+  foreach ($i in 1..20) {
+    Start-Sleep 1
+    try { Invoke-RestMethod "http://127.0.0.1:$port/api/health" -TimeoutSec 2 | Out-Null; $ok = $true; break } catch { }
+  }
+  if ($ok) { Say "running on http://127.0.0.1:$port" } else { Say "not answering yet; see $log" }
+}
+
+if ($Tailscale) {
+  $ts = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
+  if (-not $ts) { $ts = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
+  if (-not (Test-Path $ts)) { throw 'tailscale not found' }
+  if ($port -eq 443) { throw 'refusing to take port 443; pick another server.port' }
+  $status = & $ts serve status 2>$null | Out-String
+  if ($status -match ":$port\b") { Say "tailscale serve already has :$port; leaving it alone" }
+  else {
+    & $ts serve --bg --https=$port "http://127.0.0.1:$port" | Out-Null
+    Say "published to your tailnet only: https://<this-machine>.<tailnet>.ts.net:$port (not Funnel)"
+  }
+}
+
+Say "login token: run 'node bin\localdeck.js token' in $root"
