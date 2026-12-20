@@ -164,10 +164,19 @@ export class Hub extends EventEmitter {
     this.suggestedWindows = inferWindows(Array.isArray(sessions) ? sessions : sessions.sessions || [], { forService: svc });
   }
 
+  projectsInUse() {
+    const out = new Set();
+    for (const s of this.services) {
+      const dir = s.project || s.cwd; if (!dir) continue;
+      if (this.state.statuses?.[s.id]?.up || s.startup?.type && s.startup.type !== 'none') out.add(path.resolve(dir).toLowerCase());
+    }
+    return out;
+  }
+
   maintenance() {
     return {
       findings: projectFindings(this.projects, { idleDays: this.config.maintenance.idleDays }),
-      cleanup: cleanupCandidates(this.projects, { idleDays: this.config.maintenance.idleDays }),
+      cleanup: cleanupCandidates(this.projects, { idleDays: this.config.maintenance.idleDays, inUse: this.projectsInUse() }),
       exposure: this.state.exposure || [], drift: this.state.drift || [], freePorts: this.state.freePorts || [],
     };
   }

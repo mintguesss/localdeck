@@ -21,11 +21,13 @@ export function projectFindings(projects, { idleDays = 60, now = Date.now() } = 
 
 // Space that can be rebuilt (virtual envs, node_modules, caches) in projects
 // nobody touched for a while, and oversized logs.
-export function cleanupCandidates(projects, { idleDays = 60, now = Date.now() } = {}) {
+export function cleanupCandidates(projects, { idleDays = 60, now = Date.now(), inUse = new Set() } = {}) {
   const out = [];
   for (const p of projects) {
     const size = p.size; if (!size) continue;
+    const running = inUse.has(String(p.path).toLowerCase());
     for (const b of size.buckets || []) {
+      if (running && ['venv', 'node_modules'].includes(b.kind)) continue; // a running service loads these
       const idle = b.newest ? (now - b.newest) / DAY : null;
       if (['venv', 'node_modules', 'cache', 'build'].includes(b.kind) && idle != null && idle > idleDays && b.bytes > 200 * 1048576) {
         out.push({ project: p.id, path: b.path, kind: b.kind, bytes: b.bytes, idleDays: Math.round(idle), why: `${b.kind} untouched for ${Math.round(idle)} days; can be rebuilt` });
