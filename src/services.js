@@ -94,6 +94,8 @@ export function autostartState(s, snap) {
       return { type: st.type, enabled: Boolean(l?.enabled), exists: Boolean(l), toggle: Boolean(l), target: l?.target };
     }
     case 'pm2': return { type: st.type, enabled: true, exists: true, toggle: false, detail: 'pm2 resurrect' };
+    case 'docker': return { type: st.type, enabled: null, exists: true, toggle: true, detail: `container ${st.container}` };
+    case 'command': return { type: st.type, enabled: false, exists: true, toggle: false, detail: 'started from LocalDeck' };
     case 'systemd-user': case 'launchd': return { type: st.type, enabled: null, exists: true, toggle: true };
     case 'on-demand': return { type: st.type, enabled: null, exists: true, toggle: false, detail: st.by ? `started by ${st.by}` : 'started on demand' };
     default: return { type: st.type || 'none', enabled: false, exists: false, toggle: false };
@@ -111,6 +113,7 @@ export async function stopService(s, snap, { selfPid = process.pid } = {}) {
   const win = isWindows ? await import('./platform/windows.js') : null;
   if (st.type === 'scheduled-task' && win) steps.push(['stop task', await win.scheduledTask.stop(st.task)]);
   if (st.type === 'pm2') { steps.push(['pm2 stop', await pm2(['stop', st.name])]); return summarize(steps); }
+  if (st.type === 'docker') { steps.push(['docker stop', await run('docker', ['stop', st.container], { timeout: 60000 })]); return summarize(steps); }
   if (st.type === 'systemd-user') { steps.push(['systemctl stop', await run('systemctl', ['--user', 'stop', st.unit])]); return summarize(steps); }
   if (st.type === 'launchd') { steps.push(['launchctl stop', await run('launchctl', ['stop', st.label])]); return summarize(steps); }
   // Kill whatever still owns the service's ports, with its children.
@@ -133,6 +136,7 @@ export async function startService(s) {
     case 'scheduled-task': return summarize([['start task', await win.scheduledTask.start(st.task)]]);
     case 'startup-folder': return summarize([['run shortcut', await win.startupFolder.run(st.file)]]);
     case 'pm2': return summarize([['pm2 start', await pm2(['start', st.name])]]);
+    case 'docker': return summarize([['docker start', await run('docker', ['start', st.container], { timeout: 60000 })]]);
     case 'systemd-user': return summarize([['systemctl start', await run('systemctl', ['--user', 'start', st.unit])]]);
     case 'launchd': return summarize([['launchctl start', await run('launchctl', ['start', st.label])]]);
     case 'command': {
@@ -153,6 +157,7 @@ export async function setAutostart(s, enabled) {
     case 'startup-folder': return summarize([[enabled ? 'move shortcut back' : 'move shortcut aside', await win.startupFolder.setEnabled(st.file, enabled)]]);
     case 'systemd-user': return summarize([[enabled ? 'enable' : 'disable', await run('systemctl', ['--user', enabled ? 'enable' : 'disable', st.unit])]]);
     case 'launchd': return summarize([[enabled ? 'load' : 'unload', await run('launchctl', [enabled ? 'load' : 'unload', '-w', st.plist])]]);
+    case 'docker': return summarize([[enabled ? 'restart policy unless-stopped' : 'restart policy no', await run('docker', ['update', '--restart', enabled ? 'unless-stopped' : 'no', st.container])]]);
     default: return { ok: false, message: `autostart for "${st.type || 'none'}" is managed elsewhere` };
   }
 }

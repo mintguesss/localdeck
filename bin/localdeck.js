@@ -5,6 +5,8 @@
 //   localdeck init             write a starter config with a fresh login token
 //   localdeck mcp              MCP server over stdio (talks to the running dashboard)
 //   localdeck token            print the login token
+//   localdeck demo             run with made-up data (no config, no login) to try it out
+//   localdeck export           print localdeck.json for repofolio (or --out file)
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig, validate, newToken, resolveConfigPath, DEFAULTS } from '../src/config.js';
@@ -15,6 +17,8 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
 
 async function main() {
   if (cmd === 'init') return init();
+  if (cmd === 'demo') { const { runDemo } = await import('../src/demo.js'); return runDemo({ port: Number(opt('port')) || 8899 }); }
+  if (cmd === '--version' || cmd === 'version') { console.log(JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version); return; }
   const config = loadConfig(opt('config'));
   const errors = validate(config);
   if (errors.length) { console.error(`config ${config.__file}:\n  ${errors.join('\n  ')}`); process.exit(2); }
@@ -23,6 +27,7 @@ async function main() {
   const { Hub } = await import('../src/hub.js');
   if (cmd === 'check') return check(config, Hub);
   if (cmd === 'serve') return serve(config, Hub);
+  if (cmd === 'export') return exportCmd(config, Hub);
   console.error(`unknown command ${cmd}`); process.exit(2);
 }
 
@@ -31,9 +36,15 @@ async function serve(config, Hub) {
   const { createServer } = await import('../src/server/http.js');
   const { createAssistant } = await import('../src/ai/assistant.js');
   const hub = new Hub(config);
-  const assistant = await createAssistant({ config, hub });
-  const server = createServer({ hub, config, assistant });
+  hub.assistant = await createAssistant({ config, hub });
+  const rebuildAssistant = async () => { hub.assistant = await createAssistant({ config, hub }); };
+  const server = createServer({ hub, config, rebuildAssistant });
   await hub.start();
+  if (config.proxy?.ollama?.enabled) {
+    const { createOllamaProxy } = await import('../src/gpu/proxy.js');
+    const px = config.proxy.ollama;
+    createOllamaProxy({ hub, config }).listen(px.port, px.host || '127.0.0.1', () => console.log(`Ollama proxy on http://${px.host || '127.0.0.1'}:${px.port} -> ${px.upstream}`));
+  }
   server.listen(config.server.port, config.server.host, () => console.log(`LocalDeck on http://${config.server.host}:${config.server.port}  (config ${config.__file})`));
   const bye = () => { hub.stop(); server.close(); process.exit(0); };
   process.on('SIGINT', bye); process.on('SIGTERM', bye);
@@ -57,6 +68,16 @@ async function check(config, Hub) {
   for (const d of s.drift) console.log(`[--] ${d.text}`);
   console.log(`free ports: ${s.freePorts.join(', ')}`);
   process.exitCode = bad ? 1 : 0;
+}
+
+async function exportCmd(config, Hub) {
+  const { exportForRepofolio } = await import('../src/repofolio.js');
+  const hub = new Hub(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
+  if (process.platform === 'win32') { const { SnapshotWorker } = await import('../src/platform/windows.js'); hub.worker = new SnapshotWorker(); }
+  await hub.tick(); await hub.refreshProjects();
+  hub.worker?.stop();
+  const text = JSON.stringify(exportForRepofolio(hub, { machine: config.export?.machine }), null, 2) + '\n';
+  if (opt('out')) { fs.writeFileSync(opt('out'), text); console.error(`wrote ${opt('out')}`); } else process.stdout.write(text);
 }
 
 function init() {

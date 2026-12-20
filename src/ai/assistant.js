@@ -90,7 +90,7 @@ async function loadAnthropicSdk() {
   try { return (await import('@anthropic-ai/sdk')).default; } catch { return null; }
 }
 
-function anthropicProvider(cfg, Anthropic) {
+function anthropicProvider(cfg, Anthropic, track = () => {}) {
   const keyEnv = cfg.apiKeyEnv || 'ANTHROPIC_API_KEY';
   // The zero-arg client resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile.
   const client = keyEnv !== 'ANTHROPIC_API_KEY' && process.env[keyEnv] ? new Anthropic({ apiKey: process.env[keyEnv] }) : new Anthropic();
@@ -115,6 +115,7 @@ function anthropicProvider(cfg, Anthropic) {
           if (e instanceof Anthropic.APIError) throw new Error(`Anthropic API ${e.status}: ${e.message}`);
           throw e;
         }
+        track({ provider: 'anthropic', model: res.model || model, inTok: res.usage?.input_tokens, outTok: res.usage?.output_tokens, cacheWriteTok: res.usage?.cache_creation_input_tokens, cacheReadTok: res.usage?.cache_read_input_tokens });
         const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
         if (res.stop_reason === 'refusal') return { reply: text || 'The model declined this request.', steps };
         if (res.stop_reason === 'max_tokens') return { reply: `${text}\n…(cut off)`, steps };
@@ -131,6 +132,16 @@ function anthropicProvider(cfg, Anthropic) {
         messages.push({ role: 'user', content: results }); // all results of one turn in one message
       }
       return { reply: 'Stopped after too many tool steps.', steps };
+    },
+    async complete(system, prompt) {
+      const res = await client.beta.messages.create({
+        model, max_tokens: 4000, system, messages: [{ role: 'user', content: prompt }],
+        thinking: { type: 'adaptive' }, output_config: { effort: 'low' },
+        ...(cfg.fallbacks === false ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
+      });
+      track({ provider: 'anthropic', model: res.model || model, inTok: res.usage?.input_tokens, outTok: res.usage?.output_tokens, cacheWriteTok: res.usage?.cache_creation_input_tokens, cacheReadTok: res.usage?.cache_read_input_tokens });
+      if (res.stop_reason === 'refusal') throw new Error('the model declined this request');
+      return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     },
   };
 }
@@ -156,7 +167,7 @@ async function runFunctionCalls(msg, runner, steps, toMessage) {
   return out;
 }
 
-function openaiProvider(cfg) {
+function openaiProvider(cfg, track = () => {}) {
   const base = String(cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const key = process.env[cfg.apiKeyEnv || 'OPENAI_API_KEY'] || '';
   return {
@@ -166,6 +177,7 @@ function openaiProvider(cfg) {
       const steps = [];
       for (let i = 0; i < maxSteps; i++) {
         const res = await postJson(`${base}/chat/completions`, { model: cfg.model, messages, tools: fnTools() }, key ? { authorization: `Bearer ${key}` } : {});
+        trackOpenai(track, res, cfg.model);
         const msg = res.choices?.[0]?.message; if (!msg) throw new Error('empty response');
         messages.push(msg);
         if (!msg.tool_calls?.length) return { reply: msg.content || '', steps };
@@ -173,10 +185,20 @@ function openaiProvider(cfg) {
       }
       return { reply: 'Stopped after too many tool steps.', steps };
     },
+    async complete(system, prompt) {
+      const res = await postJson(`${base}/chat/completions`, { model: cfg.model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }] }, key ? { authorization: `Bearer ${key}` } : {});
+      trackOpenai(track, res, cfg.model);
+      return res.choices?.[0]?.message?.content || '';
+    },
   };
 }
 
-function ollamaProvider(cfg, hub) {
+function trackOpenai(track, res, model) {
+  const u = res.usage || {}; const cached = u.prompt_tokens_details?.cached_tokens || 0;
+  track({ provider: undefined, model: res.model || model, inTok: Math.max(0, (u.prompt_tokens || 0) - cached), outTok: u.completion_tokens, cacheReadTok: cached });
+}
+
+function ollamaProvider(cfg, hub, track = () => {}) {
   const base = String(cfg.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
   return {
     name: 'ollama', model: cfg.model,
@@ -191,6 +213,7 @@ function ollamaProvider(cfg, hub) {
         const steps = [];
         for (let i = 0; i < maxSteps; i++) {
           const res = await postJson(`${base}/api/chat`, { model: cfg.model, messages, tools: fnTools(), stream: false, keep_alive: '2m', think: false, options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
+          track({ provider: 'ollama', model: cfg.model, inTok: res.prompt_eval_count, outTok: res.eval_count });
           const msg = res.message; if (!msg) throw new Error('empty response from Ollama');
           messages.push(msg);
           if (!msg.tool_calls?.length) return { reply: msg.content || '', steps };
@@ -201,6 +224,17 @@ function ollamaProvider(cfg, hub) {
         hub.scheduler.releaseLease(lease.lease.id);
       }
     },
+    async complete(system, prompt) {
+      const ctx = { gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} };
+      const owner = hub.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id;
+      const lease = await hub.scheduler.requestLease({ client: 'localdeck-assistant', mb: cfg.vramMB || 4000, owner }, ctx);
+      if (lease.decision !== 'grant') throw new Error(`GPU reserved (${lease.reason || 'higher-priority work'})`);
+      try {
+        const res = await postJson(`${base}/api/chat`, { model: cfg.model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], stream: false, keep_alive: '2m', think: false, options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
+        track({ provider: 'ollama', model: cfg.model, inTok: res.prompt_eval_count, outTok: res.eval_count });
+        return res.message?.content || '';
+      } finally { hub.scheduler.releaseLease(lease.lease.id); }
+    },
   };
 }
 
@@ -210,20 +244,27 @@ export async function createAssistant({ config, hub, sdk = null }) {
   const ai = config.ai || {};
   const want = ai.provider || 'auto';
   if (want === 'off' || want === 'none') return null;
-  const tryAnthropic = async () => { const A = sdk || await loadAnthropicSdk(); return A ? anthropicProvider(ai.anthropic || {}, A) : null; };
+  const track = (e) => { try { hub.usage?.add({ source: 'localdeck-assistant', project: 'localdeck', ...e }); } catch { /* ledger is best effort */ } };
+  const tryAnthropic = async () => { const A = sdk || await loadAnthropicSdk(); return A ? anthropicProvider(ai.anthropic || {}, A, track) : null; };
   let provider = null;
   if (want === 'anthropic') provider = await tryAnthropic();
-  else if (want === 'openai' && ai.openai?.model) provider = openaiProvider(ai.openai);
-  else if (want === 'ollama' && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub);
+  else if (want === 'openai' && ai.openai?.model) provider = openaiProvider(ai.openai, track);
+  else if (want === 'ollama' && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub, track);
   else if (want === 'auto') {
     if (process.env[ai.anthropic?.apiKeyEnv || 'ANTHROPIC_API_KEY'] || process.env.ANTHROPIC_AUTH_TOKEN) provider = await tryAnthropic();
-    if (!provider && ai.openai?.model && process.env[ai.openai.apiKeyEnv || 'OPENAI_API_KEY']) provider = openaiProvider(ai.openai);
-    if (!provider && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub);
+    if (!provider && ai.openai?.model && process.env[ai.openai.apiKeyEnv || 'OPENAI_API_KEY']) provider = openaiProvider(ai.openai, track);
+    if (!provider && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub, track);
   }
   if (!provider) return null;
   const maxSteps = Math.max(1, Math.min(12, ai.maxSteps || 6));
   return {
     info: () => ({ available: true, provider: provider.name, model: provider.model }),
+    // one-shot text tasks (explain a log, write the daily digest, read a schedule sentence)
+    async complete(system, prompt) {
+      const text = await provider.complete(system, prompt.slice(0, 60000));
+      hub.audit?.({ actor: 'assistant', action: 'complete', provider: provider.name });
+      return text;
+    },
     async chat(messages) {
       const history = messages
         .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())

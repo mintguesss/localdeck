@@ -39,6 +39,11 @@ export const DEFAULTS = {
     maxSteps: 6,
   },
   mcp: { allowActions: false },
+  peers: [],                      // other LocalDeck instances: [{ name, url, token | tokenEnv }]
+  proxy: { ollama: { enabled: false, port: 11435, upstream: 'http://127.0.0.1:11434', host: '127.0.0.1', waitSec: 120 } },
+  usage: { claudeCode: true, codex: true, budgetUSD: 0 },
+  digest: { enabled: false, at: '08:30', useAi: false },
+  repofolio: { catalog: '', projectsJson: '' },
   tailscale: { exe: '' },
 };
 
@@ -70,7 +75,9 @@ export function validate(cfg) {
     ids.add(s.id);
     if (s.ports && !Array.isArray(s.ports)) errors.push(`service ${s.id}: ports must be an array`);
     if (s.gpu && typeof s.gpu.priority !== 'number') errors.push(`service ${s.id}: gpu.priority must be a number`);
-    if (s.gpu?.preempt && !['none', 'ollama-unload', 'stop-service'].includes(s.gpu.preempt)) errors.push(`service ${s.id}: gpu.preempt must be none, ollama-unload or stop-service`);
+    if (s.gpu?.preempt && !['none', 'ollama-unload', 'stop-service', 'unload'].includes(s.gpu.preempt)) errors.push(`service ${s.id}: gpu.preempt must be none, ollama-unload, unload or stop-service`);
+    if (s.gpu?.preempt === 'unload' && !s.gpu.unload) errors.push(`service ${s.id}: gpu.preempt "unload" needs gpu.unload (a preset name or { http } / { argv })`);
+    if (s.restart && typeof s.restart !== 'object') errors.push(`service ${s.id}: restart must be an object`);
   }
   for (const w of cfg.gpu.windows || []) {
     if (!ids.has(w.for)) errors.push(`gpu window for unknown service "${w.for}"`);

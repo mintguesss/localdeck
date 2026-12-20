@@ -51,9 +51,9 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 // ---------- app state ----------
-const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null };
-const VIEWS = ['overview', 'services', 'gpu', 'projects', 'maint', 'assistant'];
-const NAV_ICON = { overview: '◎', services: '▤', gpu: '▦', projects: '◫', maint: '✓', assistant: '✦' };
+const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, usage: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
+const VIEWS = ['overview', 'services', 'gpu', 'ai', 'projects', 'maint', 'assistant', 'settings'];
+const NAV_ICON = { overview: '◎', services: '▤', gpu: '▦', ai: '◇', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
 
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
@@ -68,6 +68,7 @@ async function boot() {
   const r = await fetch('/api/config', { credentials: 'same-origin' });
   if (r.status === 401) return showLogin();
   S.cfg = await r.json();
+  S.demo = Boolean(S.cfg.demo);
   setLang(S.cfg.ui?.lang || 'auto');
   document.title = S.cfg.ui?.title || 'LocalDeck';
   shell();
@@ -104,6 +105,7 @@ function shell() {
         <button class="btn sm" id="langBtn" title="language">${getLang() === 'en' ? '中' : 'EN'}</button>
         <button class="btn sm" id="logoutBtn">${t('logout')}</button></div>
     </header>
+    <div class="demo-bar glass" id="demoBar" hidden>${t('demo_banner')}</div>
     <main id="view"></main>
     <nav class="bottomnav glass" aria-label="views">${nav('bn')}</nav></div>`);
   $('#langBtn').onclick = () => { setLang(getLang() === 'en' ? 'zh-TW' : 'en'); shell(); route(); };
@@ -125,7 +127,9 @@ function setLive(on) {
 
 async function loadSide() {
   const jobs = [api('/api/gpu').then((r) => { if (r.ok) S.gpu = r.data; })];
+  if (S.view === 'overview') jobs.push(api('/api/ai/usage?days=1').then((r) => { if (r.ok) S.usageToday = r.data.periods.day; }));
   if (S.view === 'projects' || !S.projects.length) jobs.push(api('/api/projects').then((r) => { if (r.ok) S.projects = r.data; }));
+  if (S.view === 'projects') jobs.push(api('/api/ai/projects').then((r) => { if (r.ok) S.aiProjects = r.data; }), api('/api/repofolio').then((r) => { if (r.ok) S.repo = r.data; }));
   if (S.view === 'maint') jobs.push(api('/api/maintenance').then((r) => { if (r.ok) S.maint = r.data; }), api('/api/audit').then((r) => { if (r.ok) S.audit = r.data; }));
   await Promise.allSettled(jobs);
   schedule();
@@ -148,6 +152,7 @@ function route() {
 function update() {
   if (!S.st || !$('#view')) return;
   set($('#hostName'), S.st.host || '');
+  const demo = $('#demoBar'); if (demo) demo.hidden = !S.demo;
   UPDATE[S.view]?.();
 }
 
@@ -162,8 +167,12 @@ const SKELETON = {
     <div class="grid g-2">
       <section class="glass card"><h2>${t('services')}</h2><div class="list" id="svcList"></div></section>
       <section class="glass card"><h2>${t('alerts')}</h2><div class="list" id="alertList"></div></section>
+    </div>
+    <div class="grid g-2">
+      <section class="glass card" id="peersCard" hidden><h2>${t('machines')}</h2><div class="list" id="peersBox"></div></section>
+      <section class="glass card"><h2>${t('digest')}</h2><div id="digestBox"></div></section>
     </div></div>`,
-  services: () => html`<div class="grid g-cards" id="svcCards"></div>`,
+  services: () => html`<div class="stack"><section class="glass card" id="svcTools"></section><div class="grid g-cards" id="svcCards"></div></div>`,
   gpu: () => html`<div class="stack">
     <div class="grid g-hero">
       <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
@@ -173,7 +182,7 @@ const SKELETON = {
       <section class="glass card"><h2>${t('workloads')}</h2><div class="scroll-x" id="wlBox"></div></section>
       <section class="glass card"><h2>${t('per_process')}</h2><div class="scroll-x" id="procBox"></div></section>
     </div>
-    <section class="glass card"><h2>${t('windows')}</h2><div id="weekBox"></div><div id="winEditor" class="mt"></div><div id="sugBox" class="mt"></div></section>
+    <section class="glass card"><h2>${t('windows')}</h2><div id="weekBox"></div><div id="nlBox" class="mt"></div><div id="winEditor" class="mt"></div><div id="sugBox" class="mt"></div></section>
     <div class="grid g-2">
       <section class="glass card"><h2>${t('leases')}</h2><div id="leaseBox"></div></section>
       <section class="glass card"><h2>${t('sched_log')}</h2><div class="list" id="logBox"></div></section>
@@ -187,29 +196,45 @@ const SKELETON = {
     <section class="glass card"><h2>${t('cleanup')}</h2><div class="scroll-x" id="cleanBox"></div></section>
     <section class="glass card"><h2>${t('findings')}</h2><div class="list" id="findBox"></div></section>
     <section class="glass card"><h2>${t('audit')}</h2><div class="scroll-x" id="auditBox"></div></section></div>`,
+  ai: () => html`<div class="stack">
+    <div class="grid g-hero"><section class="glass card" id="aiHero"></section><section class="glass card"><h2>${t('ai_daily')}<span class="spacer"></span><button class="btn sm" id="aiRescan">${t('rescan')}</button></h2><div id="aiDaily"></div></section></div>
+    <div class="grid g-2"><section class="glass card"><h2>${t('by_model')}</h2><div id="byModel"></div></section><section class="glass card"><h2>${t('by_project')}</h2><div id="byProject"></div></section></div>
+    <section class="glass card"><h2>${t('api_keys')}</h2><div class="scroll-x" id="keysBox"></div></section>
+    <section class="glass card"><h2>${t('ai_per_project')}<span class="spacer"></span><button class="btn sm" id="aiProjRescan">${t('rescan')}</button></h2><div class="scroll-x" id="aiProjBox"></div></section>
+    <section class="glass card"><h2>${t('recent_calls')}</h2><div class="scroll-x" id="recentBox"></div></section></div>`,
+  settings: () => html`<div class="stack">
+    <div class="grid g-2"><section class="glass card"><h2>${t('assistant')}</h2><div id="setAi"></div></section><section class="glass card"><h2>${t('notifications')}</h2><div id="setNotify"></div></section></div>
+    <div class="grid g-2"><section class="glass card"><h2>${t('digest')}</h2><div id="setDigest"></div></section><section class="glass card"><h2>${t('ai_usage')}</h2><div id="setUsage"></div></section></div>
+    <div class="grid g-2"><section class="glass card"><h2>${t('machines')}</h2><div id="setPeers"></div></section><section class="glass card"><h2>${t('ollama_proxy')}</h2><div id="setProxy"></div></section></div>
+    <section class="glass card"><h2>repofolio</h2><div id="setExport"></div></section></div>`,
   assistant: () => html`<section class="glass card"><h2>${t('assistant')}<span class="spacer"></span><span id="aiInfo" class="faint"></span></h2>
     <div class="chat" id="chatBox"></div>
     <form class="composer mt" id="chatForm"><textarea id="chatIn" rows="2" placeholder="${t('ask_placeholder')}"></textarea><button class="btn primary" type="submit">${t('send')}</button></form></section>`,
 };
 
 const UPDATE = {
-  overview() { vramHero(); schedBox(); tiles(); history(); svcList(); alertList(); },
+  overview() { vramHero(); schedBox(); tiles(); history(); svcList(); alertList(); machines(); },
   services() { svcCards(); },
   gpu() { vramHero(); schedBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
   projects() { projects(); },
   maint() { maint(); },
   assistant() {},
+  ai() {},
+  settings() {},
 };
 
 const BIND = {
-  overview: bindTableToggle,
+  overview() { bindTableToggle(); digestCard(); },
+  services() { svcToolbar(); },
+  ai() { loadAi(); $('#aiRescan').onclick = async () => { await api('/api/ai/usage/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 4000); }; $('#aiProjRescan').onclick = async () => { await api('/api/ai/projects/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 15000); }; if (!S.settings) api('/api/settings').then((r) => { if (r.ok) { S.settings = r.data; aiView(); } }); },
+  settings() { loadSettings(); },
   gpu() {
     bindTableToggle();
     $('#enforceSw').onchange = async (e) => {
       const r = await api('/api/gpu/settings', { method: 'POST', body: { enforce: e.target.checked } });
       toast(r.ok ? t('saved') : r.data.error); loadSide();
     };
-    api('/api/gpu').then((r) => { if (r.ok) { S.gpu = r.data; winEditor(); suggestions(); } });
+    api('/api/gpu').then((r) => { if (r.ok) { S.gpu = r.data; winEditor(); suggestions(); nlWindow(); } });
   },
   assistant() { chatInit(); },
 };
@@ -284,6 +309,7 @@ function tiles() {
     <div class="tile"><div class="k">${t('cpu')}</div><div class="v num">${st.cpuPct ?? '–'}<small>%</small></div>${meter(st.cpuPct || 0, 100)}</div>
     <div class="tile"><div class="k">${t('ram')}</div><div class="v num">${(memUsed / 1024).toFixed(1)}<small>/ ${(st.mem?.totalMB / 1024).toFixed(0)} GB</small></div>${meter(memUsed, st.mem?.totalMB || 1)}</div>
     ${(st.disks || []).map((d) => html`<div class="tile"><div class="k">${t('disk')} ${d.name}:</div><div class="v num">${Math.round(d.freeGB)}<small>GB ${t('free')}</small></div>${meter(d.usedGB, d.usedGB + d.freeGB, d.freeGB / (d.usedGB + d.freeGB) < 0.1 ? 'var(--warning)' : 'var(--s1)')}</div>`)}
+    ${S.usageToday ? html`<a class="tile" href="#ai" style="color:inherit;text-decoration:none"><div class="k">${t('ai_today')}</div><div class="v num">${num(S.usageToday.tokens)}</div><div class="faint small num">${usd(S.usageToday.costUSD)}</div></a>` : ''}
     <div class="tile"><div class="k">${t('tailnet')}</div><div class="v small ellipsis">${st.tailscale?.self?.dnsName || '–'}</div><div class="faint small">${(st.tailscale?.serve || []).length} ${t('serve')}</div></div></div>`);
 }
 
@@ -371,16 +397,20 @@ function svcCards() {
         <div><div class="k">${t('mem_short')}</div><div class="num small">${st.memMB ? gb(st.memMB) : '–'}</div></div></div>
       ${s.gpu ? html`<div class="faint small">${t('priority')} ${s.gpu.priority} · ${t('peak')} ${gb(s.gpu.peakMB)} · ${t(`preempt_${s.gpu.preempt || 'none'}`)}</div>` : ''}
       ${st.health && !st.health.ok ? html`<div class="small">${pill('warning', st.health.error || `HTTP ${st.health.status}`)}</div>` : ''}
+      ${uptimeLine(s)}
       <div class="actions">
         ${s.self ? '' : html`<button class="btn sm" data-act="start" data-id="${s.id}" ${st.up ? raw('disabled') : ''}>${t('start')}</button>
         <button class="btn sm danger" data-act="stop" data-id="${s.id}" ${!st.up ? raw('disabled') : ''}>${t('stop')}</button>
         <button class="btn sm" data-act="restart" data-id="${s.id}">${t('restart')}</button>`}
         ${s.log ? html`<button class="btn sm" data-log="${s.id}">${t('log')}</button>` : ''}
+        ${!s.self && (s.deploy || s.project) ? html`<button class="btn sm" data-act="deploy" data-id="${s.id}" title="${t('deploy_hint')}">${t('deploy')}</button>` : ''}
+        <button class="btn sm" data-edit="${s.id}" title="${t('edit_service')}" aria-label="${t('edit_service')}">⚙</button>
         ${s.url ? html`<a class="btn sm" href="${s.url}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${t('open')} ↗</a>` : ''}
         <span class="spacer" style="flex:1"></span>${auto}</div></article>`;
   }));
   el.querySelectorAll('[data-act]').forEach((b) => { b.onclick = () => act(b.dataset.id, b.dataset.act); });
-  el.querySelectorAll('[data-log]').forEach((b) => { b.onclick = () => showLog(b.dataset.log); });
+  el.querySelectorAll('[data-log]').forEach((b) => { b.onclick = () => showLogExplain(b.dataset.log); });
+  el.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => editService(b.dataset.edit); });
   el.querySelectorAll('[data-auto]').forEach((c) => { c.onchange = () => act(c.dataset.auto, c.checked ? 'autostart-on' : 'autostart-off'); });
 }
 
@@ -396,11 +426,11 @@ function dialog(content, buttons) {
 
 async function act(id, action, force = false) {
   const name = svcName(id);
-  if (!force && (action === 'stop' || action === 'restart')) {
-    const ok = await dialog(html`<h3>${t(action === 'stop' ? 'confirm_stop' : 'confirm_restart', { x: name })}</h3>`, [{ label: t('cancel'), value: false }, { label: t(action), value: true, cls: 'danger' }]);
+  if (!force && (action === 'stop' || action === 'restart' || action === 'deploy')) {
+    const ok = await dialog(html`<h3>${t({ stop: 'confirm_stop', restart: 'confirm_restart', deploy: 'confirm_deploy' }[action], { x: name })}</h3>${action === 'deploy' ? html`<p class="muted small">${t('deploy_hint')}</p>` : ''}`, [{ label: t('cancel'), value: false }, { label: t(action), value: true, cls: 'danger' }]);
     if (!ok) { schedule(); return; }
   }
-  toast(`${t(action === 'autostart-on' || action === 'autostart-off' ? 'autostart' : action)} ${name}…`);
+  toast(`${t(action === 'autostart-on' || action === 'autostart-off' ? 'autostart' : action)} ${name}…`, action === 'deploy' ? 60000 : 3500);
   const r = await api(`/api/services/${id}/${action}`, { method: 'POST', body: { force } });
   if (r.status === 409) {
     const go = await dialog(html`<h3>${t('blocked_title')}</h3><p class="muted">${r.data.message}</p>`, [{ label: t('cancel'), value: false }, { label: t('force_start'), value: true, cls: 'danger' }]);
@@ -513,14 +543,15 @@ function projects() {
     if (!bits.length) bits.push(pill('good', t('clean')));
     return html`<span class="row" style="gap:4px">${bits}</span>`;
   };
-  set(el, html`<table><thead><tr><th>${t('projects')}</th><th style="min-width:220px">${t('size')}</th><th class="r"></th><th>${t('status')}</th><th>${t('last_commit')}</th><th>${t('remote')}</th></tr></thead><tbody>
+  set(el, html`<table><thead><tr><th>${t('projects')}</th><th style="min-width:220px">${t('size')}</th><th class="r"></th><th>${t('status')}</th><th>${t('last_commit')}</th><th>AI</th><th>repofolio</th></tr></thead><tbody>
     ${list.map((p) => { const s = p.size; return html`<tr>
       <td><div class="name">${p.name}</div><div class="faint small">${p.group ? `${p.group} / ` : ''}${p.path}</div></td>
       <td>${s ? html`<div class="segbar thin" style="width:${Math.max(4, s.total / max * 100)}%">${CATS.filter((c) => s.totals[c] > 0).map((c) => html`<i style="flex:${s.totals[c]};background:${CAT_COLOR[c]}" title="${t(`cat_${c}`)}: ${bytes(s.totals[c])}"></i>`)}</div>` : html`<span class="faint small">${t('scanning')}</span>`}</td>
       <td class="r num">${s ? bytes(s.total) : ''}</td>
       <td>${gitCell(p.git)}</td>
       <td class="small"><div class="ellipsis" style="max-width:260px">${p.git?.lastCommitSubject || ''}</div><div class="faint">${p.git?.lastCommitAt ? ago(p.git.lastCommitAt) : ''}</div></td>
-      <td class="small faint ellipsis" style="max-width:220px">${(p.git?.remote || '').replace(/^https:\/\/github.com\//, '')}</td></tr>`; })}</tbody></table>`);
+      <td>${aiChips(S.aiProjects?.find((x) => x.id === p.id)?.providers)}</td>
+      <td>${repoCell(S.repo?.byProject?.[p.id])}<div class="small faint ellipsis" style="max-width:200px">${(p.git?.remote || '').replace(/^https:\/\/github.com\//, '')}</div></td></tr>`; })}</tbody></table>`);
 }
 
 // ---------- maintenance ----------
@@ -567,5 +598,286 @@ function renderChat() {
   el.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
 }
 
-window.addEventListener('resize', () => { if (S.view === 'overview' || S.view === 'gpu') history(); });
+// ================= added views & widgets =================
+const num = (n) => (n == null ? '–' : n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n)));
+const usd = (v) => (v == null ? '–' : v >= 100 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`);
+const SOURCES = ['claude-code', 'codex', 'localdeck-assistant', 'ollama-proxy', 'api'];
+const srcColor = (s) => { const i = SOURCES.indexOf(s); return i >= 0 ? `var(--s${i + 1})` : 'var(--s-other)'; };
+const srcName = (s) => t(`src_${s}`) === `src_${s}` ? s : t(`src_${s}`);
+const PROVIDER_LABEL = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Gemini', ollama: 'Ollama', openrouter: 'OpenRouter', groq: 'Groq', deepseek: 'DeepSeek', mistral: 'Mistral', local: '', langchain: 'LangChain' };
+
+// ---------- uptime strip on service cards ----------
+function uptimeLine(s) {
+  const u = S.st.uptime?.[s.id]; if (!u || u.h24 == null) return '';
+  const kind = u.h24 >= 99.5 ? 'good' : u.h24 >= 95 ? 'warning' : 'critical';
+  return html`<div class="uprow small"><span class="faint">${t('uptime')}</span> ${pill(kind, `24h ${u.h24}%`)} <span class="faint num">7d ${u.d7 ?? '–'}%</span>${u.crashes24h ? html` ${pill('serious', t('crashes_n', { n: u.crashes24h }))}` : ''}${s.restart?.onCrash ? html` <span class="chip">${t('auto_restart')}</span>` : ''}</div>`;
+}
+
+// ---------- services toolbar: add / discover ----------
+function svcToolbar() {
+  const el = $('#svcTools'); if (!el) return;
+  set(el, html`<div class="row"><button class="btn sm primary" id="svcAdd">＋ ${t('add_service')}</button><button class="btn sm" id="svcDiscover">⌕ ${t('discover')}</button><span class="faint small">${t('discover_hint')}</span></div><div id="discoverBox"></div>`);
+  $('#svcAdd').onclick = () => editService(null);
+  $('#svcDiscover').onclick = runDiscover;
+}
+async function runDiscover() {
+  const box = $('#discoverBox'); set(box, html`<div class="faint small mt">${t('scanning')}</div>`);
+  const r = await api('/api/discover');
+  const list = r.ok ? r.data : [];
+  if (!list.length) return set(box, html`<div class="mt">${pill('good', t('discover_none'))}</div>`);
+  set(box, html`<div class="list mt">${list.map((c, i) => html`<div class="it"><div class="grow"><div class="name">${c.service.name} <span class="chip">${c.source}</span></div><div class="faint small">${c.reason} · ${c.service.startup?.type || ''}${c.service.gpu ? ` · GPU ${gb(c.service.gpu.peakMB)}` : ''}</div></div><button class="btn sm" data-cand="${i}">${t('review_add')}</button></div>`)}</div>`);
+  box.querySelectorAll('[data-cand]').forEach((b) => { b.onclick = () => editService(null, list[+b.dataset.cand].service); });
+}
+
+// ---------- service editor ----------
+const STARTUP_TYPES = ['scheduled-task', 'startup-folder', 'pm2', 'docker', 'command', 'systemd-user', 'launchd', 'on-demand', 'none'];
+const STARTUP_FIELD = { 'scheduled-task': 'task', 'startup-folder': 'file', pm2: 'name', docker: 'container', 'systemd-user': 'unit', launchd: 'label', 'on-demand': 'by' };
+let unloadPresets = null;
+async function editService(id, preset) {
+  if (!unloadPresets) unloadPresets = (await api('/api/unload-presets')).data || [];
+  const s = preset ? JSON.parse(JSON.stringify(preset)) : id ? (await api(`/api/services/${id}`)).data : { id: '', name: '', ports: [], startup: { type: 'none' } };
+  const st = s.startup || { type: 'none' };
+  const d = $('#dlg');
+  const field = (label, name, value, extra = '') => html`<label class="fld"><span>${label}</span><input name="${name}" value="${value ?? ''}" ${raw(extra)}></label>`;
+  set(d, html`<form id="svcForm" class="form">
+    <h3>${id ? t('edit_service') : t('add_service')}</h3>
+    <div class="grid2">${field('ID', 'id', s.id, 'required pattern="[a-z0-9][a-z0-9-]*"')}${field(t('name'), 'name', s.name)}
+      ${field(t('ports'), 'ports', (s.ports || []).join(', '), 'placeholder="8000, 8001"')}${field(t('health_url'), 'health', s.health?.url, 'placeholder="http://127.0.0.1:8000/healthz"')}
+      ${field(t('project_dir'), 'project', s.project)}${field(t('log_file'), 'log', s.log)}
+      ${field(t('open_url'), 'url', s.url)}<label class="fld"><span>${t('optional')}</span><span class="row"><span class="switch"><input type="checkbox" name="optional" ${s.optional ? raw('checked') : ''}><i></i></span><span class="faint small">${t('optional_hint')}</span></span></label></div>
+    <h4>${t('how_started')}</h4>
+    <div class="grid2"><label class="fld"><span>${t('startup_type')}</span><select name="stype">${STARTUP_TYPES.map((x) => html`<option value="${x}" ${x === st.type ? raw('selected') : ''}>${t(`st_${x}`)}</option>`)}</select></label>
+      ${field(t('startup_ref'), 'sref', st[STARTUP_FIELD[st.type]] || '')}
+      <label class="fld wide"><span>${t('command')}</span><input name="argv" value="${(st.argv || []).map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}" placeholder='node server.js --port 8000'></label>
+      ${field(t('workdir'), 'scwd', st.cwd)}</div>
+    <h4>GPU</h4>
+    <div class="grid2"><label class="fld"><span>${t('uses_gpu')}</span><span class="switch"><input type="checkbox" name="gpuOn" ${s.gpu ? raw('checked') : ''}><i></i></span></label>
+      ${field(t('priority'), 'prio', s.gpu?.priority ?? 30, 'type="number" min="0" max="1000"')}${field(t('peak') + ' (MB)', 'peak', s.gpu?.peakMB ?? 2000, 'type="number" min="0"')}
+      <label class="fld"><span>${t('preempt')}</span><select name="preempt">${['none', 'unload', 'ollama-unload', 'stop-service'].map((x) => html`<option value="${x}" ${x === (s.gpu?.preempt || 'none') ? raw('selected') : ''}>${t(`preempt_${x}`)}</option>`)}</select></label>
+      <label class="fld"><span>${t('unload_how')}</span><select name="unload"><option value="">–</option>${unloadPresets.map((p) => html`<option value="${p.id}" ${p.id === (typeof s.gpu?.unload === 'string' ? s.gpu.unload : s.gpu?.unload?.preset) ? raw('selected') : ''}>${p.label}</option>`)}</select></label></div>
+    <h4>${t('reliability')}</h4>
+    <div class="grid2"><label class="fld"><span>${t('auto_restart')}</span><span class="switch"><input type="checkbox" name="rOn" ${s.restart?.onCrash ? raw('checked') : ''}><i></i></span></label>${field(t('max_per_hour'), 'rMax', s.restart?.maxPerHour ?? 3, 'type="number" min="1" max="20"')}
+      <label class="fld wide"><span>${t('deploy_steps')}</span><textarea name="deploy" rows="2" placeholder="npm ci&#10;npm run build">${(s.deploy?.steps || []).map((x) => x.join(' ')).join('\n')}</textarea></label></div>
+    <div id="svcErr" class="small" role="alert"></div>
+    <div class="row mt" style="justify-content:flex-end">${id && !s.self ? html`<button type="button" class="btn danger" id="svcDel">${t('remove')}</button><span style="flex:1"></span>` : ''}<button type="button" class="btn" id="svcCancel">${t('cancel')}</button><button class="btn primary" type="submit">${t('save')}</button></div></form>`);
+  d.showModal();
+  $('#svcCancel').onclick = () => d.close();
+  if ($('#svcDel')) $('#svcDel').onclick = async () => { d.close(); const ok = await dialog(html`<h3>${t('confirm_remove', { x: s.name || s.id })}</h3><p class="muted small">${t('remove_hint')}</p>`, [{ label: t('cancel'), value: false }, { label: t('remove'), value: true, cls: 'danger' }]); if (!ok) return; const r = await api(`/api/services/${id}`, { method: 'DELETE' }); toast(r.ok ? t('saved') : `✕ ${r.data.message}`); if (r.ok) await reloadCfg(); };
+  $('#svcForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target).entries()); const chk = (n) => e.target.elements[n].checked;
+    const type = f.stype; const startup = { type };
+    if (STARTUP_FIELD[type]) startup[STARTUP_FIELD[type]] = f.sref;
+    if (type === 'command') { startup.argv = splitArgs(f.argv); if (f.scwd) startup.cwd = f.scwd; }
+    const body = { ...s, id: f.id.trim(), name: f.name.trim() || f.id.trim(), ports: f.ports.split(/[,\s]+/).map(Number).filter(Boolean), project: f.project || undefined, log: f.log || undefined, url: f.url || undefined, optional: chk('optional'), startup,
+      health: f.health ? { url: f.health } : undefined, match: f.project ? (s.match?.length ? s.match : [f.project]) : s.match,
+      gpu: chk('gpuOn') ? { priority: Number(f.prio), peakMB: Number(f.peak), preempt: f.preempt, ...(f.preempt === 'unload' && f.unload ? { unload: f.unload } : {}) } : undefined,
+      restart: chk('rOn') ? { onCrash: true, maxPerHour: Number(f.rMax) || 3 } : undefined,
+      deploy: f.deploy.trim() ? { steps: f.deploy.trim().split(/\r?\n/).map(splitArgs).filter((x) => x.length) } : undefined };
+    const r = await api(id ? `/api/services/${id}` : '/api/services', { method: id ? 'PUT' : 'POST', body });
+    if (!r.ok) return set($('#svcErr'), html`${pill('critical', r.data.message || r.data.error || 'error')}`);
+    d.close(); toast(t('saved')); await reloadCfg();
+  };
+}
+function splitArgs(s) { const out = []; let cur = ''; let q = false; let any = false; for (const c of String(s || '')) { if (c === '"') { q = !q; any = true; continue; } if (/\s/.test(c) && !q) { if (cur || any) out.push(cur); cur = ''; any = false; continue; } cur += c; } if (cur || any) out.push(cur); return out; }
+async function reloadCfg() { const r = await api('/api/config'); if (r.ok) S.cfg = r.data; schedule(); }
+
+// ---------- log dialog with "explain" ----------
+async function showLogExplain(id) {
+  const r = await api(`/api/services/${id}/log?lines=300`);
+  const body = r.ok && r.data.ok ? r.data.lines.join('\n') : (r.data.message || r.data.error);
+  const d = $('#dlg');
+  set(d, html`<h3>${svcName(id)} · ${t('log')}</h3><div class="faint small">${r.data.path || ''}</div><pre class="log">${body}</pre><div id="explainBox"></div>
+    <div class="row mt" style="justify-content:flex-end"><button class="btn" id="explainBtn">✦ ${t('explain')}</button><button class="btn primary" id="logClose">${t('ok')}</button></div>`);
+  d.showModal();
+  const pre = d.querySelector('pre.log'); pre.scrollTop = pre.scrollHeight;
+  $('#logClose').onclick = () => d.close();
+  $('#explainBtn').onclick = async () => {
+    $('#explainBtn').disabled = true; set($('#explainBox'), html`<div class="faint small mt">${t('thinking')}</div>`);
+    const x = await api(`/api/services/${id}/explain`, { method: 'POST' });
+    set($('#explainBox'), x.ok ? html`<div class="explain mt">${x.data.text}</div>` : html`<div class="mt">${pill('warning', x.data.error || 'error')}</div>`);
+  };
+}
+
+// ---------- overview: machines + digest ----------
+function machines() {
+  const el = $('#peersBox'); if (!el) return;
+  const peers = S.st.peers || [];
+  $('#peersCard')?.toggleAttribute('hidden', !peers.length);
+  if (!peers.length) return;
+  set(el, peers.map((p) => html`<div class="it"><div class="grow"><div class="name">${p.name} <span class="faint small">${p.platform || ''}</span></div>
+    <div class="faint small num">${p.ok ? html`${p.gpu ? `${gb(p.gpu.usedMB)} / ${gb(p.gpu.totalMB)} VRAM · ` : ''}CPU ${p.cpuPct ?? '–'}% · ${t('services_up')} ${p.services.up}/${p.services.total}${p.services.down.length ? ` · ${t('down')}: ${p.services.down.join(', ')}` : ''}` : p.error}</div></div>
+    ${p.ok ? pill(p.services.down.length || p.alerts ? 'warning' : 'good', p.services.down.length ? t('needs_look') : t('up')) : pill('critical', t('unreachable'))}<a class="btn sm" href="${p.url}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">↗</a></div>`));
+}
+async function digestCard() {
+  const el = $('#digestBox'); if (!el) return;
+  const r = await api('/api/digest');
+  const d = r.data;
+  set(el, html`${d ? html`<pre class="digest">${d.text}</pre><div class="faint small">${ago(d.at)}${d.viaAi ? ' · AI' : ''}</div>` : html`<div class="faint small">${t('digest_none')}</div>`}
+    <div class="row mt"><button class="btn sm" id="digestNow">${t('digest_send')}</button><a class="small" href="#settings">${t('digest_settings')}</a></div>`);
+  $('#digestNow').onclick = async () => { $('#digestNow').disabled = true; const x = await api('/api/digest/send', { method: 'POST' }); toast(x.ok ? t('sent') : `✕ ${x.data.error}`); digestCard(); };
+}
+
+// ---------- GPU: a window from one sentence ----------
+function nlWindow() {
+  const el = $('#nlBox'); if (!el) return;
+  set(el, html`<form class="row" id="nlForm"><input id="nlIn" class="grow" placeholder="${t('nl_placeholder')}" aria-label="${t('nl_placeholder')}"><button class="btn sm" type="submit">${t('add')}</button></form>`);
+  $('#nlForm').onsubmit = async (e) => {
+    e.preventDefault(); const text = $('#nlIn').value.trim(); if (!text) return;
+    const r = await api('/api/gpu/windows/parse', { method: 'POST', body: { text } });
+    if (!r.data?.ok) return toast(`✕ ${t('nl_missing')}: ${(r.data?.missing || []).map((m) => t(`miss_${m}`) === `miss_${m}` ? m : t(`miss_${m}`)).join(', ')}`, 6000);
+    draft = draft || JSON.parse(JSON.stringify(S.gpu.windows || [])); draft.push(r.data.window); winEditor(); week();
+    toast(`${t('nl_added')}${r.data.viaAi ? ' (AI)' : ''}`); $('#nlIn').value = '';
+  };
+}
+
+// ---------- projects: AI + repofolio columns ----------
+function aiChips(list) {
+  if (!list?.length) return html`<span class="faint small">–</span>`;
+  return html`<span class="row" style="gap:4px;flex-wrap:wrap">${list.map((p) => html`<span class="chip" title="${(p.models || []).join(', ') || p.kinds.join(', ')}">${p.id === 'local' ? t('local_models') : PROVIDER_LABEL[p.id] || p.id}</span>`)}</span>`;
+}
+function repoCell(r) {
+  if (!r) return html`<span class="faint small">–</span>`;
+  const dep = (r.deployments || []);
+  return html`<div class="small"><span class="row" style="gap:4px">${pill(r.status === 'active' ? 'good' : r.status === 'archived' ? 'idle' : 'idle', r.status || '–')}<span class="num faint">★ ${r.stars ?? 0}</span>${r.release ? html`<span class="chip">${r.release}</span>` : ''}</span>
+    ${dep.length ? html`<div class="mt-xs">${dep.map((x) => pill(x.ok === false ? 'critical' : x.ok ? 'good' : 'idle', `${x.name}${x.ok === false ? ` ${t('down')}` : ''}`))}</div>` : ''}${(r.health || []).length ? html`<div class="faint">${r.health.map((h) => h.message).join(' · ')}</div>` : ''}</div>`;
+}
+
+// ================= AI & API view =================
+let aiPeriod = 'week';
+async function loadAi() {
+  const [u, k, p] = await Promise.all([api('/api/ai/usage?days=30'), api('/api/ai/keys'), api('/api/ai/projects')]);
+  if (u.ok) S.usage = u.data; if (k.ok) S.keys = k.data; if (p.ok) S.aiProjects = p.data;
+  aiView();
+}
+function aiView() {
+  const U = S.usage; if (!U || !$('#aiHero')) return;
+  const P = U.periods[aiPeriod];
+  const budget = S.settings?.usage?.budgetUSD || 0;
+  const srcTotals = SOURCES.map((s) => ({ s, v: (U.bySource.find((x) => x.key === s)?.tokens) || 0 })).filter((x) => x.v);
+  set($('#aiHero'), html`<div class="row"><div class="hero-label">${t('ai_tokens')}</div><span class="spacer"></span>
+      <div class="seg" role="tablist">${['day', 'yday', 'week', 'month', 'all'].map((k) => html`<button role="tab" class="${k === aiPeriod ? 'on' : ''}" data-per="${k}">${t(`per_${k}`)}</button>`)}</div></div>
+    <div class="hero-num num">${P.tokens.toLocaleString()}</div>
+    <div class="muted small">${t('ai_cost_est')} <b class="num">${usd(P.costUSD)}</b>${P.unpriced ? html` · <span class="faint">${t('unpriced_n', { n: P.unpriced })}</span>` : ''} · ${t('calls_n', { n: P.n.toLocaleString() })}</div>
+    <div class="stats4 mt"><div><div class="k">${t('tok_in')}</div><div class="v num">${num(P.inTok)}</div></div><div><div class="k">${t('tok_out')}</div><div class="v num">${num(P.outTok)}</div></div><div><div class="k">${t('tok_cw')}</div><div class="v num">${num(P.cacheWriteTok)}</div></div><div><div class="k">${t('tok_cr')}</div><div class="v num">${num(P.cacheReadTok)}</div></div></div>
+    ${budget ? html`<div class="mt small"><span class="faint">${t('budget_month')}</span> <b class="num">${usd(U.periods.month.costUSD)} / ${usd(budget)}</b><div class="meter mt-xs"><i style="width:${Math.min(100, U.periods.month.costUSD / budget * 100).toFixed(1)}%;background:${U.periods.month.costUSD > budget ? 'var(--critical)' : U.periods.month.costUSD > budget * 0.8 ? 'var(--warning)' : 'var(--s1)'}"></i></div></div>` : ''}
+    <div class="faint small mt">${t('ai_30d_by_source')}</div>
+    <div class="segbar mt-xs">${srcTotals.map((x) => html`<i style="flex:${x.v};background:${srcColor(x.s)}" title="${srcName(x.s)}: ${num(x.v)}"></i>`)}</div>
+    <div class="legend">${srcTotals.map((x) => html`<span><i class="sw" style="background:${srcColor(x.s)}"></i>${srcName(x.s)} <b class="num">${num(x.v)}</b></span>`)}</div>
+    <div class="faint small mt">${U.scanning ? t('scanning') : U.lastScan ? `${t('last_scan')} ${ago(U.lastScan)}` : ''} · ${t('price_note')}</div>`);
+  $('#aiHero').querySelectorAll('[data-per]').forEach((b) => { b.onclick = () => { aiPeriod = b.dataset.per; aiView(); }; });
+  dailyChart();
+  const bars = (rows, label) => { const max = Math.max(1, ...rows.map((r) => r.tokens)); return rows.length ? rows.slice(0, 10).map((r) => html`<div class="barrow"><span class="ellipsis">${label(r.key)}</span><span class="track"><i style="width:${(r.tokens / max * 100).toFixed(1)}%"></i></span><span class="num small">${num(r.tokens)}</span><span class="num small faint">${usd(r.costUSD)}</span></div>`) : html`<div class="faint">${t('none')}</div>`; };
+  set($('#byModel'), bars(U.byModel, (k) => k));
+  set($('#byProject'), bars(U.byProject, (k) => k || '–'));
+  keysTable(); aiProjects();
+  set($('#recentBox'), U.recent.length ? html`<table><thead><tr><th>${t('time')}</th><th>${t('source')}</th><th>${t('model')}</th><th>${t('project')}</th><th class="r">${t('tok_in')}</th><th class="r">${t('tok_out')}</th><th class="r">$</th></tr></thead><tbody>${U.recent.slice(0, 25).map((e) => html`<tr><td class="faint small num">${ago(e.at)}</td><td><span class="row"><i class="sw" style="background:${srcColor(e.source)}"></i>${srcName(e.source)}</span></td><td class="small">${e.model}</td><td class="small">${e.project || '–'}</td><td class="r num">${num(e.inTok)}</td><td class="r num">${num(e.outTok)}</td><td class="r num">${usd(e.costUSD)}</td></tr>`)}</tbody></table>` : html`<div class="faint small">${t('recent_none')}</div>`);
+}
+function dailyChart() {
+  const el = $('#aiDaily'); const U = S.usage; if (!el || !U) return;
+  const days = U.daily; const W = Math.max(320, el.clientWidth || 800); const H = 200; const L = 44; const R = 8; const T = 8; const B = 22;
+  const max = Math.max(1, ...days.map((d) => d.tokens));
+  const bw = (W - L - R) / days.length; const gap = Math.min(6, bw * 0.3);
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  let svg = [0, 0.5, 1].map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(max * f)}" y2="${y(max * f)}"/><text class="axis-text" x="${L - 6}" y="${y(max * f) + 4}" text-anchor="end">${num(max * f)}</text>`).join('');
+  days.forEach((d, i) => {
+    const x0 = L + i * bw + gap / 2; const w = bw - gap; let acc = 0;
+    svg += `<clipPath id="dc${i}"><rect x="${x0}" y="${y(d.tokens)}" width="${w}" height="${Math.max(0, y(0) - y(d.tokens))}" rx="3"/></clipPath><g clip-path="url(#dc${i})">`;
+    for (const s of SOURCES) { const v = d.bySource?.[s] || 0; if (!v) continue; const top = y(acc + v); const bot = y(acc); svg += `<rect x="${x0}" y="${top}" width="${w}" height="${Math.max(0, bot - top - (acc ? 1 : 0))}" fill="${srcColor(s)}"/>`; acc += v; }
+    svg += `</g><rect class="hit" data-i="${i}" x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent"/>`;
+  });
+  [0, Math.floor(days.length / 2), days.length - 1].forEach((i, k) => { svg += `<text class="axis-text" x="${L + i * bw + bw / 2}" y="${H - 5}" text-anchor="${['start', 'middle', 'end'][k]}">${days[i].day.slice(5)}</text>`; });
+  set(el, html`<div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t('ai_daily'))}">${svg}</svg>`)}<div class="tip" id="dtip" hidden></div></div>`);
+  const tip = el.querySelector('#dtip'); const svgEl = el.querySelector('svg');
+  el.querySelectorAll('.hit').forEach((h) => {
+    const show = () => { const d = days[+h.dataset.i]; set(tip, html`<div class="faint small">${d.day}</div>${SOURCES.filter((s) => d.bySource?.[s]).map((s) => html`<div class="r"><span><i class="sw" style="background:${srcColor(s)}"></i>${srcName(s)}</span><b class="num">${num(d.bySource[s])}</b></div>`)}<div class="r"><span>${t('total')}</span><b class="num">${num(d.tokens)} · ${usd(d.costUSD)}</b></div>`); tip.hidden = false; const r = svgEl.getBoundingClientRect(); const left = (Number(h.getAttribute('x')) / W) * r.width; tip.style.left = `${Math.min(r.width - 180, left + 10)}px`; tip.style.top = '6px'; };
+    h.addEventListener('pointerenter', show); h.addEventListener('pointerdown', show);
+  });
+  svgEl.addEventListener('pointerleave', () => { tip.hidden = true; });
+}
+function keysTable() {
+  const el = $('#keysBox'); if (!el || !S.keys) return;
+  set(el, html`<table><thead><tr><th>${t('provider')}</th><th>${t('status')}</th><th>${t('key_source')}</th><th></th></tr></thead><tbody>${S.keys.map((k) => html`<tr>
+    <td><div class="name">${k.label}</div><div class="faint small"><code>${k.env}</code></div></td>
+    <td>${k.present ? (k.check ? (k.check.ok ? pill('good', `${t('key_ok')}${k.check.detail ? ` · ${k.check.detail}` : ''}`) : pill('critical', k.check.message || t('failed'))) : pill('idle', `${t('key_set')} ${k.hint}`)) : pill('idle', t('key_none'))}</td>
+    <td class="small faint">${k.source === 'env' ? t('from_env') : k.source === 'localdeck' ? t('from_localdeck') : '–'}</td>
+    <td><span class="row" style="gap:4px;justify-content:flex-end">${k.present ? html`<button class="btn sm" data-ktest="${k.id}">${t('test')}</button>` : ''}${k.source !== 'env' ? html`<button class="btn sm" data-kset="${k.id}">${k.present ? t('replace') : t('set_key')}</button>` : ''}${k.source === 'localdeck' ? html`<button class="btn sm danger" data-kdel="${k.id}">${t('remove')}</button>` : ''}<a class="btn sm" href="${k.console}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${t('get_key')} ↗</a></span></td></tr>`)}</tbody></table>
+    <div class="faint small mt">${t('keys_note')}</div>`);
+  el.querySelectorAll('[data-ktest]').forEach((b) => { b.onclick = async () => { b.disabled = true; await api(`/api/ai/keys/${b.dataset.ktest}/test`, { method: 'POST' }); S.keys = (await api('/api/ai/keys')).data; keysTable(); }; });
+  el.querySelectorAll('[data-kdel]').forEach((b) => { b.onclick = async () => { const ok = await dialog(html`<h3>${t('confirm_key_remove')}</h3>`, [{ label: t('cancel'), value: false }, { label: t('remove'), value: true, cls: 'danger' }]); if (!ok) return; await api(`/api/ai/keys/${b.dataset.kdel}`, { method: 'DELETE' }); S.keys = (await api('/api/ai/keys')).data; keysTable(); }; });
+  el.querySelectorAll('[data-kset]').forEach((b) => { b.onclick = async () => {
+    const k = S.keys.find((x) => x.id === b.dataset.kset); const d = $('#dlg');
+    set(d, html`<form id="keyForm" class="form"><h3>${k.label}</h3><p class="muted small">${t('key_paste_hint')}</p><input type="password" name="v" autocomplete="off" required aria-label="API key"><div id="keyErr" class="small"></div><div class="row mt" style="justify-content:flex-end"><button type="button" class="btn" id="kCancel">${t('cancel')}</button><button class="btn primary">${t('save')}</button></div></form>`);
+    d.showModal(); $('#kCancel').onclick = () => d.close();
+    $('#keyForm').onsubmit = async (e) => { e.preventDefault(); const r = await api(`/api/ai/keys/${k.id}`, { method: 'PUT', body: { value: e.target.elements.v.value } }); if (!r.ok) return set($('#keyErr'), pill('critical', r.data.message)); d.close(); await api(`/api/ai/keys/${k.id}/test`, { method: 'POST' }); S.keys = (await api('/api/ai/keys')).data; keysTable(); toast(t('saved')); };
+  }; });
+}
+function aiProjects() {
+  const el = $('#aiProjBox'); if (!el || !S.aiProjects) return;
+  const rows = S.aiProjects.filter((p) => p.providers.length).sort((a, b) => b.providers.length - a.providers.length);
+  const none = S.aiProjects.length - rows.length;
+  set(el, rows.length ? html`<table><thead><tr><th>${t('project')}</th><th>${t('ai_used')}</th><th>${t('models_seen')}</th></tr></thead><tbody>${rows.map((p) => html`<tr><td>${p.name}</td><td>${aiChips(p.providers)}</td><td class="small faint">${p.providers.flatMap((x) => x.models).slice(0, 5).join(', ')}</td></tr>`)}</tbody></table><div class="faint small mt">${t('no_ai_n', { n: none })}</div>` : html`<div class="faint">${t('scanning')}</div>`);
+}
+
+// ================= settings view =================
+async function loadSettings() { const r = await api('/api/settings'); if (r.ok) S.settings = r.data; settingsView(); }
+const CH_FIELDS = { ntfy: ['url', 'topic', 'token'], telegram: ['botToken', 'chatId'], discord: ['url'], webhook: ['url'] };
+function settingsView() {
+  const s = S.settings; if (!s || !$('#setAi')) return;
+  const opt = (v, cur, label) => html`<option value="${v}" ${v === cur ? raw('selected') : ''}>${label || v}</option>`;
+  set($('#setAi'), html`<form id="fAi" class="form"><div class="grid2">
+    <label class="fld"><span>${t('ai_provider')}</span><select name="provider">${['auto', 'anthropic', 'openai', 'ollama', 'off'].map((v) => opt(v, s.ai.provider, t(`prov_${v}`)))}</select></label>
+    <label class="fld"><span>Claude ${t('model')}</span><select name="amodel">${['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'].map((v) => opt(v, s.ai.anthropic.model))}</select></label>
+    <label class="fld"><span>Claude effort</span><select name="effort">${['low', 'medium', 'high', 'xhigh', 'max'].map((v) => opt(v, s.ai.anthropic.effort))}</select></label>
+    <label class="fld"><span>Ollama ${t('model')}</span><input name="omodel" value="${s.ai.ollama.model || ''}"></label>
+    <label class="fld"><span>OpenAI-compatible ${t('model')}</span><input name="xmodel" value="${s.ai.openai.model || ''}" placeholder="gpt-5-mini"></label>
+    <label class="fld"><span>OpenAI-compatible base URL</span><input name="xbase" value="${s.ai.openai.baseUrl || ''}"></label></div>
+    <div class="row mt"><span class="faint small grow">${t('ai_keys_where')}</span><button class="btn primary sm">${t('save')}</button></div></form>`);
+  $('#fAi').onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); await saveSettings({ ai: { provider: f.provider, anthropic: { model: f.amodel, effort: f.effort }, ollama: { model: f.omodel, vramMB: s.ai.ollama.vramMB }, openai: { model: f.xmodel, baseUrl: f.xbase } } }); };
+
+  const chs = s.notify.channels;
+  set($('#setNotify'), html`<div class="form"><label class="fld"><span>${t('min_level')}</span><select id="nLevel">${['info', 'warn', 'error'].map((v) => opt(v, s.notify.minLevel, t(`lvl_${v}`)))}</select></label>
+    <div id="chList">${chs.map((c, i) => html`<div class="chrow"><span class="switch"><input type="checkbox" data-ch="${i}" data-f="enabled" ${c.enabled !== false ? raw('checked') : ''}><i></i></span><b>${c.type}</b>${(CH_FIELDS[c.type] || ['url']).map((f) => html`<input data-ch="${i}" data-f="${f}" value="${c[f] || ''}" placeholder="${f}" aria-label="${f}">`)}<button class="btn sm" data-chdel="${i}">✕</button></div>`)}</div>
+    <div class="row mt"><select id="chType">${s.notify.types.map((x) => opt(x, ''))}</select><button class="btn sm" id="chAdd">＋ ${t('add')}</button><span class="grow"></span><button class="btn sm" id="nTest">${t('send_test')}</button><button class="btn primary sm" id="nSave">${t('save')}</button></div>
+    <div class="faint small">${t('notify_note')}</div></div>`);
+  $('#setNotify').querySelectorAll('[data-ch]').forEach((inp) => { inp.onchange = () => { const c = chs[+inp.dataset.ch]; c[inp.dataset.f] = inp.type === 'checkbox' ? inp.checked : inp.value; }; });
+  $('#setNotify').querySelectorAll('[data-chdel]').forEach((b) => { b.onclick = () => { chs.splice(+b.dataset.chdel, 1); settingsView(); }; });
+  $('#chAdd').onclick = () => { chs.push({ type: $('#chType').value, enabled: true }); settingsView(); };
+  $('#nSave').onclick = () => saveSettings({ notify: { minLevel: $('#nLevel').value, channels: chs } });
+  $('#nTest').onclick = async () => { const r = await api('/api/notify/test', { method: 'POST' }); toast(r.ok ? t('sent') : '✕'); };
+
+  set($('#setDigest'), html`<form id="fDg" class="form"><div class="grid2"><label class="fld"><span>${t('enabled')}</span><span class="switch"><input type="checkbox" name="en" ${s.digest.enabled ? raw('checked') : ''}><i></i></span></label>
+    <label class="fld"><span>${t('send_at')}</span><input type="time" name="at" value="${s.digest.at}"></label>
+    <label class="fld"><span>${t('digest_ai')}</span><span class="switch"><input type="checkbox" name="ai" ${s.digest.useAi ? raw('checked') : ''}><i></i></span></label></div>
+    <div class="row mt"><span class="grow faint small">${t('digest_note')}</span><button class="btn primary sm">${t('save')}</button></div></form>`);
+  $('#fDg').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ digest: { enabled: el.en.checked, at: el.at.value, useAi: el.ai.checked } }); };
+
+  set($('#setUsage'), html`<form id="fUs" class="form"><div class="grid2"><label class="fld"><span>${t('read_claude_code')}</span><span class="switch"><input type="checkbox" name="cc" ${s.usage.claudeCode ? raw('checked') : ''}><i></i></span></label>
+    <label class="fld"><span>${t('read_codex')}</span><span class="switch"><input type="checkbox" name="cx" ${s.usage.codex ? raw('checked') : ''}><i></i></span></label>
+    <label class="fld"><span>${t('budget_month')} (USD)</span><input type="number" min="0" step="1" name="b" value="${s.usage.budgetUSD || 0}"></label></div>
+    <div class="row mt"><span class="grow faint small">${t('usage_note')}</span><button class="btn primary sm">${t('save')}</button></div></form>`);
+  $('#fUs').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ usage: { claudeCode: el.cc.checked, codex: el.cx.checked, budgetUSD: Number(el.b.value) } }); };
+
+  const peers = s.peers;
+  set($('#setPeers'), html`<div class="form"><div id="peerList">${peers.map((p, i) => html`<div class="chrow"><input data-p="${i}" data-f="name" value="${p.name}" placeholder="${t('name')}" aria-label="${t('name')}" size="8"><input data-p="${i}" data-f="url" value="${p.url}" placeholder="https://other-pc.tailnet.ts.net:8800" aria-label="URL"><input data-p="${i}" data-f="token" value="${p.token}" placeholder="token" aria-label="token" type="password"><button class="btn sm" data-pdel="${i}">✕</button></div>`)}</div>
+    <div class="row mt"><button class="btn sm" id="pAdd">＋ ${t('add')}</button><span class="grow"></span><button class="btn primary sm" id="pSave">${t('save')}</button></div><div class="faint small">${t('peers_note')}</div></div>`);
+  $('#setPeers').querySelectorAll('[data-p]').forEach((inp) => { inp.onchange = () => { peers[+inp.dataset.p][inp.dataset.f] = inp.value; }; });
+  $('#setPeers').querySelectorAll('[data-pdel]').forEach((b) => { b.onclick = () => { peers.splice(+b.dataset.pdel, 1); settingsView(); }; });
+  $('#pAdd').onclick = () => { peers.push({ name: '', url: '', token: '' }); settingsView(); };
+  $('#pSave').onclick = () => saveSettings({ peers });
+
+  const px = s.proxy.ollama;
+  set($('#setProxy'), html`<form id="fPx" class="form"><div class="grid2"><label class="fld"><span>${t('enabled')}</span><span class="switch"><input type="checkbox" name="en" ${px.enabled ? raw('checked') : ''}><i></i></span></label><label class="fld"><span>${t('port')}</span><input type="number" name="port" value="${px.port}"></label></div>
+    <div class="faint small mt">${t('proxy_note', { port: px.port, up: px.upstream })}</div><pre class="code">OLLAMA_HOST=http://127.0.0.1:${px.port}</pre><div class="row"><span class="grow"></span><button class="btn primary sm">${t('save')}</button></div></form>`);
+  $('#fPx').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ proxy: { ollama: { enabled: el.en.checked, port: Number(el.port.value) } } }); };
+
+  set($('#setExport'), html`<div class="small muted">${t('export_note')}</div><div class="row mt"><a class="btn sm" href="/api/export/localdeck.json" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">localdeck.json ↗</a><code class="small faint">localdeck export --out localdeck.json</code></div>`);
+}
+async function saveSettings(patch) {
+  const r = await api('/api/settings', { method: 'POST', body: patch });
+  toast(r.ok ? (r.data.restartNeeded ? t('saved_restart') : t('saved')) : `✕ ${r.data.error}`, 5000);
+  if (r.ok) loadSettings();
+}
+
+window.addEventListener('resize', () => { if (S.view === 'overview' || S.view === 'gpu') history(); if (S.view === 'ai') dailyChart(); });
 boot();

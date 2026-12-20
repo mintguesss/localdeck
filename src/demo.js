@@ -1,0 +1,195 @@
+// Demo mode: `localdeck demo` runs the real dashboard and scheduler on a made-up
+// machine (an RTX 4090 shared by a transcriber, ComfyUI and Ollama), so anyone
+// can try it without a config, a GPU or a login. Nothing on the real machine is
+// read or touched.
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import { DEFAULTS, merge, newToken } from './config.js';
+import { Hub } from './hub.js';
+import { KeyStore } from './ai/keys.js';
+import { createServer } from './server/http.js';
+
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+export function demoConfig(stateDir) {
+  const now = new Date();
+  const hh = (d) => `${String(d.getHours()).padStart(2, '0')}:00`;
+  const start = new Date(now.getTime() - 50 * 60000); const end = new Date(now.getTime() + 70 * 60000);
+  return merge(DEFAULTS, {
+    demo: true, stateDir, auth: { token: newToken() },
+    ui: { lang: 'auto', title: 'LocalDeck demo' },
+    tickSeconds: 4,
+    services: [
+      { id: 'transcriber', name: 'Lecture transcriber', ports: [8000], startup: { type: 'scheduled-task', task: 'Transcriber' }, gpu: { priority: 100, peakMB: 7800, preempt: 'none' }, restart: { onCrash: true, maxPerHour: 3 }, deploy: { steps: [['npm', 'ci']] }, log: 'demo' },
+      { id: 'comfyui', name: 'ComfyUI', ports: [8188], startup: { type: 'startup-folder', file: 'ComfyUI.lnk' }, gpu: { priority: 50, peakMB: 9000, preempt: 'unload', unload: 'comfyui' }, url: 'http://127.0.0.1:8188', log: 'demo' },
+      { id: 'ollama', name: 'Ollama', ports: [11434], startup: { type: 'startup-folder', file: 'Ollama.lnk' }, gpu: { priority: 10, peakMB: 9500, preempt: 'ollama-unload' } },
+      { id: 'webapp', name: 'Side-project web app', ports: [3000], startup: { type: 'pm2', name: 'webapp' }, restart: { onCrash: true }, deploy: {}, log: 'demo' },
+      { id: 'notes-api', name: 'Notes API', ports: [8790], startup: { type: 'docker', container: 'notes-api' } },
+      { id: 'backup', name: 'Nightly backup', optional: true, startup: { type: 'scheduled-task', task: 'Backup' } },
+      { id: 'localdeck', name: 'LocalDeck', ports: [8899], self: true, startup: { type: 'scheduled-task', task: 'LocalDeck' } },
+    ],
+    gpu: { windows: [{ for: 'transcriber', days: [DAYS[now.getDay()]], start: hh(start), end: hh(end) > hh(start) ? hh(end) : '23:59', label: 'Lecture', leadMin: 10, enabled: true }] },
+    peers: [{ name: 'nas', url: 'https://nas.example.ts.net:8800' }, { name: 'laptop', url: 'https://laptop.example.ts.net:8800' }],
+    digest: { enabled: false },
+  });
+}
+
+// deterministic pseudo-random so screenshots are stable
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; }; }
+
+export class DemoHub extends Hub {
+  constructor(config) {
+    super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
+    // never read the real machine's AI logs or keys
+    this.usage.scanLocal = async () => {};
+    this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
+    this.sim = { up: { transcriber: true, comfyui: true, ollama: true, webapp: true, 'notes-api': true, backup: false, localdeck: true }, comfyBusyUntil: 0, ollamaModel: 'qwen3:8b' };
+    this.seed();
+  }
+
+  seed() {
+    const r = rng(42); const now = Date.now();
+    // one hour of VRAM history
+    for (let i = 450; i > 0; i--) {
+      const t = now - i * 8000; const ph = i / 450;
+      const tr = ph < 0.8 ? 6100 + Math.round(400 * Math.sin(i / 9)) : 300;
+      const cf = 2400 + (i % 120 < 30 ? 4200 : 0) + Math.round(r() * 200);
+      const ol = ph > 0.45 && ph < 0.7 ? 5200 : 0;
+      const other = 700 + Math.round(r() * 120);
+      this.history.push({ t, used: tr + cf + ol + other + 400, total: 24564, util: 40, owners: { transcriber: tr, comfyui: cf, ...(ol ? { ollama: ol } : {}), _other: other } });
+    }
+    // a week of uptime, with one bad hour for the web app
+    const h0 = Math.floor(now / 3600000);
+    for (const s of this.services) {
+      const u = (this.uptime[s.id] = {});
+      for (let k = h0 - 167; k <= h0; k++) u[k] = s.id === 'webapp' && (k === h0 - 30 || k === h0 - 31) ? [300, 450] : s.id === 'backup' ? [k % 24 === 3 ? 400 : 0, 450] : [450, 450];
+    }
+    this.crashes = { webapp: [{ at: new Date(now - 30 * 3600000).toISOString(), restarted: true, message: 'pm2 start: ok' }] };
+    // 30 days of AI usage
+    const models = [['claude-code', 'anthropic', 'claude-opus-5-5', 'webapp'], ['claude-code', 'anthropic', 'claude-sonnet-5-5', 'notes-api'], ['ollama-proxy', 'ollama', 'qwen3:8b', 'transcriber'], ['localdeck-assistant', 'anthropic', 'claude-opus-5-5', 'localdeck'], ['api', 'openai', 'gpt-5-mini', 'webapp']];
+    for (let d = 29; d >= 0; d--) {
+      for (const [source, provider, model, project] of models) {
+        const n = Math.round((source === 'claude-code' ? 40 : 8) * (0.4 + r()) * (d % 7 === 5 || d % 7 === 6 ? 0.4 : 1));
+        for (let k = 0; k < Math.min(n, 6); k++) {
+          const scale = n / Math.min(n, 6);
+          this.usage.add({ at: new Date(now - d * 86400000 - k * 3600000).toISOString(), source, provider, model, project,
+            inTok: Math.round((source === 'claude-code' ? 900 : 1800) * scale * (0.5 + r())), outTok: Math.round(2500 * scale * (0.5 + r())),
+            cacheReadTok: source === 'claude-code' ? Math.round(420000 * scale * (0.5 + r())) : 0, cacheWriteTok: source === 'claude-code' ? Math.round(30000 * scale * r()) : 0 });
+        }
+      }
+    }
+    this.usage.lastScan = new Date().toISOString();
+    this.peers = {
+      nas: { name: 'nas', url: 'https://nas.example.ts.net:8800', ok: true, at: new Date().toISOString(), host: 'nas', platform: 'linux', gpu: null, cpuPct: 6, mem: { totalMB: 16384, freeMB: 9100 }, services: { up: 5, total: 5, down: [] }, alerts: 0 },
+      laptop: { name: 'laptop', url: 'https://laptop.example.ts.net:8800', ok: false, error: 'no answer', at: new Date().toISOString() },
+    };
+    this.suggestedWindows = [{ for: 'transcriber', days: ['tue'], start: '14:00', end: '16:30', label: 'net-2026', seen: 17, leadMin: 10 }];
+  }
+
+  // nothing below reads the real machine
+  async refreshProjects() {
+    const P = (name, group, total, cats, git, ai) => ({ id: name.toLowerCase().replace(/\W+/g, '-'), name, group, path: path.join(os.homedir(), 'projects', name), notes: '', git, size: { total, totals: cats, at: new Date().toISOString() }, __ai: ai });
+    const G = (subject, days, extra = {}) => ({ isRepo: true, branch: 'main', changed: 0, untracked: 0, ahead: 0, behind: 0, lastCommitAt: new Date(Date.now() - days * 86400000).toISOString(), lastCommitSubject: subject, remote: `https://github.com/example/${extra.repo || 'repo'}`, ...extra });
+    const GB = 1e9;
+    this.projects = [
+      P('lecture-transcriber', null, 14.2 * GB, { models: 9.8 * GB, venv: 3.9 * GB, data: 0.4 * GB, git: 0.05 * GB, other: 0.05 * GB }, G('Speaker labels in the export', 1, { repo: 'lecture-transcriber', changed: 2 }), [{ id: 'local', kinds: ['sdk'], models: [] }, { id: 'anthropic', kinds: ['sdk', 'env', 'model'], models: ['claude-haiku-5-5'] }]),
+      P('ComfyUI', 'ai-tools', 38.5 * GB, { models: 31 * GB, venv: 6.1 * GB, cache: 0.9 * GB, other: 0.5 * GB }, G('Merge upstream', 12, { repo: 'ComfyUI', behind: 14 }), [{ id: 'local', kinds: ['sdk'], models: [] }]),
+      P('side-webapp', null, 1.3 * GB, { node_modules: 0.9 * GB, build: 0.2 * GB, git: 0.1 * GB, other: 0.1 * GB }, G('Pricing page', 0, { repo: 'side-webapp', ahead: 1 }), [{ id: 'openai', kinds: ['sdk', 'env', 'model'], models: ['gpt-5-mini'] }, { id: 'anthropic', kinds: ['import', 'env'], models: ['claude-sonnet-5-5'] }]),
+      P('notes-api', null, 0.4 * GB, { venv: 0.3 * GB, git: 0.02 * GB, other: 0.08 * GB }, G('Tags endpoint', 4, { repo: 'notes-api' }), [{ id: 'ollama', kinds: ['sdk', 'endpoint'], models: [] }]),
+      P('old-experiment', 'archive', 6.8 * GB, { venv: 4.2 * GB, data: 2.4 * GB, other: 0.2 * GB }, G('wip', 140, { repo: 'old-experiment' }), [{ id: 'google', kinds: ['sdk', 'model'], models: ['gemini-2.5-flash'] }]),
+      P('dotfiles', null, 0.01 * GB, { git: 0.005 * GB, other: 0.005 * GB }, G('zsh prompt', 30, { repo: 'dotfiles' }), []),
+    ];
+    for (const p of this.projects) { this.aiScan[p.path] = { at: new Date().toISOString(), files: 40, providers: p.__ai }; delete p.__ai; }
+    this.repofolio = { source: 'projects/out/inventory.json', generatedAt: new Date().toISOString(), repos: [] };
+    this.repofolioByProject = {
+      'side-webapp': { fullName: 'example/side-webapp', status: 'active', stars: 128, release: 'v1.4.0', deployments: [{ name: 'production', url: 'https://example.com', ok: true }], health: [] },
+      'lecture-transcriber': { fullName: 'example/lecture-transcriber', status: 'active', stars: 41, release: 'v0.9.2', deployments: [], health: [{ level: 'warn', message: 'No LICENSE' }] },
+      'old-experiment': { fullName: 'example/old-experiment', status: 'paused', stars: 3, deployments: [{ name: 'demo', url: 'https://old.example.com', ok: false }], health: [] },
+    };
+    this.emit('projects', this.projects);
+  }
+  async scanSizes() {}
+  async inferSchedule() {}
+  async scanAi() {}
+  async refreshRepofolio() {}
+  async pollPeers() {}
+
+  async tick() {
+    const n = ++this.state.tick; const now = new Date(); const s = this.sim;
+    const r = rng(n * 7919);
+    const comfyBusy = Date.now() < s.comfyBusyUntil || n % 40 < 8;
+    const vram = {
+      transcriber: s.up.transcriber ? 6000 + Math.round(350 * Math.sin(n / 6)) : 0,
+      comfyui: s.up.comfyui ? (comfyBusy ? 6400 : 2300) + Math.round(r() * 150) : 0,
+      ollama: s.up.ollama && s.ollamaModel ? 5200 : 0,
+    };
+    const statuses = {};
+    for (const svc of this.services) {
+      const up = Boolean(s.up[svc.id]);
+      statuses[svc.id] = { id: svc.id, up, partial: false, ports: (svc.ports || []).map((port) => ({ port, up, pid: up ? 1000 + port : null })), pids: up ? [1000 + (svc.ports?.[0] || 1)] : [],
+        vramMB: vram[svc.id] || 0, sharedMB: svc.id === 'comfyui' && up ? 900 : 0, memMB: up ? { transcriber: 3100, comfyui: 5200, ollama: 600, webapp: 240, 'notes-api': 180, localdeck: 70 }[svc.id] || 50 : 0,
+        health: svc.ports?.length && up ? { ok: true, status: 200, ms: 12 + Math.round(r() * 30) } : null,
+        autostart: { type: svc.startup.type, enabled: svc.id !== 'backup', exists: true, toggle: ['scheduled-task', 'startup-folder', 'docker'].includes(svc.startup.type), detail: svc.startup.type === 'pm2' ? 'pm2 resurrect' : undefined } };
+    }
+    const other = 720 + Math.round(r() * 80);
+    const used = Object.values(vram).reduce((a, b) => a + b, 0) + other + 420;
+    const gpu = { index: 0, name: 'NVIDIA GeForce RTX 4090', totalMB: 24564, usedMB: used, utilPct: comfyBusy ? 92 : 38, tempC: comfyBusy ? 71 : 55, powerW: comfyBusy ? 380 : 140, powerLimitW: 450 };
+    const { activeWindows } = await import('./gpu/schedule.js');
+    const windows = activeWindows(this.config.gpu.windows, now);
+    const sched = await this.scheduler.tick({ gpu, services: this.services, statuses, activeWindows: windows, probes: {} });
+    const owners = { ...Object.fromEntries(Object.entries(vram).filter(([, v]) => v)), _other: other };
+    this.history.push({ t: now.getTime(), used, total: gpu.totalMB, util: gpu.utilPct, owners }); if (this.history.length > 450) this.history.shift();
+    this.trackUptime(statuses, now);
+    this.state = {
+      ...this.state, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus: [gpu], cpuPct: 18 + Math.round(r() * 20),
+      mem: { totalMB: 65536, freeMB: 30200 - Math.round(r() * 800) }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
+      statuses, otherGpuProcesses: [{ pid: 4120, name: 'dwm.exe', dedicatedMB: 410 }, { pid: 9900, name: 'chrome.exe', dedicatedMB: other - 410 }], unclaimedVramMB: other,
+      ollama: { ok: true, models: s.up.ollama && s.ollamaModel ? [{ name: s.ollamaModel, vramMB: 5200 }] : [] }, scheduler: sched, activeWindows: windows,
+      tailscale: { ok: true, serve: [{ port: 8899 }, { port: 8188 }], self: { dnsName: 'demo-box.example.ts.net' } },
+      exposure: [], drift: [], freePorts: [8801, 8802, 8803],
+      alerts: comfyBusy ? [{ key: 'vram-high', level: 'warn', title: 'VRAM above 90%', body: 'ComfyUI is rendering', since: new Date(Date.now() - 60000).toISOString() }] : [],
+      uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: 0 }])),
+      peers: Object.values(this.peers),
+    };
+    this.prevStatuses = statuses;
+    this.emit('state', this.state);
+  }
+
+  async act(id, action) {
+    const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` };
+    if (action === 'start' || action === 'restart') this.sim.up[id] = true;
+    else if (action === 'stop') this.sim.up[id] = false;
+    else if (action === 'unload-ollama') this.sim.ollamaModel = null;
+    else if (action === 'deploy') { await new Promise((r) => setTimeout(r, 1200)); this.audit({ actor: 'ui', service: id, action, ok: true, message: 'a1b2c3d → e4f5a6b (demo)' }); return { ok: true, message: 'a1b2c3d → e4f5a6b; git pull: ok; npm ci: ok; restart: ok (demo)' }; }
+    this.audit({ actor: 'ui', service: id, action, ok: true, message: 'demo' });
+    setTimeout(() => this.tick().catch(() => {}), 300);
+    return { ok: true, message: `${action} (demo: nothing real was touched)` };
+  }
+
+  tailLog(id) {
+    const now = Date.now(); const ts = (m) => new Date(now - m * 60000).toISOString().replace('T', ' ').slice(0, 19);
+    const lines = id === 'webapp'
+      ? [`${ts(9)} GET /pricing 200 14ms`, `${ts(8)} GET /api/plans 200 31ms`, `${ts(6)} Error: connect ECONNREFUSED 127.0.0.1:5432`, `${ts(6)}     at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1611:16)`, `${ts(6)} [db] retrying in 5s (attempt 1/5)`, `${ts(5)} [db] connected`, `${ts(1)} GET / 200 9ms`]
+      : [`${ts(12)} model loaded (large-v3, float16) in 4.1s`, `${ts(11)} session started: Lecture`, `${ts(3)} chunk 41: 30.0s audio in 2.7s`, `${ts(2)} chunk 42: 30.0s audio in 2.6s`, `${ts(1)} WARNING: VRAM 22.9/24.0 GB, ComfyUI is rendering`];
+    return { ok: true, path: `${id}.log (demo)`, lines };
+  }
+
+  audit(entry) { (this.auditLog ||= []).unshift({ at: new Date().toISOString(), ...entry }); this.auditLog.length = Math.min(this.auditLog.length, 150); super.audit(entry); }
+}
+
+export async function runDemo({ port = 8899 } = {}) {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdeck-demo-'));
+  const config = demoConfig(stateDir);
+  config.server = { host: '127.0.0.1', port };
+  config.services.find((s) => s.self).ports = [port];
+  const hub = new DemoHub(config);
+  hub.assistant = null;
+  const server = createServer({ hub, config });
+  await hub.start();
+  hub.stop = ((orig) => () => { orig.call(hub); fs.rmSync(stateDir, { recursive: true, force: true }); })(hub.stop);
+  server.listen(port, '127.0.0.1', () => console.log(`LocalDeck demo on http://127.0.0.1:${port}  (made-up data; nothing on this machine is touched)`));
+  const bye = () => { hub.stop(); server.close(); process.exit(0); };
+  process.on('SIGINT', bye); process.on('SIGTERM', bye);
+  return { hub, server };
+}

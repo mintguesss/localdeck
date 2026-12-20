@@ -144,6 +144,7 @@ export class GpuScheduler {
     let r;
     if (action.type === 'ollama-unload') r = await this.exec.unloadOllama(svc);
     else if (action.type === 'stop-service') { r = await this.exec.stopService(svc); if (r.ok) this.preempted.set(action.id, { at: this.now().toISOString(), reason: action.reason }); }
+    else if (action.type === 'unload' && this.exec.unload) r = await this.exec.unload(svc);
     else r = { ok: false, message: `unknown action ${action.type}` };
     this.record({ type: action.type, id: action.id, freesMB: action.freesMB, reason: action.reason, ok: r.ok, message: r.message });
     return r;

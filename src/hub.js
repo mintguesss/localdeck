@@ -12,10 +12,19 @@ import { resolveStatus, startService, stopService, setAutostart } from './servic
 import { GpuScheduler } from './gpu/scheduler.js';
 import { activeWindows, inferWindows } from './gpu/schedule.js';
 import * as ollama from './gpu/ollama.js';
+import { unloadService } from './gpu/unload.js';
 import { evaluate, AlertBook } from './alerts.js';
 import { createNotifier } from './notify/index.js';
 import { readServersMd, checkExposure, registryDrift, suggestPort } from './rules.js';
 import { projectFindings, cleanupCandidates } from './maintenance.js';
+import { saveConfig, validate } from './config.js';
+import { run } from './util/exec.js';
+import { UsageLedger } from './ai/usage.js';
+import { KeyStore } from './ai/keys.js';
+import { scanProject } from './ai/scan.js';
+import { buildDigest } from './ai/helpers.js';
+import { pollPeer } from './peers.js';
+import { findInventory, loadInventory, joinProjects } from './repofolio.js';
 
 export class Hub extends EventEmitter {
   constructor(config, { logger = console } = {}) {
@@ -37,9 +46,19 @@ export class Hub extends EventEmitter {
         unloadOllama: (svc) => ollama.unloadAll(svc?.ollamaUrl || config.ai.ollama.baseUrl),
         stopService: (svc) => stopService(svc, this.snap),
         startService: (svc) => startService(svc),
+        unload: (svc) => unloadService(svc, { unloadOllama: (x) => ollama.unloadAll(x.ollamaUrl) }),
       },
     });
     this.tsExe = findTailscale(config.tailscale.exe);
+    this.usage = new UsageLedger({ stateDir: config.stateDir, prices: config.usage?.prices || {}, logger });
+    this.keys = new KeyStore({ stateDir: config.stateDir });
+    this.aiScan = this.loadJson('ai-scan.json', {});
+    this.uptime = this.loadJson('uptime.json', {}); // id -> { hourKey: [upTicks, ticks] }
+    this.crashes = this.loadJson('crashes.json', {}); // id -> [{ at, restarted, message }]
+    this.userStopped = new Set();
+    this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
+    this.digest = this.loadJson('digest.json', null);
+    this.assistant = null; // set by the server once created
     this.worker = null;
   }
 
@@ -54,7 +73,7 @@ export class Hub extends EventEmitter {
   }
 
   async start() {
-    if (isWindows) { const { SnapshotWorker } = await import('./platform/windows.js'); this.worker = new SnapshotWorker(); }
+    if (isWindows && !this.config.demo) { const { SnapshotWorker } = await import('./platform/windows.js'); this.worker = new SnapshotWorker(); }
     this.refreshProjects().catch((e) => this.logger.warn(`projects: ${e.message}`));
     this.loop();
     this.slowTimer = setInterval(() => this.refreshProjects().catch(() => {}), 5 * 60000);
@@ -62,11 +81,19 @@ export class Hub extends EventEmitter {
     this.sizeTimer = setInterval(() => this.scanSizes().catch(() => {}), (this.config.maintenance.sizeScanHours || 24) * 3600000);
     this.inferTimer = setInterval(() => this.inferSchedule().catch(() => {}), 3600000);
     setTimeout(() => this.inferSchedule().catch(() => {}), 5000);
+    const usageScan = () => this.usage.scanLocal({ claudeCode: this.config.usage?.claudeCode !== false, codex: this.config.usage?.codex !== false }).catch((e) => this.logger.warn(`usage scan: ${e.message}`));
+    setTimeout(usageScan, 10000); this.usageTimer = setInterval(usageScan, 120000);
+    this.saveTimer = setInterval(() => { this.usage.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
+    setTimeout(() => this.scanAi().catch(() => {}), 60000); this.aiTimer = setInterval(() => this.scanAi().catch(() => {}), 12 * 3600000);
+    setTimeout(() => this.refreshRepofolio().catch(() => {}), 15000); this.repoTimer = setInterval(() => this.refreshRepofolio().catch(() => {}), 10 * 60000);
+    this.peerTimer = setInterval(() => this.pollPeers().catch(() => {}), 15000); setTimeout(() => this.pollPeers().catch(() => {}), 3000);
+    this.digestTimer = setInterval(() => this.maybeDigest().catch((e) => this.logger.warn(`digest: ${e.message}`)), 60000);
   }
 
   stop() {
     this.stopped = true;
-    clearTimeout(this.timer); clearInterval(this.slowTimer); clearInterval(this.sizeTimer); clearInterval(this.inferTimer);
+    clearTimeout(this.timer); for (const t of ['slowTimer', 'sizeTimer', 'inferTimer', 'usageTimer', 'saveTimer', 'aiTimer', 'repoTimer', 'peerTimer', 'digestTimer']) clearInterval(this[t]);
+    try { this.usage.save(); this.saveJson('uptime.json', this.uptime); } catch { /* best effort */ }
     this.worker?.stop();
   }
 
@@ -125,6 +152,8 @@ export class Hub extends EventEmitter {
       this.history.push({ t: now.getTime(), used: gpuInfo.usedMB, total: gpuInfo.totalMB, util: gpuInfo.utilPct, owners });
       if (this.history.length > 450) this.history.shift();
     }
+    this.trackUptime(resolved.services, now);
+    this.watchdog(resolved.services, now);
     const mem = { totalMB: Math.round(os.totalmem() / 1048576), freeMB: Math.round(os.freemem() / 1048576) };
     this.state = {
       ...this.state, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
@@ -134,7 +163,10 @@ export class Hub extends EventEmitter {
       tailscale: { ok: this.serve.ok, serve: this.serve.entries, self: this.tsSelf },
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen, serve: this.serve.entries, registry }),
       alerts: this.alerts.list(),
+      uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
+      peers: Object.values(this.peers),
     };
+    this.prevStatuses = resolved.services;
     this.emit('state', this.state);
   }
 
@@ -193,8 +225,10 @@ export class Hub extends EventEmitter {
       if (action === 'restart') { const a = await stopService(s, this.snap); if (!a.ok) { r = a; } else await sleep(1500); }
       if (!r) r = await startService(s);
       if (adm.warn) r.message = `${r.message} (${adm.warn})`;
-      this.scheduler.preempted.delete(id);
-    } else if (action === 'stop') r = await stopService(s, this.snap);
+      this.scheduler.preempted.delete(id); this.userStopped.delete(id);
+    }
+    else if (action === 'stop') { r = await stopService(s, this.snap); if (r.ok) this.userStopped.add(id); }
+    else if (action === 'deploy') r = await this.deploy(s, actor);
     else if (action === 'autostart-on') r = await setAutostart(s, true);
     else if (action === 'autostart-off') r = await setAutostart(s, false);
     else if (action === 'unload-ollama') r = await ollama.unloadAll(s.ollamaUrl || this.config.ai.ollama.baseUrl);
@@ -202,6 +236,126 @@ export class Hub extends EventEmitter {
     this.audit({ actor, service: id, action, force, ok: r.ok, message: r.message });
     setTimeout(() => this.tick().catch(() => {}), 2500);
     return r;
+  }
+
+  // ---- uptime & watchdog ----
+  trackUptime(statuses, now) {
+    const h = String(Math.floor(now.getTime() / 3600000));
+    const cutoff = Number(h) - 24 * 8;
+    for (const s of this.services) {
+      const u = this.uptime[s.id] || (this.uptime[s.id] = {});
+      const b = u[h] || (u[h] = [0, 0]);
+      b[1]++; if (statuses[s.id]?.up) b[0]++;
+      for (const k of Object.keys(u)) if (Number(k) < cutoff) delete u[k];
+    }
+  }
+
+  uptimePct(id, hours) {
+    const u = this.uptime[id]; if (!u) return null;
+    const from = Math.floor(Date.now() / 3600000) - hours + 1;
+    let up = 0; let all = 0;
+    for (const [k, [a, b]] of Object.entries(u)) if (Number(k) >= from) { up += a; all += b; }
+    return all ? Math.round(up / all * 1000) / 10 : null;
+  }
+
+  uptimeHours(id, hours = 48) {
+    const u = this.uptime[id] || {}; const now = Math.floor(Date.now() / 3600000); const out = [];
+    for (let k = now - hours + 1; k <= now; k++) { const b = u[k]; out.push(b ? Math.round(b[0] / b[1] * 100) : null); }
+    return out;
+  }
+
+  // A service that was up and dropped without anyone stopping it counts as a
+  // crash; with restart.onCrash it is started again (at most restart.maxPerHour times).
+  watchdog(statuses, now) {
+    if (!this.prevStatuses) return;
+    for (const s of this.services) {
+      const was = this.prevStatuses[s.id]?.up; const is = statuses[s.id]?.up;
+      if (!was || is || this.userStopped.has(s.id) || this.scheduler.preempted.has(s.id) || s.self) continue;
+      const list = this.crashes[s.id] || (this.crashes[s.id] = []);
+      const recent = list.filter((c) => now - new Date(c.at) < 3600000 && c.restarted).length;
+      const want = s.restart?.onCrash === true && recent < (s.restart.maxPerHour ?? 3);
+      const entry = { at: now.toISOString(), restarted: want };
+      list.unshift(entry); list.length = Math.min(list.length, 50);
+      this.saveJson('crashes.json', this.crashes);
+      this.notify({ level: 'warn', key: `crash-${s.id}`, title: `${s.name || s.id} stopped unexpectedly`, body: want ? 'Restarting it.' : (s.restart?.onCrash ? `Restarted ${recent} times this hour already; leaving it down.` : 'Auto-restart is off for this service.') });
+      if (want) setTimeout(async () => { const r = await startService(s); entry.message = r.message; this.audit({ actor: 'watchdog', service: s.id, action: 'restart', ok: r.ok, message: r.message }); }, (s.restart.delaySec ?? 5) * 1000);
+    }
+  }
+
+  // ---- deploy: git pull, optional build steps, restart ----
+  async deploy(s) {
+    const dir = s.deploy?.cwd || s.cwd || s.project;
+    if (!dir || !fs.existsSync(path.join(dir, '.git'))) return { ok: false, message: 'deploy needs a git project (service.project or deploy.cwd)' };
+    const log = [];
+    const step = async (label, file, args, timeout = 300000) => {
+      const viaCmd = process.platform === 'win32' && file !== 'git' && !/\.exe$/i.test(file);
+      const r = viaCmd ? await run('cmd.exe', ['/d', '/c', file, ...args], { cwd: dir, timeout }) : await run(file, args, { cwd: dir, timeout });
+      log.push(`${label}: ${r.ok ? 'ok' : (r.stderr || r.error || 'failed').trim().split(/\r?\n/).slice(-1)[0]}`);
+      return r.ok;
+    };
+    const before = (await run('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'])).stdout.trim();
+    if (!await step('git pull', 'git', ['-C', dir, 'pull', '--ff-only'], 120000)) return { ok: false, message: log.join('; ') };
+    const after = (await run('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'])).stdout.trim();
+    if (before === after && !s.deploy?.always) return { ok: true, message: `already up to date (${after})` };
+    for (const argv of s.deploy?.steps || []) { const [f, ...a] = argv; if (!await step(argv.join(' '), f, a)) return { ok: false, message: log.join('; ') }; }
+    if (this.state.statuses?.[s.id]?.up) {
+      const st = await stopService(s, this.snap); log.push(`stop: ${st.ok ? 'ok' : st.message}`);
+      await sleep(1500);
+      const r = await startService(s); log.push(`start: ${r.ok ? 'ok' : r.message}`);
+      if (!r.ok) return { ok: false, message: log.join('; ') };
+    }
+    return { ok: true, message: `${before} → ${after}; ${log.join('; ')}` };
+  }
+
+  // ---- editing services from the dashboard ----
+  saveServices(next, actor, what) {
+    const errors = validate({ ...this.config, services: next });
+    if (errors.length) return { ok: false, message: errors.join('; ') };
+    if (this.config.demo) { this.config.services = next; return { ok: true, message: 'demo mode: not saved' }; }
+    saveConfig(this.config, { services: next.map(stripRuntime) });
+    this.audit({ actor, action: 'config', what });
+    setTimeout(() => this.tick().catch(() => {}), 500);
+    return { ok: true };
+  }
+  addService(svc, actor = 'ui') { if (this.service(svc.id)) return { ok: false, message: `id ${svc.id} is taken` }; return this.saveServices([...this.services, svc], actor, `add ${svc.id}`); }
+  updateService(id, svc, actor = 'ui') { if (!this.service(id)) return { ok: false, message: `unknown service ${id}` }; if (svc.id !== id && this.service(svc.id)) return { ok: false, message: `id ${svc.id} is taken` }; return this.saveServices(this.services.map((s) => s.id === id ? svc : s), actor, `edit ${id}`); }
+  removeService(id, actor = 'ui') { const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` }; if (s.self) return { ok: false, message: 'LocalDeck itself stays' }; return this.saveServices(this.services.filter((x) => x.id !== id), actor, `remove ${id}`); }
+
+  // ---- AI per project, repofolio, peers, digest ----
+  async scanAi() {
+    for (const p of this.projects) { try { this.aiScan[p.path] = await scanProject(p.path); } catch { /* skip */ } }
+    this.saveJson('ai-scan.json', this.aiScan);
+    this.emit('projects', this.projects);
+  }
+
+  async refreshRepofolio() {
+    const src = findInventory(this.config, this.projects);
+    if (!src) { this.repofolio = null; this.repofolioByProject = {}; return; }
+    this.repofolio = await loadInventory(src);
+    this.repofolioByProject = joinProjects(this.projects, this.repofolio);
+  }
+
+  async pollPeers() {
+    const list = this.config.peers || [];
+    const results = await Promise.all(list.map((p) => pollPeer(p)));
+    this.peers = Object.fromEntries(results.map((r) => [r.name, r]));
+  }
+
+  async maybeDigest(now = new Date()) {
+    const d = this.config.digest; if (!d?.enabled) return;
+    const [h, m] = String(d.at || '08:30').split(':').map(Number);
+    if (now.getHours() * 60 + now.getMinutes() < h * 60 + m || this.digest?.day === now.toDateString()) return;
+    await this.sendDigest(now);
+  }
+
+  async sendDigest(now = new Date()) {
+    const lang = this.config.ui?.lang && this.config.ui.lang !== 'auto' ? this.config.ui.lang : (Intl.DateTimeFormat().resolvedOptions().locale || 'en');
+    const dg = await buildDigest(this, { assistant: this.assistant, useAi: this.config.digest?.useAi, lang, now });
+    this.digest = { ...dg, day: now.toDateString() };
+    this.saveJson('digest.json', this.digest);
+    const [title, ...rest] = dg.text.split('\n');
+    await this.notify({ level: 'warn', key: 'digest', state: now.toDateString(), force: true, title, body: rest.join('\n') });
+    return this.digest;
   }
 
   tailLog(id, lines = 200) {
@@ -219,3 +373,4 @@ export class Hub extends EventEmitter {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stripRuntime = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !k.startsWith('__')));

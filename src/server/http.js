@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { saveConfig } from '../config.js';
 import { validate } from '../config.js';
+import { extraRoutes } from './routes-extra.js';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -58,14 +59,15 @@ function send(res, status, data, headers = {}) {
 export function publicConfig(cfg) {
   return {
     ui: cfg.ui, tickSeconds: cfg.tickSeconds,
-    services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes })),
+    services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes, self: Boolean(s.self), restart: s.restart, deploy: s.deploy ? { steps: s.deploy.steps || [] } : undefined })),
     gpu: cfg.gpu, rules: cfg.rules, maintenance: cfg.maintenance,
     notify: { minLevel: cfg.notify.minLevel, channels: (cfg.notify.channels || []).map((c) => ({ type: c.type, enabled: c.enabled !== false })) },
-    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp,
+    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo),
   };
 }
 
-export function createServer({ hub, config, assistant, logger = console }) {
+export function createServer({ hub, config, assistant, logger = console, rebuildAssistant = async () => {} }) {
+  if (assistant !== undefined && !hub.assistant) hub.assistant = assistant;
   const failed = new Map();
   const clients = new Set();
   const push = (event, data) => { const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(msg); };
@@ -80,7 +82,7 @@ export function createServer({ hub, config, assistant, logger = console }) {
     res.setHeader('referrer-policy', 'no-referrer');
     try {
       if (!p.startsWith('/api/')) return serveStatic(p, res);
-      if (p === '/api/health') return send(res, 200, { ok: true, name: 'localdeck', tick: hub.state.tick });
+      if (p === '/api/health') return send(res, 200, { ok: true, name: 'localdeck', tick: hub.state.tick, demo: Boolean(config.demo) });
 
       if (p === '/api/login' && req.method === 'POST') {
         const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
@@ -98,8 +100,9 @@ export function createServer({ hub, config, assistant, logger = console }) {
       if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'set-cookie': 'ld_session=; Path=/; Max-Age=0' });
 
       // GPU leases: local programs may call without a token.
-      const leaseRoute = p.startsWith('/api/gpu/lease');
-      const authed = isAuthed(req, config.auth.token);
+      // AI usage reports too: a local script can log its own model calls.
+      const leaseRoute = p.startsWith('/api/gpu/lease') || (p === '/api/ai/usage' && req.method === 'POST');
+      const authed = Boolean(config.demo) || isAuthed(req, config.auth.token);
       if (!authed && !(leaseRoute && isDirectLocal(req))) return send(res, 401, { error: 'login required' });
       if (req.method !== 'GET' && !leaseRoute && req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
 
@@ -120,6 +123,12 @@ export function createServer({ hub, config, assistant, logger = console }) {
         return l ? send(res, 200, { lease: l }) : send(res, 404, { error: 'no such lease' });
       }
       if ((m = p.match(/^\/api\/gpu\/lease\/([\w-]+)$/)) && req.method === 'DELETE') return send(res, 200, { released: hub.scheduler.releaseLease(m[1]) });
+      if (p === '/api/ai/usage' && req.method === 'POST') {
+        const b = await body(req);
+        if (!b.model) return send(res, 400, { error: 'need model' });
+        const e = hub.usage.add({ ...b, source: 'api', project: b.project || String(req.headers['x-localdeck-client'] || '') });
+        return send(res, 200, { ok: true, costUSD: e.costUSD });
+      }
       if (leaseRoute && !authed) return send(res, 404, { error: 'not found' });
 
       if (p === '/api/state') return send(res, 200, hub.state);
@@ -137,7 +146,7 @@ export function createServer({ hub, config, assistant, logger = console }) {
         return send(res, 200, lines);
       }
       if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/log$/))) return send(res, 200, hub.tailLog(m[1], Math.min(Number(url.searchParams.get('lines')) || 200, 2000)));
-      if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/(start|stop|restart|autostart-on|autostart-off|unload-ollama)$/)) && req.method === 'POST') {
+      if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/(start|stop|restart|autostart-on|autostart-off|unload-ollama|deploy)$/)) && req.method === 'POST') {
         const b = await body(req);
         const r = await hub.act(m[1], m[2], { force: Boolean(b.force), actor: req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui' });
         return send(res, r.blocked ? 409 : r.ok ? 200 : 500, r);
@@ -154,12 +163,14 @@ export function createServer({ hub, config, assistant, logger = console }) {
         hub.audit({ actor: 'ui', action: 'gpu-settings', enforce: config.gpu.enforce, windows: config.gpu.windows.length });
         return send(res, 200, { ok: true, gpu: config.gpu });
       }
+      const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
+      if (await extraRoutes({ req, res, p, url, hub, config, send, body, actor, rebuildAssistant })) return;
       if (p === '/api/assistant' && req.method === 'POST') {
-        if (!assistant) return send(res, 503, { error: 'assistant not configured' });
+        if (!hub.assistant) return send(res, 503, { error: 'assistant not configured' });
         const b = await body(req, 512 * 1024);
-        return send(res, 200, await assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : []));
+        return send(res, 200, await hub.assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : []));
       }
-      if (p === '/api/assistant/info') return send(res, 200, assistant ? assistant.info() : { available: false });
+      if (p === '/api/assistant/info') return send(res, 200, hub.assistant ? hub.assistant.info() : { available: false });
       if (p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
         res.write(`event: state\ndata: ${JSON.stringify(hub.state)}\n\n`);

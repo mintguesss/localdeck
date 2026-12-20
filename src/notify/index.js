@@ -16,7 +16,7 @@ export function createNotifier(config, { log = () => {} } = {}) {
   const recent = new Map();
   return async function notify(msg) {
     const n = config.notify || {};
-    if ((LEVELS[msg.level] ?? 0) < (LEVELS[n.minLevel] ?? 1)) return;
+    if (!msg.force && (LEVELS[msg.level] ?? 0) < (LEVELS[n.minLevel] ?? 1)) return;
     const k = `${msg.key}|${msg.state || ''}`;
     if (recent.has(k) && Date.now() - recent.get(k) < 10 * 60000) return; // flap guard
     recent.set(k, Date.now());
