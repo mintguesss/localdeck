@@ -1,0 +1,199 @@
+// VRAM scheduler.
+//
+// A consumer GPU can't give each process a hard memory cap, so the scheduler
+// works one level up: it knows each workload's priority and how much it needs
+// at peak, keeps track of who needs memory right now (a reservation window, a
+// workload that reports it's busy, or a client that asked for a lease) and,
+// when the free memory can't cover that, asks lower-priority workloads to give
+// memory back: unload Ollama models first, stop services marked as stoppable
+// next. Stopped services are started again once the demand is over.
+//
+// plan() and decideLease() are pure; GpuScheduler wires them to the machine.
+
+export function plan({ totalMB, usedMB, safetyMB = 0, workloads, demands }) {
+  const byId = new Map(workloads.map((w) => [w.id, w]));
+  const perOwner = new Map();
+  for (const d of demands) {
+    const prev = perOwner.get(d.owner);
+    if (!prev || d.mb > prev.mb) perOwner.set(d.owner, d);
+  }
+  let needed = 0;
+  for (const d of perOwner.values()) {
+    const use = byId.get(d.owner)?.usageMB ?? 0;
+    needed += Math.max(0, d.mb - use);
+  }
+  const free = totalMB - usedMB - safetyMB;
+  const deficit = Math.round(needed - free);
+  const topPriority = Math.max(-Infinity, ...[...perOwner.values()].map((d) => d.priority ?? byId.get(d.owner)?.priority ?? 0));
+  const actions = [];
+  if (deficit > 0) {
+    const owners = new Set(perOwner.keys());
+    const victims = workloads
+      .filter((w) => !owners.has(w.id) && (w.priority ?? 0) < topPriority && w.preempt && w.preempt !== 'none' && (w.usageMB || 0) > 0)
+      .sort((a, b) => (a.priority - b.priority) || (b.usageMB - a.usageMB));
+    let freed = 0;
+    for (const v of victims) {
+      if (freed >= deficit) break;
+      actions.push({ type: v.preempt, id: v.id, freesMB: v.usageMB, reason: `needs ${deficit} MB for ${[...owners].join(', ')}` });
+      freed += v.usageMB;
+    }
+  }
+  return { needed: Math.round(needed), free: Math.round(free), deficit, topPriority: Number.isFinite(topPriority) ? topPriority : null, actions };
+}
+
+export function decideLease({ totalMB, usedMB, safetyMB = 0, outstandingMB = 0, workloads, request }) {
+  const free = totalMB - usedMB - safetyMB - outstandingMB;
+  if (free >= request.mb) return { decision: 'grant', actions: [], free: Math.round(free) };
+  const short = request.mb - free;
+  const victims = workloads
+    .filter((w) => w.id !== request.owner && (w.priority ?? 0) < request.priority && w.preempt && w.preempt !== 'none' && (w.usageMB || 0) > 0)
+    .sort((a, b) => (a.priority - b.priority) || (b.usageMB - a.usageMB));
+  const actions = []; let freed = 0;
+  for (const v of victims) {
+    if (freed >= short) break;
+    actions.push({ type: v.preempt, id: v.id, freesMB: v.usageMB, reason: `lease for ${request.client} (${request.mb} MB)` });
+    freed += v.usageMB;
+  }
+  if (freed >= short) return { decision: 'grant-after-preempt', actions, free: Math.round(free) };
+  return { decision: 'wait', actions: [], free: Math.round(free), shortMB: Math.round(short - freed) };
+}
+
+let leaseSeq = 0;
+
+export class GpuScheduler {
+  constructor({ config, executors, notify = () => {}, now = () => new Date() }) {
+    this.config = config; this.exec = executors; this.notify = notify; this.now = now;
+    this.leases = new Map();
+    this.preempted = new Map(); // service id -> { at, reason }
+    this.cooldown = new Map(); // service id -> ms timestamp
+    this.lastDemandAt = new Map(); // owner id -> ms
+    this.log = [];
+    this.last = null;
+  }
+
+  get settings() { return this.config.gpu; }
+
+  record(entry) {
+    this.log.unshift({ at: this.now().toISOString(), ...entry });
+    this.log.length = Math.min(this.log.length, 200);
+  }
+
+  workloads(services, statuses) {
+    return services.filter((s) => s.gpu).map((s) => ({
+      id: s.id, name: s.name || s.id, priority: s.gpu.priority ?? 0, peakMB: s.gpu.peakMB ?? 0, idleMB: s.gpu.idleMB ?? 0,
+      preempt: s.gpu.preempt || 'none', usageMB: statuses[s.id]?.vramMB || 0, running: Boolean(statuses[s.id]?.up),
+    }));
+  }
+
+  demands({ services, statuses, activeWindows, probes }) {
+    const out = [];
+    const prio = (id) => services.find((s) => s.id === id)?.gpu?.priority ?? 0;
+    const peak = (id) => services.find((s) => s.id === id)?.gpu?.peakMB ?? 0;
+    for (const w of activeWindows) out.push({ owner: w.for, mb: w.mb || peak(w.for), priority: prio(w.for), reason: `window ${w.label || ''} ${w.start}-${w.end}`.replace(/\s+/g, ' ') });
+    for (const s of services) {
+      if (!s.gpu?.activeProbe || !statuses[s.id]?.up) continue;
+      if (isActive(s.gpu.activeProbe, probes[s.id])) out.push({ owner: s.id, mb: s.gpu.peakMB || 0, priority: s.gpu.priority ?? 0, reason: 'reports active' });
+    }
+    const t = this.now().getTime();
+    for (const l of this.leases.values()) {
+      if (l.expiresAt < t) { this.leases.delete(l.id); this.record({ type: 'lease-expired', id: l.id, client: l.client }); continue; }
+      if (l.state === 'granted') out.push({ owner: l.owner || `lease:${l.id}`, mb: l.owner ? l.mb : (t - l.grantedAt < 90000 ? l.mb : 0), priority: l.priority, reason: `lease ${l.client}` });
+    }
+    return out;
+  }
+
+  async tick({ gpu, services, statuses, activeWindows, probes }) {
+    if (!gpu) { this.last = { ok: false, reason: 'no GPU data' }; return this.last; }
+    const workloads = this.workloads(services, statuses);
+    const demands = this.demands({ services, statuses, activeWindows, probes });
+    const p = plan({ totalMB: gpu.totalMB, usedMB: gpu.usedMB, safetyMB: this.settings.safetyMB, workloads, demands });
+    const t = this.now().getTime();
+    for (const d of demands) this.lastDemandAt.set(d.owner, t);
+    const executed = [];
+    if (p.actions.length) {
+      for (const a of p.actions) {
+        if ((this.cooldown.get(a.id) || 0) > t) continue;
+        if (!this.settings.enforce) { executed.push({ ...a, dryRun: true }); continue; }
+        const svc = services.find((s) => s.id === a.id);
+        const r = await this.run(a, svc);
+        executed.push({ ...a, ok: r.ok, message: r.message });
+        this.cooldown.set(a.id, t + 60000);
+      }
+      if (executed.length) this.notify({ level: this.settings.enforce ? 'warn' : 'info', key: 'gpu-preempt', title: this.settings.enforce ? 'VRAM: freed memory' : 'VRAM: would free memory', body: executed.map((e) => `${e.type} ${e.id} (~${e.freesMB} MB): ${e.reason}`).join('\n') });
+    }
+    // Restore services this scheduler stopped once nothing above them needs memory.
+    const restoreAfter = (this.settings.restoreAfterSec ?? 180) * 1000;
+    for (const [id, info] of this.preempted) {
+      const svc = services.find((s) => s.id === id); if (!svc) { this.preempted.delete(id); continue; }
+      const myPrio = svc.gpu?.priority ?? 0;
+      const blocking = demands.some((d) => (d.priority ?? 0) > myPrio);
+      const lastBlock = Math.max(0, ...[...this.lastDemandAt.entries()].filter(([o]) => (services.find((s) => s.id === o)?.gpu?.priority ?? 100) > myPrio).map(([, v]) => v));
+      const freeNow = gpu.totalMB - gpu.usedMB - this.settings.safetyMB;
+      if (blocking || t - Math.max(lastBlock, Date.parse(info.at)) < restoreAfter || freeNow < (svc.gpu?.peakMB || 0) * 0.8) continue;
+      if (statuses[id]?.up) { this.preempted.delete(id); continue; }
+      const r = await this.exec.startService(svc);
+      this.record({ type: 'restore', id, ok: r.ok, message: r.message });
+      this.notify({ level: 'info', key: `gpu-restore-${id}`, title: `VRAM: restarted ${svc.name || id}`, body: r.message });
+      this.preempted.delete(id);
+    }
+    this.last = { ok: true, at: this.now().toISOString(), totalMB: gpu.totalMB, usedMB: gpu.usedMB, ...p, demands, workloads, executed, enforce: this.settings.enforce };
+    return this.last;
+  }
+
+  async run(action, svc) {
+    let r;
+    if (action.type === 'ollama-unload') r = await this.exec.unloadOllama(svc);
+    else if (action.type === 'stop-service') { r = await this.exec.stopService(svc); if (r.ok) this.preempted.set(action.id, { at: this.now().toISOString(), reason: action.reason }); }
+    else r = { ok: false, message: `unknown action ${action.type}` };
+    this.record({ type: action.type, id: action.id, freesMB: action.freesMB, reason: action.reason, ok: r.ok, message: r.message });
+    return r;
+  }
+
+  // ---- leases (local clients ask before loading a model) ----
+  async requestLease({ client, mb, priority, owner, ttlSec = 600 }, ctx) {
+    const gpu = ctx.gpu; if (!gpu) return { decision: 'wait', reason: 'no GPU data yet' };
+    const svc = owner ? ctx.services.find((s) => s.id === owner) : null;
+    const prio = priority ?? svc?.gpu?.priority ?? this.settings.defaultLeasePriority ?? 30;
+    const t = this.now().getTime();
+    const outstanding = [...this.leases.values()].filter((l) => l.state === 'granted' && !l.owner && t - l.grantedAt < 90000).reduce((a, l) => a + l.mb, 0);
+    const workloads = this.workloads(ctx.services, ctx.statuses);
+    const d = decideLease({ totalMB: gpu.totalMB, usedMB: gpu.usedMB, safetyMB: this.settings.safetyMB, outstandingMB: outstanding, workloads, request: { client, mb, priority: prio, owner } });
+    if (d.decision === 'wait') { this.record({ type: 'lease-wait', client, mb, shortMB: d.shortMB }); return { ...d, retryAfterSec: 15 }; }
+    for (const a of d.actions) { const s = ctx.services.find((x) => x.id === a.id); if (this.settings.enforce) await this.run(a, s); }
+    const id = `L${Date.now().toString(36)}${(++leaseSeq).toString(36)}`;
+    const lease = { id, client: String(client).slice(0, 60), mb, priority: prio, owner: owner || null, state: 'granted', grantedAt: t, expiresAt: t + ttlSec * 1000 };
+    this.leases.set(id, lease);
+    this.record({ type: 'lease-grant', id, client: lease.client, mb, priority: prio, preempted: d.actions.map((a) => a.id) });
+    return { decision: 'grant', lease, preempted: d.actions.map((a) => a.id) };
+  }
+
+  renewLease(id, ttlSec = 600) {
+    const l = this.leases.get(id); if (!l) return null;
+    l.expiresAt = this.now().getTime() + ttlSec * 1000; return l;
+  }
+
+  releaseLease(id) {
+    const l = this.leases.get(id); if (!l) return false;
+    this.leases.delete(id); this.record({ type: 'lease-release', id, client: l.client }); return true;
+  }
+
+  // Manual start from the UI: would this fit without pushing out something more important?
+  admission(svc, gpu, statuses) {
+    if (!svc.gpu || !gpu) return { ok: true };
+    const free = gpu.totalMB - gpu.usedMB - this.settings.safetyMB;
+    const need = (svc.gpu.peakMB || 0) - (statuses[svc.id]?.vramMB || 0);
+    const busyAbove = (this.last?.demands || []).filter((d) => (d.priority ?? 0) > (svc.gpu.priority ?? 0));
+    if (busyAbove.length && need > free) return { ok: false, reason: `${busyAbove.map((d) => d.owner).join(', ')} has VRAM reserved; ${svc.id} needs ~${need} MB, ${Math.max(0, Math.round(free))} MB free` };
+    if (need > free) return { ok: true, warn: `${svc.id} may need ~${need} MB at peak; ${Math.max(0, Math.round(free))} MB free` };
+    return { ok: true };
+  }
+}
+
+// activeProbe: { path: 'active_sessions', nonEmpty: true } or { path: 'busy', equals: true }
+export function isActive(probeCfg, result) {
+  if (!result?.json) return false;
+  const v = String(probeCfg.path || '').split('.').filter(Boolean).reduce((o, k) => (o == null ? o : o[k]), result.json);
+  if (probeCfg.nonEmpty) return Array.isArray(v) ? v.length > 0 : Boolean(v);
+  if ('equals' in probeCfg) return v === probeCfg.equals;
+  return Boolean(v);
+}

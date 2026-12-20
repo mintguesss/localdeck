@@ -1,0 +1,30 @@
+{
+  "name": "localdeck",
+  "version": "0.1.0",
+  "description": "A control deck for the AI services and side projects on your own machine: status, autostart, logs, and a VRAM scheduler so local models stop fighting over one GPU.",
+  "type": "module",
+  "bin": {
+    "localdeck": "bin/localdeck.js"
+  },
+  "scripts": {
+    "start": "node bin/localdeck.js serve",
+    "test": "node --test test/*.test.js",
+    "check": "node bin/localdeck.js check"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "dashboard",
+    "vram",
+    "gpu",
+    "ollama",
+    "local-ai",
+    "homelab",
+    "self-hosted",
+    "tailscale",
+    "mcp",
+    "windows"
+  ],
+  "license": "MIT"
+}

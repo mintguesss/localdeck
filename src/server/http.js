@@ -1,0 +1,188 @@
+// HTTP API + static UI. Every route except /api/health and the login needs a
+// session cookie or a bearer token. Writes also need the X-LocalDeck header,
+// which a cross-site form or image can't send.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { saveConfig } from '../config.js';
+import { validate } from '../config.js';
+
+const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+
+export function sessionValue(token) { return crypto.createHmac('sha256', token).update('localdeck-session-v1').digest('base64url'); }
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function cookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+  return out;
+}
+
+export function isAuthed(req, token) {
+  if (!token) return false;
+  const h = req.headers.authorization || '';
+  if (h.startsWith('Bearer ') && safeEqual(h.slice(7), token)) return true;
+  const c = cookies(req).ld_session;
+  return Boolean(c) && safeEqual(c, sessionValue(token));
+}
+
+// Direct loopback only: tailscale serve also connects from 127.0.0.1, but it
+// adds forwarding / Tailscale-User headers, so those requests don't count.
+export function isDirectLocal(req) {
+  const a = req.socket.remoteAddress || '';
+  const loop = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+  const forwarded = Object.keys(req.headers).some((k) => k === 'x-forwarded-for' || k === 'forwarded' || k.startsWith('tailscale-'));
+  return loop && !forwarded;
+}
+
+async function body(req, limit = 256 * 1024) {
+  let size = 0; const chunks = [];
+  for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 }); chunks.push(c); }
+  if (!chunks.length) return {};
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('bad JSON'), { status: 400 }); }
+}
+
+function send(res, status, data, headers = {}) {
+  const text = JSON.stringify(data);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(text);
+}
+
+export function publicConfig(cfg) {
+  return {
+    ui: cfg.ui, tickSeconds: cfg.tickSeconds,
+    services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes })),
+    gpu: cfg.gpu, rules: cfg.rules, maintenance: cfg.maintenance,
+    notify: { minLevel: cfg.notify.minLevel, channels: (cfg.notify.channels || []).map((c) => ({ type: c.type, enabled: c.enabled !== false })) },
+    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp,
+  };
+}
+
+export function createServer({ hub, config, assistant, logger = console }) {
+  const failed = new Map();
+  const clients = new Set();
+  const push = (event, data) => { const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(msg); };
+  hub.on('state', (s) => push('state', s));
+  hub.on('projects', (p) => push('projects', p));
+  setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'no-referrer');
+    try {
+      if (!p.startsWith('/api/')) return serveStatic(p, res);
+      if (p === '/api/health') return send(res, 200, { ok: true, name: 'localdeck', tick: hub.state.tick });
+
+      if (p === '/api/login' && req.method === 'POST') {
+        const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+        const f = failed.get(ip) || { n: 0, until: 0 };
+        if (f.until > Date.now()) return send(res, 429, { error: 'too many attempts, wait a minute' });
+        const b = await body(req);
+        if (!config.auth.token || !safeEqual(b.token || '', config.auth.token)) {
+          f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(ip, f);
+          return send(res, 401, { error: 'wrong token' });
+        }
+        failed.delete(ip);
+        const secure = req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
+        return send(res, 200, { ok: true }, { 'set-cookie': `ld_session=${sessionValue(config.auth.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure ? '; Secure' : ''}` });
+      }
+      if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'set-cookie': 'ld_session=; Path=/; Max-Age=0' });
+
+      // GPU leases: local programs may call without a token.
+      const leaseRoute = p.startsWith('/api/gpu/lease');
+      const authed = isAuthed(req, config.auth.token);
+      if (!authed && !(leaseRoute && isDirectLocal(req))) return send(res, 401, { error: 'login required' });
+      if (req.method !== 'GET' && !leaseRoute && req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
+
+      const ctx = () => ({ gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} });
+
+      if (p === '/api/gpu/lease' && req.method === 'POST') {
+        const b = await body(req);
+        const mb = Number(b.mb);
+        if (!b.client || !Number.isFinite(mb) || mb <= 0 || mb > 1e6) return send(res, 400, { error: 'need client and mb' });
+        if (b.owner && !hub.service(b.owner)) return send(res, 400, { error: `unknown owner ${b.owner}` });
+        const r = await hub.scheduler.requestLease({ client: b.client, mb, priority: Number.isFinite(b.priority) ? b.priority : undefined, owner: b.owner, ttlSec: Math.min(Number(b.ttlSec) || 600, 86400) }, ctx());
+        hub.audit({ actor: authed ? 'api' : 'local-client', action: 'lease', client: b.client, mb, decision: r.decision });
+        return send(res, r.decision === 'grant' ? 200 : 202, r);
+      }
+      let m;
+      if ((m = p.match(/^\/api\/gpu\/lease\/([\w-]+)\/renew$/)) && req.method === 'POST') {
+        const b = await body(req); const l = hub.scheduler.renewLease(m[1], Math.min(Number(b.ttlSec) || 600, 86400));
+        return l ? send(res, 200, { lease: l }) : send(res, 404, { error: 'no such lease' });
+      }
+      if ((m = p.match(/^\/api\/gpu\/lease\/([\w-]+)$/)) && req.method === 'DELETE') return send(res, 200, { released: hub.scheduler.releaseLease(m[1]) });
+      if (leaseRoute && !authed) return send(res, 404, { error: 'not found' });
+
+      if (p === '/api/state') return send(res, 200, hub.state);
+      if (p === '/api/config') return send(res, 200, publicConfig(config));
+      if (p === '/api/projects') return send(res, 200, hub.projects);
+      if (p === '/api/maintenance') return send(res, 200, hub.maintenance());
+      if (p === '/api/gpu') {
+        return send(res, 200, {
+          history: hub.history, scheduler: hub.scheduler.last, log: hub.scheduler.log, leases: [...hub.scheduler.leases.values()],
+          preempted: Object.fromEntries(hub.scheduler.preempted), windows: config.gpu.windows, suggested: hub.suggestedWindows, enforce: config.gpu.enforce,
+        });
+      }
+      if (p === '/api/audit') {
+        let lines = []; try { lines = fs.readFileSync(path.join(config.stateDir, 'audit.log'), 'utf8').trim().split('\n').slice(-150).reverse().map((l) => JSON.parse(l)); } catch { /* none yet */ }
+        return send(res, 200, lines);
+      }
+      if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/log$/))) return send(res, 200, hub.tailLog(m[1], Math.min(Number(url.searchParams.get('lines')) || 200, 2000)));
+      if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/(start|stop|restart|autostart-on|autostart-off|unload-ollama)$/)) && req.method === 'POST') {
+        const b = await body(req);
+        const r = await hub.act(m[1], m[2], { force: Boolean(b.force), actor: 'ui' });
+        return send(res, r.blocked ? 409 : r.ok ? 200 : 500, r);
+      }
+      if (p === '/api/gpu/settings' && req.method === 'POST') {
+        const b = await body(req);
+        const patch = { gpu: {} };
+        if (typeof b.enforce === 'boolean') patch.gpu.enforce = b.enforce;
+        if (Array.isArray(b.windows)) patch.gpu.windows = b.windows.slice(0, 100).map((w) => ({ for: String(w.for), days: w.days, start: String(w.start), end: String(w.end), label: String(w.label || '').slice(0, 60), mb: w.mb ? Number(w.mb) : undefined, leadMin: w.leadMin ?? 10, enabled: w.enabled !== false }));
+        const trial = { ...config, gpu: { ...config.gpu, ...patch.gpu } };
+        const errors = validate(trial);
+        if (errors.length) return send(res, 400, { error: errors.join('; ') });
+        saveConfig(config, patch);
+        hub.audit({ actor: 'ui', action: 'gpu-settings', enforce: config.gpu.enforce, windows: config.gpu.windows.length });
+        return send(res, 200, { ok: true, gpu: config.gpu });
+      }
+      if (p === '/api/assistant' && req.method === 'POST') {
+        if (!assistant) return send(res, 503, { error: 'assistant not configured' });
+        const b = await body(req, 512 * 1024);
+        return send(res, 200, await assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : []));
+      }
+      if (p === '/api/assistant/info') return send(res, 200, assistant ? assistant.info() : { available: false });
+      if (p === '/api/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+        res.write(`event: state\ndata: ${JSON.stringify(hub.state)}\n\n`);
+        clients.add(res); req.on('close', () => clients.delete(res));
+        return;
+      }
+      return send(res, 404, { error: 'not found' });
+    } catch (e) {
+      logger.warn(`${req.method} ${p}: ${e.stack || e}`);
+      return send(res, e.status || 500, { error: e.message });
+    }
+  });
+
+  function serveStatic(p, res) {
+    let file = p === '/' ? '/index.html' : p;
+    file = path.normalize(path.join(WEB, decodeURIComponent(file)));
+    if (!file.startsWith(WEB + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(WEB, 'index.html');
+    res.writeHead(200, {
+      'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache',
+      'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    });
+    fs.createReadStream(file).pipe(res);
+  }
+
+  return server;
+}

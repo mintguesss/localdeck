@@ -1,0 +1,177 @@
+// Windows snapshot: one PowerShell call per tick collects processes, listening
+// ports, per-process GPU memory (performance counters, because nvidia-smi
+// reports N/A per process under WDDM), disks, scheduled tasks and the
+// Startup folder.
+import { powershellJson, powershell } from '../util/exec.js';
+
+const SNAPSHOT = String.raw`
+$taskNames = @(); if ($env:LD_ARG_tasks) { $taskNames = $env:LD_ARG_tasks | ConvertFrom-Json }
+$procs = @(Get-CimInstance Win32_Process | ForEach-Object {
+  $cl = $_.CommandLine; if ($cl -and $cl.Length -gt 600) { $cl = $cl.Substring(0,600) }
+  [pscustomobject]@{ pid=[int]$_.ProcessId; ppid=[int]$_.ParentProcessId; name=$_.Name; exe=$_.ExecutablePath; cmd=$cl; wsMB=[math]::Round($_.WorkingSetSize/1MB) }
+})
+$listen = @()
+$gpu = @{}
+try {
+  $samples = (Get-Counter -Counter '\GPU Process Memory(*)\Dedicated Usage','\GPU Process Memory(*)\Shared Usage' -ErrorAction Stop).CounterSamples
+  foreach ($s in $samples) {
+    $m = [regex]::Match($s.InstanceName, 'pid_(\d+)'); if (-not $m.Success) { continue }
+    $id = $m.Groups[1].Value
+    if (-not $gpu.ContainsKey($id)) { $gpu[$id] = @{ dedicatedMB = 0; sharedMB = 0 } }
+    if ($s.Path -like '*dedicated usage') { $gpu[$id].dedicatedMB += [math]::Round($s.CookedValue/1MB) } else { $gpu[$id].sharedMB += [math]::Round($s.CookedValue/1MB) }
+  }
+} catch { }
+$gpuList = @($gpu.GetEnumerator() | Where-Object { $_.Value.dedicatedMB -gt 0 -or $_.Value.sharedMB -gt 64 } | ForEach-Object {
+  [pscustomobject]@{ pid=[int]$_.Key; dedicatedMB=$_.Value.dedicatedMB; sharedMB=$_.Value.sharedMB }
+})
+$disks = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used -ne $null -and ($_.Used + $_.Free) -gt 0 } | ForEach-Object {
+  [pscustomobject]@{ name=$_.Name; usedGB=[math]::Round($_.Used/1GB,1); freeGB=[math]::Round($_.Free/1GB,1) }
+})
+$tasks = @(foreach ($n in $taskNames) {
+  $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+  if (-not $t) { [pscustomobject]@{ name=$n; exists=$false }; continue }
+  $i = $t | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
+  [pscustomobject]@{ name=$n; exists=$true; state=[string]$t.State; enabled=($t.Settings.Enabled -eq $true); lastResult=$i.LastTaskResult; lastRun=$(if ($i.LastRunTime) { $i.LastRunTime.ToString('o') } else { $null }) }
+})
+$startupDir = [Environment]::GetFolderPath('Startup')
+$sh = New-Object -ComObject WScript.Shell
+function Lnk($f, $enabled) { $l = $sh.CreateShortcut($f.FullName); [pscustomobject]@{ file=$f.Name; enabled=$enabled; target=$l.TargetPath; args=$l.Arguments; cwd=$l.WorkingDirectory } }
+$startup = @()
+$startup += @(Get-ChildItem $startupDir -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $true })
+$startup += @(Get-ChildItem (Join-Path $startupDir 'LocalDeck-disabled') -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $false })
+[pscustomobject]@{ at=(Get-Date).ToString('o'); processes=$procs; listen=$listen; gpuProcesses=$gpuList; disks=$disks; tasks=$tasks; startup=$startup; startupDir=$startupDir } | ConvertTo-Json -Depth 4 -Compress
+`;
+
+export async function snapshot({ taskNames = [] } = {}) {
+  const r = await powershellJson(SNAPSHOT, { args: { tasks: taskNames }, timeout: 45000 });
+  if (!r.ok) return { ok: false, error: r.error };
+  return normalize(r.data);
+}
+
+function normalize(d) {
+  for (const k of ['processes', 'listen', 'gpuProcesses', 'disks', 'tasks', 'startup']) d[k] = d[k] ? [].concat(d[k]) : [];
+  return { ok: true, ...d };
+}
+
+// A long-lived PowerShell process: starting powershell.exe and loading the
+// CIM / ScheduledTasks modules costs seconds, so the tick reuses one process.
+// Protocol: one JSON request per line in, one JSON reply per line out.
+const WORKER = String.raw`
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$ErrorActionPreference = 'Continue'
+$snapshotScript = [ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:LD_SNAPSHOT)))
+while ($true) {
+  $line = [Console]::In.ReadLine(); if ($line -eq $null) { break }
+  $req = $line | ConvertFrom-Json
+  try {
+    $env:LD_ARG_tasks = ($req.tasks | ConvertTo-Json -Compress)
+    $data = & $snapshotScript
+    [Console]::Out.WriteLine('{"id":' + $req.id + ',"ok":true,"data":' + $data + '}')
+  } catch {
+    [Console]::Out.WriteLine((@{ id = $req.id; ok = $false; error = [string]$_ } | ConvertTo-Json -Compress))
+  }
+  [Console]::Out.Flush()
+}
+`;
+
+export class SnapshotWorker {
+  constructor() { this.child = null; this.buf = ''; this.pending = new Map(); this.seq = 0; }
+  async ensure() {
+    if (this.child && this.child.exitCode === null) return;
+    const { spawn } = await import('node:child_process');
+    const env = { ...process.env, LD_SNAPSHOT: Buffer.from(SNAPSHOT, 'utf8').toString('base64') };
+    const encoded = Buffer.from(WORKER, 'utf16le').toString('base64');
+    this.child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    this.child.stdout.setEncoding('utf8');
+    this.child.stdout.on('data', (chunk) => {
+      this.buf += chunk;
+      let i;
+      while ((i = this.buf.indexOf('\n')) >= 0) {
+        const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1);
+        if (!line.startsWith('{')) continue;
+        let msg; try { msg = JSON.parse(line); } catch { continue; }
+        const p = this.pending.get(msg.id); if (!p) continue;
+        this.pending.delete(msg.id); clearTimeout(p.timer);
+        p.resolve(msg.ok ? normalize(msg.data) : { ok: false, error: msg.error });
+      }
+    });
+    this.child.on('exit', () => { for (const p of this.pending.values()) { clearTimeout(p.timer); p.resolve({ ok: false, error: 'worker exited' }); } this.pending.clear(); });
+  }
+  async snapshot({ taskNames = [] } = {}) {
+    await this.ensure();
+    const id = ++this.seq;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this.pending.delete(id); resolve({ ok: false, error: 'snapshot timed out' }); this.stop(); }, 60000);
+      this.pending.set(id, { resolve, timer });
+      this.child.stdin.write(JSON.stringify({ id, tasks: taskNames }) + '\n');
+    });
+  }
+  stop() { try { this.child?.kill(); } catch { /* already gone */ } this.child = null; }
+}
+
+// netstat is ~100 ms; Get-NetTCPConnection is ~1.5 s.
+export async function listeningPorts() {
+  const { run } = await import('../util/exec.js');
+  const r = await run('netstat.exe', ['-ano', '-p', 'TCP'], { timeout: 10000 });
+  const r6 = await run('netstat.exe', ['-ano', '-p', 'TCPv6'], { timeout: 10000 });
+  return parseNetstat(r.stdout + '\n' + r6.stdout);
+}
+
+export function parseNetstat(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.trim().split(/\s+/);
+    if (m.length < 5 || !/^TCP/i.test(m[0]) || m[3] !== 'LISTENING') continue;
+    const local = m[1]; const idx = local.lastIndexOf(':');
+    out.push({ addr: local.slice(0, idx).replace(/^\[|\]$/g, ''), port: Number(local.slice(idx + 1)), pid: Number(m[4]) });
+  }
+  return out;
+}
+
+// ---- control primitives (each one is a fixed script; values arrive as env vars) ----
+export const scheduledTask = {
+  start: (name) => powershell('Start-ScheduledTask -TaskName $env:LD_ARG_name -ErrorAction Stop', { args: { name } }),
+  stop: (name) => powershell('Stop-ScheduledTask -TaskName $env:LD_ARG_name -ErrorAction Stop', { args: { name } }),
+  enable: (name) => powershell('Enable-ScheduledTask -TaskName $env:LD_ARG_name -ErrorAction Stop | Out-Null', { args: { name } }),
+  disable: (name) => powershell('Disable-ScheduledTask -TaskName $env:LD_ARG_name -ErrorAction Stop | Out-Null', { args: { name } }),
+};
+
+const STARTUP_MOVE = String.raw`
+$dir = [Environment]::GetFolderPath('Startup'); $off = Join-Path $dir 'LocalDeck-disabled'
+New-Item -ItemType Directory -Force $off | Out-Null
+$file = [IO.Path]::GetFileName($env:LD_ARG_file)
+if ($env:LD_ARG_enable -eq '1') { Move-Item (Join-Path $off $file) (Join-Path $dir $file) -ErrorAction Stop }
+else { Move-Item (Join-Path $dir $file) (Join-Path $off $file) -ErrorAction Stop }
+`;
+const STARTUP_RUN = String.raw`
+$dir = [Environment]::GetFolderPath('Startup'); $file = [IO.Path]::GetFileName($env:LD_ARG_file)
+$p = Join-Path $dir $file; if (-not (Test-Path $p)) { $p = Join-Path (Join-Path $dir 'LocalDeck-disabled') $file }
+Invoke-Item -LiteralPath $p -ErrorAction Stop
+`;
+export const startupFolder = {
+  setEnabled: (file, enable) => powershell(STARTUP_MOVE, { args: { file, enable: enable ? '1' : '0' } }),
+  run: (file) => powershell(STARTUP_RUN, { args: { file } }),
+};
+
+export async function killTree(pid) {
+  const { run } = await import('../util/exec.js');
+  return run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { timeout: 15000 });
+}
+
+// Wrap a command in a scheduled task that starts at logon and restarts it
+// 30 s after it exits, logging to a UTF-8 file (same shape as the tasks this
+// tool was first built around).
+const ADOPT = String.raw`
+$name = $env:LD_ARG_name; $cwd = $env:LD_ARG_cwd; $cmd = $env:LD_ARG_cmd; $log = $env:LD_ARG_log
+$q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+$tpl = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Set-Location -LiteralPath __CWD__; function W($m){ $m | Out-File -LiteralPath __LOG__ -Append -Encoding utf8 }; while($true){ W (''==== '' + (Get-Date -Format s) + '' start''); try { & { __CMD__ } *>&1 | ForEach-Object { W ([string]$_) } } catch { W (''error: '' + $_) }; W ''exited; retry in 30 s''; Start-Sleep 30 }'
+$body = $tpl.Replace('__CWD__', (& $q $cwd)).Replace('__LOG__', (& $q $log)).Replace('__CMD__', $cmd)
+$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $enc"
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"; $trigger.Delay = 'PT30S'
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Description 'Created by LocalDeck' -ErrorAction Stop | Out-Null
+`;
+export function adoptAsScheduledTask({ name, cwd, cmd, log }) {
+  return powershell(ADOPT, { args: { name, cwd, cmd, log } });
+}
