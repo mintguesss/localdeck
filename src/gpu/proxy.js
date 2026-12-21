@@ -63,10 +63,12 @@ export function createModelProxy({ hub, config, kind = 'ollama', logger = consol
   const upstream = new URL(cfg.upstream);
   const be = backend(kind, cfg, fetchImpl);
   const tag = kind === 'ollama' ? 'ollama-proxy' : 'llamaswap-proxy';
-  const ctx = () => ({ gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} });
+  const ctx = () => ({ gpu: hub.state.gpu, gpus: hub.state.gpus, services: hub.services, statuses: hub.state.statuses || {} });
 
   async function lease(model, numCtx) {
-    const mb = await be.sizeMB(model, numCtx);
+    // what it really took last time beats an estimate; a bigger context than usual still counts
+    const guess = await be.sizeMB(model, numCtx); const seen = kind === 'ollama' ? hub.measured?.get(model)?.mb : null;
+    const mb = seen ? (numCtx > 8192 ? Math.max(seen, guess) : seen) : guess;
     const deadline = Date.now() + (cfg.waitSec ?? 120) * 1000;
     for (;;) {
       const r = await hub.scheduler.requestLease({ client: `${tag}:${model}`.slice(0, 60), mb, owner: ownerOf(hub, kind), ttlSec: 600 }, ctx());

@@ -8,6 +8,7 @@
   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Uninstall
 
   -Tailscale publishes the dashboard to your own tailnet only (tailscale serve, never Funnel).
+  To pause it, disable the task (Disable-ScheduledTask LocalDeck): a stopped one is started again within 5 minutes.
   Nothing here needs administrator rights: the task runs as you, at logon.
 #>
 param(
@@ -69,14 +70,17 @@ $body = $tpl.Replace('__CWD__', (& $q $root)).Replace('__LOG__', (& $q $log)).Re
 $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $enc"
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"; $trigger.Delay = 'PT30S'
+# If the task is ever ended from outside, the loop above goes with it. A second trigger
+# starts it again within 5 minutes; while it runs, IgnoreNew makes that a no-op.
+$keep = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 
 if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
   Stop-LocalDeck
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
 }
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description 'LocalDeck dashboard (starts at logon)' | Out-Null
-Say "scheduled task $TaskName registered (at logon + 30 s, log $log)"
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($trigger, $keep) -Settings $settings -Description 'LocalDeck dashboard (starts at logon)' | Out-Null
+Say "scheduled task $TaskName registered (at logon + 30 s, checked every 5 minutes, log $log)"
 
 if (-not $NoStart) {
   Start-ScheduledTask -TaskName $TaskName

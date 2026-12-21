@@ -34,8 +34,9 @@ export async function powershellJson(script, opts) {
   }
 }
 
-export function spawnDetached(file, args, { cwd } = {}) {
-  const child = spawn(file, args, { cwd, detached: true, stdio: 'ignore', windowsHide: true });
+export function spawnDetached(file, args, { cwd, env } = {}) {
+  const child = spawn(file, args, { cwd, env: env ? { ...process.env, ...env } : process.env, detached: true, stdio: 'ignore', windowsHide: true });
+  child.on('error', () => {}); // a missing program shows up as "down", it must not crash LocalDeck
   child.unref();
   return child.pid;
 }

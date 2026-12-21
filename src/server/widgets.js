@@ -19,12 +19,14 @@ export function widgetData(hub) {
     vramUsedMB: g?.usedMB ?? null, vramTotalMB: g?.totalMB ?? null,
     vramPct: g ? Math.round(g.usedMB / g.totalMB * 100) : null,
     vram: g ? `${(g.usedMB / 1024).toFixed(1)} / ${(g.totalMB / 1024).toFixed(1)} GB` : '–',
+    ...(st.gpus?.length > 1 ? { gpus: st.gpus.map((x) => ({ index: x.index, name: x.name, usedMB: x.usedMB, totalMB: x.totalMB, utilPct: x.utilPct ?? null })) } : {}),
+    oom24h: st.oom24h ?? 0, mode: st.mode?.name || null,
     gpuUtilPct: g?.utilPct ?? null, tempC: g?.tempC ?? null,
     servicesUp: up.length, servicesTotal: svcs.length, services: `${up.length}/${svcs.length}`, down,
     alerts: alerts.length, alertTitles: alerts.slice(0, 5).map((a) => a.title),
     topHolder: holders[0] ? `${holders[0].name} ${gbText(holders[0].mb)}` : '–',
     holders: holders.slice(0, 6),
-    scheduler: !sc?.ok ? 'no-data' : sc.deficit > 0 ? 'short' : 'ok',
+    scheduler: !sc?.ok ? 'no-data' : (sc.devices || [sc]).some((d) => d.deficit > 0) ? 'short' : 'ok',
     deficitMB: sc?.ok ? Math.max(0, sc.deficit) : null,
     status: down.length || alerts.some((a) => a.level === 'error') ? 'bad' : alerts.length ? 'warn' : 'ok',
     cpuPct: st.cpuPct ?? null,
@@ -69,6 +71,7 @@ export function metricsText(hub, { now = Date.now() } = {}) {
     fam('localdeck_scheduler_deficit_bytes', 'GPU memory the scheduler still needs to free.', 'gauge', [[{}, Math.max(0, sc.deficit) * MB]]);
     fam('localdeck_scheduler_demands', 'Workloads that need GPU memory right now.', 'gauge', [[{}, (sc.demands || []).length]]);
   }
+  fam('localdeck_oom_24h', 'Out-of-memory errors seen in the last 24 hours.', 'gauge', [[{}, st.oom24h ?? NaN]]);
   fam('localdeck_gpu_leases', 'Granted VRAM leases.', 'gauge', [[{}, hub.scheduler?.leases?.size ?? 0]]);
   fam('localdeck_cpu_utilization_ratio', 'CPU utilization, 0 to 1.', 'gauge', [[{}, st.cpuPct == null ? NaN : st.cpuPct / 100]]);
   if (st.mem) {

@@ -42,12 +42,15 @@ def _call(method: str, path: str, body: dict | None = None, timeout: float = 30)
         return e.code, json.loads(e.read() or b"{}")
 
 
-def request(mb: int, client: str, priority: int | None = None, ttl_sec: int = 600, owner: str | None = None):
+def request(mb: int, client: str, priority: int | None = None, ttl_sec: int = 600, owner: str | None = None,
+            gpu: int | str | None = None):
     body = {"client": client, "mb": int(mb), "ttlSec": int(ttl_sec)}
     if priority is not None:
         body["priority"] = int(priority)
     if owner:
         body["owner"] = owner
+    if gpu is not None:
+        body["gpu"] = gpu
     return _call("POST", "/api/gpu/lease", body)
 
 
@@ -55,15 +58,32 @@ def release(lease_id: str):
     return _call("DELETE", f"/api/gpu/lease/{lease_id}")
 
 
+def report_oom(client: str, message: str = "", tried_mb: int | None = None, service: str | None = None):
+    """Tell LocalDeck this program ran out of VRAM. Returns its suggestions, or None if it isn't running."""
+    body = {"client": client, "message": str(message)[:300]}
+    if tried_mb:
+        body["triedMB"] = int(tried_mb)
+    if service:
+        body["service"] = service
+    try:
+        return _call("POST", "/api/gpu/oom", body)[1]
+    except (urllib.error.URLError, OSError):
+        return None
+
+
 @contextmanager
 def vram(mb: int, client: str = "python", priority: int | None = None, wait: float = 600,
-         ttl_sec: int = 600, strict: bool = False, owner: str | None = None):
-    """Hold a VRAM lease for the duration of the block, renewing it in the background."""
+         ttl_sec: int = 600, strict: bool = False, owner: str | None = None,
+         gpu: int | str | None = None):
+    """Hold a VRAM lease for the duration of the block, renewing it in the background.
+
+    gpu: a GPU number, or "auto" to let LocalDeck choose; lease["gpu"] says which one it is.
+    """
     deadline = time.monotonic() + wait
     lease = None
     while True:
         try:
-            status, res = request(mb, client, priority, ttl_sec, owner)
+            status, res = request(mb, client, priority, ttl_sec, owner, gpu)
         except (urllib.error.URLError, OSError) as e:
             if strict:
                 raise VramUnavailable(f"LocalDeck unreachable: {e}") from e

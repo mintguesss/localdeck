@@ -35,6 +35,7 @@ export function resolveUnload(svc) {
   const preset = spec.preset ? PRESETS[spec.preset] : null;
   if (spec.preset && !preset) return { error: `unknown unload preset ${spec.preset}` };
   if (spec.argv || preset?.argv) return { kind: 'argv', argv: spec.argv || preset.argv };
+  if (typeof preset?.run === 'function') return { kind: 'run', run: preset.run, url: baseUrl(svc, spec, preset) };
   if (preset?.ollama) return { kind: 'ollama', url: baseUrl(svc, spec, preset) };
   const http = spec.http || preset?.http;
   if (!http) return { error: 'gpu.unload needs a preset, http or argv' };
@@ -46,6 +47,9 @@ export async function unloadService(svc, { fetchImpl = fetch, unloadOllama } = {
   const r = resolveUnload(svc);
   if (r.error) return { ok: false, message: r.error };
   if (r.kind === 'ollama') return unloadOllama ? unloadOllama({ ...svc, ollamaUrl: r.url }) : { ok: false, message: 'no ollama executor' };
+  if (r.kind === 'run') { // from a plugin
+    try { const x = await r.run({ ...svc, url: r.url }); return { ok: x?.ok !== false, message: String(x?.message || 'ok') }; } catch (e) { return { ok: false, message: e.message }; }
+  }
   if (r.kind === 'argv') {
     const [file, ...args] = r.argv;
     const x = process.platform === 'win32' ? await run('cmd.exe', ['/d', '/c', file, ...args], { timeout: 30000 }) : await run(file, args, { timeout: 30000 });

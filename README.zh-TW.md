@@ -14,6 +14,11 @@ LocalDeck 會盯著這些：
 - **顯存按優先順序分配**：每個服務設定優先度、峰值用量，以及騰出空間的方式：卸載模型、停掉服務，或永遠不動它。重要的服務要用顯存時，先卸 Ollama，再處理低優先的工作；用完再自動放回去。
 - **卸載而不是關掉**：內建預設可以只釋放顯存、不關程式：ComfyUI、Stable Diffusion WebUI（A1111／Forge）、text-generation-webui、vLLM（睡眠模式）、LM Studio、llama-swap、Ollama。
 - **等工作做完再動手**：ComfyUI、SD WebUI 佇列裡還有圖在算時不會被中途卸載，排程器最多等 5 分鐘，期間租約會回「等待」。
+- **顯存不足的事後分析**：從日誌抓出 `CUDA out of memory`，記下當時誰占了多少，並告訴你該改什麼：尖峰設太低、某個服務不能卸載，或程式沒有先要空間。有些可以一鍵套用。
+- **一個月的顯存歷史**：誰在用、什麼時段最忙、多常接近滿載，可以匯出 CSV。某個服務實際用量遠超過設定時也會提醒。
+- **「這個模型現在跑得動嗎」**：模型庫直接回答：可以載入、要先卸載誰，或放不下。模型第一次載入時會量實際大小，並用來校正其他模型的估計。
+- **情境模式**：「上課」「出圖」各一個按鈕：清出顯存、停掉用不到的、依相依順序啟動需要的，並保留顯存。結束後可以全部恢復。
+- **多張顯卡**：每張卡都會顯示，各自規劃；服務可以指定用哪張，或設 `auto` 自動選。
 - **閒置自動釋放**：例如「ComfyUI 20 分鐘沒人用就釋放顯存」，程式照跑，只是模型退出顯存。
 - **會先問的模型代理**：程式改連 11435 埠（取代 Ollama 的 11434），或 8091 埠（取代 llama-swap／llama.cpp 的 8080）。載入模型前，代理會先向排程器要顯存。顯卡被保留時，它會等待或回 503。
 - **模型庫**：硬碟上所有模型一張表：Ollama、Hugging Face 快取、ComfyUI／SD WebUI 模型資料夾、LM Studio。看得到大小、是否在顯存、最近一次被呼叫的時間，半年沒碰的 60 GB 可以直接刪。
@@ -28,6 +33,7 @@ LocalDeck 會盯著這些：
   - **24 小時／7 天上線率**。
   - 啟動方式支援工作排程器、啟動資料夾、pm2、Docker、systemd `--user`、launchd，或一般指令。
 - **偵測並加入**：找出有在監聽、但還沒加進來的程式，包括 pm2、Docker 容器、排程工作、捷徑和 `.project.yml`。按一下就開啟已填好的表單。
+- **服務相依**：「網站需要資料庫」：啟動網站會先啟動資料庫，等它有回應才繼續；要停掉別人需要的服務時會先問你。
 - **當機自動重啟、一鍵部署**：每個服務可以選擇當機時自動重啟，每小時有次數上限。部署會跑 `git pull`、你的建置步驟，再重新啟動。
 - **AI 解釋錯誤**：日誌視窗有 AI 按鈕，會讀最後幾行，告訴你哪裡壞了、可以試什麼。
 - **每日摘要**：每天早上一則通知，內容是誰掛過、當機次數、顯存高峰、AI 呼叫、磁碟空間。
@@ -38,17 +44,19 @@ LocalDeck 會盯著這些：
   - repofolio 若在公開 repo 的 GitHub Actions 跑，用 `scripts/sync-repofolio-secret.ps1 -Repo 你/hub -Install` 把它放進 Actions secret，每 3 小時更新，不必 commit 檔案。
 - **專案空間**：按類別算大小（venv、node_modules、模型、資料、.git）、git 狀態，以及可以清的舊快取。
 - **自家規則**：把埠的登記表、Tailscale `serve`／`funnel` 設定拿來和實際監聽的埠比對，不該公開的東西公開了就警告。
-- **手機好用**：液態玻璃介面（紫羅蘭或石墨主題），英文與繁體中文，手機版有底部導覽列，可以加到主畫面當 App。透過 tailnet 連線，不對外公開。
+- **手機好用**：液態玻璃介面（淡紫或石墨主題），英文與繁體中文，手機版有底部導覽列，可以加到主畫面當 App。透過 tailnet 連線，不對外公開。
 - **和其他 homelab 工具接得起來**：給 Prometheus／Grafana 的 `/metrics`，給 Homepage、Homarr、Uptime Kuma 和手機小工具的 JSON 與可嵌入狀態卡，全部用獨立的唯讀 token。Windows 上還有系統匣圖示，在時鐘旁顯示顯存。
 - **AI 助理**：可接 Claude、任何 OpenAI 相容 API，或本機 Ollama（會先申請顯存租約）。助理看得到同一份狀態，但只會*提議*動作，按鈕由你決定按不按。
 - **MCP 伺服器**：`localdeck mcp` 讓 Claude Code、Claude Desktop 或任何 MCP 客戶端用同一組工具，包含 `localdeck_request_vram`。
 - **通知**：可發到 ntfy、Telegram、Discord 或任何 webhook。
+- **外掛**：把 `.mjs` 檔放進資料夾，就能加通知管道、卸載方式或警報規則。
+- **設定可以復原**：每次改設定都會保留前一版，可以比較、還原，匯出時不含金鑰。
 
 不用資料庫，不用建置。只有一個選用依賴（助理接 Claude 時才用到的 Anthropic SDK）。需要 Node 20+。支援 Windows、Linux、macOS，以及 NVIDIA、AMD（ROCm）、Apple silicon。
 
-| AI 與 API | 模型庫 |
-|---|---|
-| ![AI 與 API](docs/screenshots/ai.zh-TW.jpg) | ![模型庫](docs/screenshots/models.zh-TW.jpg) |
+| 用量報告 | 模型庫 | AI 與 API |
+|---|---|---|
+| ![用量報告](docs/screenshots/report.zh-TW.jpg) | ![模型庫](docs/screenshots/models.zh-TW.jpg) | ![AI 與 API](docs/screenshots/ai.zh-TW.jpg) |
 
 ## 10 秒試玩
 
@@ -64,7 +72,7 @@ npx github:mintguesss/localdeck demo
 npx github:mintguesss/localdeck serve   # 第一次會寫好 ~/.localdeck/config.json 並印出登入 token
 ```
 
-打開 http://127.0.0.1:8800 登入，再到「服務 → 偵測服務」。想長期用的話改成 clone：
+打開 http://127.0.0.1:8800 登入，會有三個步驟的首次設定：確認顯卡、選專案資料夾、勾選要管理的服務。想長期用的話改成 clone：
 
 ```bash
 git clone https://github.com/mintguesss/localdeck && cd localdeck
@@ -83,11 +91,21 @@ Docker（Linux）：`docker compose up -d`，登入 token 在 `docker compose lo
 
 ## 專案從哪裡來、多久更新一次
 
-**設定 → 專案來源**：可以自己選要掃描的資料夾（可設往下幾層，`~/code/github.com/org/repo` 這種深層結構也找得到）。另外會建議常見位置（`~/code`、`~/source/repos`、`D:\projects` 等），也會讀 VS Code、Cursor、Windsurf、JetBrains、Claude Code、Codex 最近開過的資料夾（只讀），以及服務所在的資料夾。可以手動加入專案、隱藏不想看到的專案，每個來源都能關掉。認得 20 多種技術（Node、Python、Rust、Go、Java、.NET、Godot、Unreal、Docker 等），也認得 monorepo。
+**設定 → 專案來源**：可以自己選要掃描的資料夾（可設往下幾層，`~/code/github.com/org/repo` 這種深層結構也找得到）。另外會建議常見位置（`~/code`、`~/source/repos`、`D:\projects` 等），也會讀 VS Code、Cursor、Windsurf、JetBrains、Claude Code、Codex 最近開過的資料夾（只讀），以及服務所在的資料夾。可以手動加入專案、隱藏不想看到的專案，每個來源都能關掉。認得 19 種技術（Node、Python、Rust、Go、Java、.NET、Godot、Unreal、Docker 等），也認得 monorepo。
 
 **設定 → 更新頻率**：列出每一項多久更新一次、上次什麼時候跑、實際花多久，可以改，也可以立即更新。預設：程式、埠、GPU、健康檢查每 8 秒；GPU 使用率每秒取樣並在每次更新時取平均，同時記錄尖峰；其他電腦每 15 秒；Tailscale 每 64 秒；專案清單每 5 分鐘；repofolio 每 10 分鐘；顯存預約建議每小時；AI 使用與模型庫每 12 小時；專案磁碟用量每 24 小時。
 
-**顯示卡**：NVIDIA 用 `nvidia-smi`；Windows 上的 AMD、Intel 改用 Windows 效能計數器；Linux AMD 用 `rocm-smi`；Apple 晶片用 `ioreg`。多張顯卡都會顯示，`gpu.device` 指定顯存排程要管哪一張。
+**顯示卡**：NVIDIA 用 `nvidia-smi`；Windows 上的 AMD、Intel 改用 Windows 效能計數器；Linux AMD 用 `rocm-smi`；Apple 晶片用 `ioreg`。多張顯卡都會顯示並各自排程，`gpu.device` 是預設用哪一張。多顯卡排程有自動測試，也可以用 `localdeck demo --gpus 2` 試玩，但還沒在真的多顯卡機器上跑過。
+
+## 顯存不足時
+
+LocalDeck 會看每個服務的 `log`，發現顯存不足就記在「顯存排程 → 顯存不足紀錄」。沒有日誌的程式可以自己回報（同一台電腦不用 token）：
+
+```bash
+curl -X POST localhost:8800/api/gpu/oom -H 'content-type: application/json' -d '{"client":"train.py","triedMB":2048}'
+```
+
+用量是每次更新（8 秒）時的讀數，不是連續追蹤，中間的瞬間尖峰可能更高。
 
 ## 接到其他工具與手機
 

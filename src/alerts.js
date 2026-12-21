@@ -41,7 +41,7 @@ export class AlertBook {
       if (seen.has(key)) continue;
       this.active.delete(key);
       this.push({ ...a, state: 'resolved', at: now.toISOString() });
-      this.onChange({ ...a, state: 'resolved' });
+      if (!a.once) this.onChange({ ...a, state: 'resolved' }); // once: an event, nothing to recover from
     }
   }
   push(e) { this.history.unshift(e); this.history.length = Math.min(this.history.length, 300); }

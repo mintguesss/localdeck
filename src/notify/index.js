@@ -8,6 +8,8 @@ import webhook from './webhook.js';
 
 const registry = new Map([ntfy, telegram, discord, webhook].map((c) => [c.type, c]));
 export function registerChannel(plugin) { registry.set(plugin.type, plugin); }
+export function unregisterChannel(type) { registry.delete(type); }
+export function channelFields() { return Object.fromEntries([...registry.values()].filter((c) => c.fields).map((c) => [c.type, c.fields])); }
 export function channelTypes() { return [...registry.keys()]; }
 
 const LEVELS = { info: 0, warn: 1, error: 2 };

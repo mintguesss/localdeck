@@ -71,10 +71,10 @@ function send(res, status, data, headers = {}) {
 export function publicConfig(cfg) {
   return {
     ui: cfg.ui, tickSeconds: cfg.tickSeconds,
-    services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes, self: Boolean(s.self), restart: s.restart, deploy: s.deploy ? { steps: s.deploy.steps || [] } : undefined })),
+    services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, dependsOn: s.dependsOn, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes, self: Boolean(s.self), restart: s.restart, deploy: s.deploy ? { steps: s.deploy.steps || [] } : undefined })),
     gpu: cfg.gpu, rules: cfg.rules, maintenance: cfg.maintenance,
     notify: { minLevel: cfg.notify.minLevel, channels: (cfg.notify.channels || []).map((c) => ({ type: c.type, enabled: c.enabled !== false })) },
-    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo),
+    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo), setupDone: Boolean(cfg.setupDone),
   };
 }
 
@@ -118,19 +118,21 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
 
       // GPU leases: local programs may call without a token.
       // So can AI call reports: a local script can log which model it called.
-      const leaseRoute = p.startsWith('/api/gpu/lease') || (p === '/api/ai/calls' && req.method === 'POST');
+      // and out-of-memory reports.
+      const leaseRoute = p.startsWith('/api/gpu/lease') || ((p === '/api/ai/calls' || p === '/api/gpu/oom') && req.method === 'POST');
       const authed = Boolean(config.demo) || isAuthed(req, config.auth.token);
       if (!authed && !(leaseRoute && isDirectLocal(req))) return send(res, 401, { error: 'login required' });
       if (req.method !== 'GET' && !leaseRoute && req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
 
-      const ctx = () => ({ gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} });
+      const ctx = () => ({ gpu: hub.state.gpu, gpus: hub.state.gpus, services: hub.services, statuses: hub.state.statuses || {} });
 
       if (p === '/api/gpu/lease' && req.method === 'POST') {
         const b = await body(req);
         const mb = Number(b.mb);
         if (!b.client || !Number.isFinite(mb) || mb <= 0 || mb > 1e6) return send(res, 400, { error: 'need client and mb' });
         if (b.owner && !hub.service(b.owner)) return send(res, 400, { error: `unknown owner ${b.owner}` });
-        const r = await hub.scheduler.requestLease({ client: b.client, mb, priority: Number.isFinite(b.priority) ? b.priority : undefined, owner: b.owner, ttlSec: Math.min(Number(b.ttlSec) || 600, 86400) }, ctx());
+        if (b.gpu != null && b.gpu !== 'auto' && !Number.isInteger(b.gpu)) return send(res, 400, { error: 'gpu must be a number or "auto"' });
+        const r = await hub.scheduler.requestLease({ client: b.client, mb, gpu: b.gpu ?? undefined, priority: Number.isFinite(b.priority) ? b.priority : undefined, owner: b.owner, ttlSec: Math.min(Number(b.ttlSec) || 600, 86400) }, ctx());
         hub.audit({ actor: authed ? 'api' : 'local-client', action: 'lease', client: b.client, mb, decision: r.decision });
         return send(res, r.decision === 'grant' ? 200 : 202, r);
       }
@@ -146,6 +148,12 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         hub.calls.add({ provider: b.provider, model: b.model, ok: b.ok, ms: b.ms, error: b.error, source: 'api', project: b.project || String(req.headers['x-localdeck-client'] || '') });
         return send(res, 200, { ok: true });
       }
+      if (p === '/api/gpu/oom' && req.method === 'POST') {
+        const b = await body(req);
+        const client = String(b.client || b.service || '').replace(/[^\p{L}\p{N} ._:/-]/gu, '').slice(0, 60); if (!client) return send(res, 400, { error: 'need client or service' });
+        const e = hub.recordOom({ service: hub.service(b.service) ? b.service : null, client, line: String(b.message || 'reported by the program'), tried: Number(b.triedMB) > 0 ? Math.round(Number(b.triedMB)) : null });
+        return send(res, 200, { id: e.id, advice: e.advice });
+      }
       if (leaseRoute && !authed) return send(res, 404, { error: 'not found' });
 
       if (p === '/api/state') return send(res, 200, hub.state);
@@ -154,7 +162,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if (p === '/api/maintenance') return send(res, 200, hub.maintenance());
       if (p === '/api/gpu') {
         return send(res, 200, {
-          history: hub.history, scheduler: hub.scheduler.last, log: hub.scheduler.log, leases: [...hub.scheduler.leases.values()],
+          history: hub.history, histories: Object.keys(hub.histories || {}).length > 1 ? hub.histories : undefined, scheduler: hub.scheduler.last, log: hub.scheduler.log, leases: [...hub.scheduler.leases.values()],
           preempted: Object.fromEntries(hub.scheduler.preempted), windows: config.gpu.windows, suggested: hub.suggestedWindows, enforce: config.gpu.enforce,
         });
       }

@@ -1,17 +1,20 @@
 // API routes for discovery, service editing, deploy, uptime, AI calls and keys,
 // per-project AI, repofolio, peers, the daily digest and settings.
 // Called by http.js after authentication; returns true when it answered.
-import { discover } from '../discover.js';
+import { discover, splitCmd } from '../discover.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { saveConfig, validate, REFRESH } from '../config.js';
+import { saveConfig, writeConfig, readRawConfig, validate, merge, DEFAULTS, REFRESH } from '../config.js';
+import { listBackups, readBackup, diffConfig, redactConfig, keepSecrets } from '../backups.js';
+import { usageCsv } from '../gpu/usage.js';
+import { fitModel } from '../gpu/fit.js';
 import { explainLog, parseWindow } from '../ai/helpers.js';
 import { exportForRepofolio } from '../repofolio.js';
 import { PRESETS } from '../gpu/unload.js';
-import { channelTypes } from '../notify/index.js';
+import { channelTypes, channelFields } from '../notify/index.js';
 
-const SECRET = /token|secret|password|webhook|^url$|headers/i;
+const SECRET = /token|secret|password|webhook|key|^url$|headers/i;
 const mask = (v) => (typeof v === 'string' && v ? `••••${v.slice(-4)}` : v && typeof v === 'object' ? '••••' : v);
 
 export function maskedChannels(channels = []) {
@@ -34,12 +37,13 @@ const cleanService = (b) => {
   if (b.cwd) s.cwd = String(b.cwd);
   if (Array.isArray(b.ports)) s.ports = b.ports.map(Number).filter((n) => n > 0 && n < 65536).slice(0, 8);
   if (Array.isArray(b.match) && b.match.length) s.match = b.match.map(String).slice(0, 8);
-  if (b.health?.url) s.health = { url: String(b.health.url) };
+  const health = typeof b.health === 'string' ? b.health : b.health?.url; if (health) s.health = { url: String(health) };
   if (b.log) s.log = String(b.log);
   if (b.url) s.url = String(b.url);
   if (/^https?:\/\//.test(b.ollamaUrl || '')) s.ollamaUrl = String(b.ollamaUrl);
   if (b.notes) s.notes = String(b.notes).slice(0, 300);
   if (b.optional) s.optional = true;
+  if (Array.isArray(b.dependsOn) && b.dependsOn.length) s.dependsOn = [...new Set(b.dependsOn.map(String))].filter((x) => x !== s.id).slice(0, 20);
   if (b.startup?.type) {
     const st = { type: String(b.startup.type) };
     for (const k of ['task', 'file', 'name', 'unit', 'label', 'plist', 'container', 'by', 'cwd']) if (b.startup[k]) st[k] = String(b.startup[k]);
@@ -54,9 +58,10 @@ const cleanService = (b) => {
     if (Number(b.gpu.idleMB) > 0) s.gpu.idleMB = Number(b.gpu.idleMB);
     if (Number(b.gpu.idleUnloadMin) >= 1) s.gpu.idleUnloadMin = Math.min(24 * 60, Math.round(Number(b.gpu.idleUnloadMin)));
     if (b.gpu.idleAction === 'stop') s.gpu.idleAction = 'stop';
+    if (b.gpu.device === 'auto') s.gpu.device = 'auto'; else if (b.gpu.device != null && b.gpu.device !== '' && Number.isInteger(Number(b.gpu.device))) s.gpu.device = Number(b.gpu.device);
   }
   if (b.restart?.onCrash) s.restart = { onCrash: true, maxPerHour: Math.min(20, Number(b.restart.maxPerHour) || 3), delaySec: Math.min(600, Number(b.restart.delaySec) || 5) };
-  if (b.deploy && (b.deploy.steps?.length || b.deploy.cwd)) s.deploy = { ...(b.deploy.cwd ? { cwd: String(b.deploy.cwd) } : {}), steps: (b.deploy.steps || []).filter((x) => Array.isArray(x) && x.length).map((x) => x.map(String)).slice(0, 10) };
+  if (b.deploy && (b.deploy.steps?.length || b.deploy.cwd)) s.deploy = { ...(b.deploy.cwd ? { cwd: String(b.deploy.cwd) } : {}), steps: (b.deploy.steps || []).map((x) => (typeof x === 'string' ? splitCmd(x) : x)).filter((x) => Array.isArray(x) && x.length).map((x) => x.map(String)).slice(0, 10) };
   return s;
 };
 
@@ -111,9 +116,9 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   // ---- model library ----
   if (p === '/api/models' && req.method === 'GET') {
     if (!hub.models) await hub.refreshModels();
-    return send(res, 200, hub.models), true;
+    return send(res, 200, hub.modelsWithFit()), true;
   }
-  if (p === '/api/models/rescan' && req.method === 'POST') return send(res, 200, await hub.refreshModels()), true;
+  if (p === '/api/models/rescan' && req.method === 'POST') { await hub.refreshModels(); return send(res, 200, hub.modelsWithFit()), true; }
   if (p === '/api/models/delete' && req.method === 'POST') {
     const b = await body(req);
     const r = await hub.deleteModel(String(b.id || ''), actor);
@@ -128,9 +133,9 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   const isDirPath = (x) => { try { return fs.statSync(x).isDirectory(); } catch { return false; } };
   const cleanPath = (x) => { const v = String(x || '').trim().replace(/^"|"$/g, ''); return path.resolve(/^~([\\/]|$)/.test(v) ? path.join(os.homedir(), v.slice(1)) : v); };
   const apply = async (patch, after) => {
-    const errors = validate({ ...config, ...patch });
+    const errors = validate(merge(config, patch));
     if (errors.length) return { status: 400, data: { error: errors.join('; ') } };
-    if (config.demo) Object.assign(config, patch); else saveConfig(config, patch);
+    saveConfig(config, patch);
     hub.audit({ actor, action: 'settings', keys: Object.keys(patch) });
     if (after && !config.demo) await after();
     return { status: 200, data: { ok: true } };
@@ -163,12 +168,13 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/refresh' && req.method === 'POST') {
     const b = await body(req); const next = {};
     for (const [k, spec] of Object.entries(REFRESH)) {
-      if (b.values?.[k] == null || b.values[k] === '') continue;
+      if (b.values?.[k] === '') { next[k] = null; continue; } // back to the default
+      if (b.values?.[k] == null) continue;
       const v = Number(b.values[k]); if (!(v > 0)) return send(res, 400, { error: `${k} must be a positive number` }), true;
       next[k] = Math.min(spec.max, Math.max(spec.min, v));
     }
     const patch = { refresh: next };
-    if (b.gpuDevice != null) patch.gpu = { ...config.gpu, device: Math.max(0, Number(b.gpuDevice) || 0) };
+    if (b.gpuDevice != null) patch.gpu = { device: Math.max(0, Number(b.gpuDevice) || 0) };
     const r = await apply(patch);
     if (r.status === 200) hub.startTimers();
     return send(res, r.status, r.status === 200 ? hub.refreshInfo() : r.data), true;
@@ -178,6 +184,81 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     if (!hub.jobs()[b.job]) return send(res, 400, { error: 'unknown job' }), true;
     await hub.runJob(b.job);
     return send(res, 200, hub.refreshInfo()), true;
+  }
+
+  // ---- VRAM report ----
+  if (p === '/api/gpu/report' || p === '/api/gpu/report.csv') {
+    const days = Math.min(90, Math.max(0.05, Number(url.searchParams.get('days')) || 7));
+    const g = url.searchParams.get('gpu'); const gpu = g == null || g === '' ? null : Number(g);
+    if (p === '/api/gpu/report') return send(res, 200, hub.usageReport({ days, gpu })), true;
+    res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="localdeck-vram.csv"', 'cache-control': 'no-store' });
+    res.end(usageCsv(hub.usage.read(Date.now() - days * 86400000, Date.now(), gpu))); return true;
+  }
+  if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/use-seen-peak$/)) && req.method === 'POST') { const r = hub.applyPeak(m[1], actor); return send(res, r.ok ? 200 : 400, r), true; }
+  if (p === '/api/gpu/fit') {
+    const mb = Number(url.searchParams.get('mb')); if (!(mb > 0)) return send(res, 400, { error: 'need mb' }), true;
+    const owner = url.searchParams.get('owner');
+    return send(res, 200, fitModel({ source: 'mb', name: 'request', bytes: Math.max(0, mb - 1000) / 1.1 * 1048576 }, { scheduler: hub.scheduler, ctx: hub.gpuCtx(), measured: hub.measured, owner: hub.service(owner) ? owner : null })), true;
+  }
+
+  // ---- out of memory ----
+  if (p === '/api/gpu/oom' && req.method === 'GET') return send(res, 200, hub.ooms), true;
+  if ((m = p.match(/^\/api\/gpu\/oom\/([^/]+)\/(apply|dismiss)$/)) && req.method === 'POST') { const id = decodeURIComponent(m[1]); const r = m[2] === 'apply' ? hub.applyOomFix(id, actor) : hub.dismissOom(id); return send(res, r.ok ? 200 : 400, r), true; }
+
+  // ---- modes ----
+  if (p === '/api/modes' && req.method === 'GET') return send(res, 200, { modes: hub.modes(), active: hub.mode }), true;
+  if (p === '/api/modes' && req.method === 'PUT') {
+    const b = await body(req); if (!Array.isArray(b.modes)) return send(res, 400, { error: 'modes must be a list' }), true;
+    const ids = (x) => [...new Set((Array.isArray(x) ? x : []).map(String))].slice(0, 50);
+    const modes = b.modes.slice(0, 30).map((x) => ({ id: String(x.id || '').trim(), name: String(x.name || x.id || '').trim().slice(0, 40), unload: ids(x.unload), stop: ids(x.stop), start: ids(x.start), ...(x.holdFor ? { holdFor: String(x.holdFor), holdMin: Math.min(1440, Math.max(1, Math.round(Number(x.holdMin) || 120))) } : {}) }));
+    const r = await apply({ modes }); return send(res, r.status, r.status === 200 ? { modes: hub.modes(), active: hub.mode } : r.data), true;
+  }
+  if (p === '/api/modes/end' && req.method === 'POST') { const b = await body(req); const r = await hub.endMode({ restore: b.restore !== false, actor }); return send(res, r.blocked ? 409 : r.ok ? 200 : 500, r), true; }
+  if ((m = p.match(/^\/api\/modes\/([a-z0-9-]+)\/start$/)) && req.method === 'POST') { const r = hub.startMode(m[1], { actor }); return send(res, r.blocked ? 409 : r.ok ? 202 : 404, r), true; }
+
+  // ---- plugins ----
+  if (p === '/api/plugins' && req.method === 'GET') return send(res, 200, hub.plugins.info()), true;
+  if (p === '/api/plugins' && req.method === 'POST') {
+    const b = await body(req); const patch = {};
+    if (Array.isArray(b.disabled)) patch.plugins = { disabled: b.disabled.map(String).slice(0, 100) };
+    if (patch.plugins) { const r = await apply(patch); if (r.status !== 200) return send(res, r.status, r.data), true; }
+    await hub.plugins.load(); return send(res, 200, hub.plugins.info()), true;
+  }
+
+  // ---- config backups ----
+  const useConfig = async (raw, what) => {
+    const next = keepSecrets(raw, readRawConfig(config)); delete next.demo;
+    let errors; try { errors = validate(merge(DEFAULTS, next)); } catch (e) { errors = [e.message]; }
+    if (errors.length) return { status: 400, data: { error: errors.join('; ') } };
+    writeConfig(config, next); hub.audit({ actor, action: 'config', what });
+    hub.startTimers(); await hub.plugins.load(); await rebuildAssistant(); hub.runJob('projects'); setTimeout(() => hub.tick().catch(() => {}), 300);
+    return { status: 200, data: { ok: true } };
+  };
+  if (p === '/api/backups' && req.method === 'GET') return send(res, 200, listBackups(config)), true;
+  if (p === '/api/backups/export' && req.method === 'GET') return send(res, 200, redactConfig(config.demo ? { services: config.services, modes: config.modes } : readRawConfig(config)), { 'content-disposition': 'attachment; filename="localdeck-config.json"' }), true;
+  if (p === '/api/backups/import' && req.method === 'POST') {
+    const b = await body(req); if (config.demo) return send(res, 400, { error: 'not in demo mode' }), true;
+    if (!b || typeof b !== 'object' || Array.isArray(b) || !Object.keys(b).some((k) => k in DEFAULTS)) return send(res, 400, { error: 'this is not a LocalDeck config' }), true;
+    const r = await useConfig(b, 'import'); return send(res, r.status, r.data), true;
+  }
+  if ((m = p.match(/^\/api\/backups\/(\w+)(\/restore)?$/))) {
+    const raw = readBackup(config, m[1]); if (!raw) return send(res, 404, { error: 'no such backup' }), true;
+    if (!m[2] && req.method === 'GET') { const cur = readRawConfig(config); return send(res, 200, { changes: diffConfig(cur, keepSecrets(raw, cur)) }), true; }
+    if (m[2] && req.method === 'POST') { const r = await useConfig(raw, `restore ${m[1]}`); return send(res, r.status, r.data), true; }
+  }
+
+  // ---- first-run setup ----
+  if (p === '/api/setup' && req.method === 'GET') return send(res, 200, { needed: !config.setupDone && !config.services.length, ready: Boolean(hub.state.at), gpus: (hub.state.gpus || []).map((g) => ({ index: g.index, name: g.name, totalMB: g.totalMB })), sources: hub.projectSourcesInfo() }), true;
+  if (p === '/api/setup' && req.method === 'POST') {
+    const b = await body(req); const patch = { setupDone: true };
+    if (Array.isArray(b.roots)) {
+      const roots = b.roots.slice(0, 50).map((r) => ({ path: cleanPath(r.path), depth: Math.min(6, Math.max(1, Number(r.depth) || config.projectDepth || 3)) }));
+      const bad = config.demo ? [] : roots.filter((r) => !isDirPath(r.path)); if (bad.length) return send(res, 400, { error: `not a folder: ${bad.map((r) => r.path).join(', ')}` }), true;
+      patch.projectRoots = roots;
+    }
+    if (Array.isArray(b.services)) { const have = new Set(config.services.map((s) => s.id)); patch.services = [...config.services, ...b.services.slice(0, 60).map(cleanService).filter((s) => !have.has(s.id) && have.add(s.id))]; }
+    const r = await apply(patch, () => { hub.runJob('projects'); setTimeout(() => hub.tick().catch(() => {}), 300); });
+    return send(res, r.status, r.data), true;
   }
 
   // ---- model folders added by hand ----
@@ -192,7 +273,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   // ---- settings (notifications, digest, assistant, peers, proxy) ----
   if (p === '/api/settings' && req.method === 'GET') {
     return send(res, 200, {
-      notify: { minLevel: config.notify.minLevel, channels: maskedChannels(config.notify.channels), types: channelTypes() },
+      notify: { minLevel: config.notify.minLevel, channels: maskedChannels(config.notify.channels), types: channelTypes(), fields: channelFields() },
       digest: config.digest,
       ai: { provider: config.ai.provider, anthropic: { model: config.ai.anthropic?.model, effort: config.ai.anthropic?.effort }, openai: { model: config.ai.openai?.model, baseUrl: config.ai.openai?.baseUrl }, ollama: { model: config.ai.ollama?.model, vramMB: config.ai.ollama?.vramMB } },
       peers: (config.peers || []).map((x) => ({ name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '' })),
@@ -225,7 +306,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     if (b.ui?.theme && ['violet', 'graphite'].includes(b.ui.theme)) patch.ui = { ...(config.demo ? config.ui : {}), theme: b.ui.theme };
     const errors = validate({ ...config, ...patch });
     if (errors.length) return send(res, 400, { error: errors.join('; ') }), true;
-    if (config.demo) Object.assign(config, patch); else saveConfig(config, patch);
+    saveConfig(config, patch);
     hub.audit({ actor, action: 'settings', keys: Object.keys(patch) });
     if (patch.ai) await rebuildAssistant();
     if (patch.peers) hub.pollPeers().catch(() => {});

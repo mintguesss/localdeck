@@ -17,12 +17,13 @@ try {
   foreach ($s in $samples) {
     $m = [regex]::Match($s.InstanceName, 'pid_(\d+)'); if (-not $m.Success) { continue }
     $id = $m.Groups[1].Value
-    if (-not $gpu.ContainsKey($id)) { $gpu[$id] = @{ dedicatedMB = 0; sharedMB = 0 } }
-    if ($s.Path -like '*dedicated usage') { $gpu[$id].dedicatedMB += [math]::Round($s.CookedValue/1MB) } else { $gpu[$id].sharedMB += [math]::Round($s.CookedValue/1MB) }
+    if (-not $gpu.ContainsKey($id)) { $gpu[$id] = @{ dedicatedMB = 0; sharedMB = 0; by = @{} } }
+    $lu = [regex]::Match($s.InstanceName, '(luid_0x[0-9a-f]+_0x[0-9a-f]+)').Groups[1].Value
+    if ($s.Path -like '*dedicated usage') { $d = [math]::Round($s.CookedValue/1MB); $gpu[$id].dedicatedMB += $d; if ($lu -and $d) { $gpu[$id].by[$lu] = [int]$gpu[$id].by[$lu] + $d } } else { $gpu[$id].sharedMB += [math]::Round($s.CookedValue/1MB) }
   }
 } catch { }
 $gpuList = @($gpu.GetEnumerator() | Where-Object { $_.Value.dedicatedMB -gt 0 -or $_.Value.sharedMB -gt 64 } | ForEach-Object {
-  [pscustomobject]@{ pid=[int]$_.Key; dedicatedMB=$_.Value.dedicatedMB; sharedMB=$_.Value.sharedMB }
+  [pscustomobject]@{ pid=[int]$_.Key; dedicatedMB=$_.Value.dedicatedMB; sharedMB=$_.Value.sharedMB; byLuid=$_.Value.by }
 })
 $gpuAdapters = @(); $gpuUsage = @()
 if ($env:LD_ARG_gpuGeneric -eq 'true') {

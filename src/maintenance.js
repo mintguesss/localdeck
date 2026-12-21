@@ -8,7 +8,7 @@ export function projectFindings(projects, { idleDays = 60, now = Date.now() } = 
     if (g.isRepo) {
       if (g.changed || g.untracked) out.push({ level: 'info', project: p.id, kind: 'uncommitted', text: `${p.name}: ${g.changed} changed, ${g.untracked} untracked` });
       if (g.ahead) out.push({ level: 'warn', project: p.id, kind: 'unpushed', text: `${p.name}: ${g.ahead} commit(s) not pushed` });
-      if (g.behind) out.push({ level: 'info', project: p.id, kind: 'behind', text: `${p.name}: ${g.behind} commit(s) behind ${g.upstream}` });
+      if (g.behind) out.push({ level: 'info', project: p.id, kind: 'behind', text: `${p.name}: ${g.behind} commit(s) behind ${g.upstream || 'its remote'}` });
       if (!g.remote) out.push({ level: 'info', project: p.id, kind: 'no-remote', text: `${p.name}: no remote, only on this disk` });
       const age = g.lastCommitAt ? (now - Date.parse(g.lastCommitAt)) / DAY : null;
       if (age != null && age > idleDays) out.push({ level: 'info', project: p.id, kind: 'idle', text: `${p.name}: no commit for ${Math.round(age)} days` });

@@ -5,12 +5,34 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [24]
+        include:
+          - { os: ubuntu-latest, node: 20 } # the oldest version the README promises
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
       - run: npm test
+      - run: npm run e2e
+  # builds the container and checks that it really starts and answers
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t localdeck:ci .
+      - run: docker run -d --name ld -p 8800:8800 -e LOCALDECK_TOKEN=ci-only-token localdeck:ci
+      - name: wait for it, then log in and read the state
+        run: |
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:8800/api/health && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8800/api/state)" = 401
+          for i in $(seq 1 20); do curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:8800/api/state | grep -q '"at"' && ok=1 && break; sleep 1; done
+          test "$ok" = 1
+          curl -fsS http://127.0.0.1:8800/features.js > /dev/null
+          docker exec ld ls /data
+      - if: always()
+        run: docker logs ld

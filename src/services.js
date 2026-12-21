@@ -50,6 +50,8 @@ export function attribute(services, snap) {
   return { owner, tree };
 }
 
+const addByGpu = (acc, by) => { if (!by) return acc; const out = acc || {}; for (const [i, mb] of Object.entries(by)) out[i] = (out[i] || 0) + mb; return out; };
+
 export function resolveStatus(services, snap, probes = {}) {
   const { owner, tree } = attribute(services, snap);
   const gpuByPid = new Map((snap.gpuProcesses || []).map((g) => [g.pid, g]));
@@ -60,25 +62,25 @@ export function resolveStatus(services, snap, probes = {}) {
       return { port, up: Boolean(l), pid: l?.pid ?? null, addr: l?.addr ?? null };
     });
     const pids = [...owner.entries()].filter(([, id]) => id === s.id).map(([pid]) => pid);
-    let vramMB = 0; let sharedMB = 0; let memMB = 0;
-    for (const pid of pids) { const g = gpuByPid.get(pid); if (g) { vramMB += g.dedicatedMB || 0; sharedMB += g.sharedMB || 0; } memMB += tree.byPid.get(pid)?.wsMB || 0; }
+    let vramMB = 0; let sharedMB = 0; let memMB = 0; let vramByGpu = null;
+    for (const pid of pids) { const g = gpuByPid.get(pid); if (g) { vramMB += g.dedicatedMB || 0; sharedMB += g.sharedMB || 0; vramByGpu = addByGpu(vramByGpu, g.byGpu); } memMB += tree.byPid.get(pid)?.wsMB || 0; }
     const probe = probes[s.id] || null;
     // A port-less service run by a scheduled task counts as up while the task
     // runs (its process may belong to SYSTEM, whose command line we can't read).
     const taskRunning = s.startup?.type === 'scheduled-task' && (snap.tasks || []).some((t) => t.name === s.startup.task && t.state === 'Running');
     const up = ports.length ? ports.every((p) => p.up) : (pids.length > 0 || taskRunning);
     const partial = ports.length > 1 && ports.some((p) => p.up) && !up;
-    result[s.id] = { id: s.id, up, partial, ports, pids, vramMB, sharedMB, memMB, health: probe, autostart: autostartState(s, snap) };
+    result[s.id] = { id: s.id, up, partial, ports, pids, vramMB, ...(vramByGpu ? { vramByGpu } : {}), sharedMB, memMB, health: probe, autostart: autostartState(s, snap) };
   }
   // GPU memory nobody claimed (desktop, browsers, games...)
-  let unclaimed = 0; const others = [];
+  let unclaimed = 0; let unclaimedByGpu = null; const others = [];
   for (const g of snap.gpuProcesses || []) {
     if (owner.has(g.pid) || !g.dedicatedMB) continue;
-    unclaimed += g.dedicatedMB;
-    others.push({ pid: g.pid, name: tree.byPid.get(g.pid)?.name || `pid ${g.pid}`, dedicatedMB: g.dedicatedMB, sharedMB: g.sharedMB });
+    unclaimed += g.dedicatedMB; unclaimedByGpu = addByGpu(unclaimedByGpu, g.byGpu);
+    others.push({ pid: g.pid, name: tree.byPid.get(g.pid)?.name || `pid ${g.pid}`, dedicatedMB: g.dedicatedMB, sharedMB: g.sharedMB, ...(g.byGpu ? { byGpu: g.byGpu } : {}) });
   }
   others.sort((a, b) => b.dedicatedMB - a.dedicatedMB);
-  return { services: result, unclaimedVramMB: unclaimed, otherGpuProcesses: others.slice(0, 12) };
+  return { services: result, unclaimedVramMB: unclaimed, ...(unclaimedByGpu ? { unclaimedByGpu } : {}), otherGpuProcesses: others.slice(0, 12) };
 }
 
 export function autostartState(s, snap) {
@@ -133,7 +135,8 @@ export async function stopService(s, snap, { selfPid = process.pid } = {}) {
   return summarize(steps);
 }
 
-export async function startService(s) {
+// env: extra variables for a program LocalDeck starts itself (picking its GPU).
+export async function startService(s, { env } = {}) {
   const st = s.startup || {};
   const win = isWindows ? await import('./platform/windows.js') : null;
   switch (st.type) {
@@ -146,7 +149,7 @@ export async function startService(s) {
     case 'command': {
       const [file, ...args] = st.argv || [];
       if (!file) return { ok: false, message: 'startup.argv is empty' };
-      const pid = spawnDetached(file, args, { cwd: st.cwd || s.cwd });
+      const pid = spawnDetached(file, args, { cwd: st.cwd || s.cwd, env });
       return { ok: true, message: `started pid ${pid}` };
     }
     default: return { ok: false, message: `no way to start a "${st.type || 'none'}" service` };

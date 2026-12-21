@@ -1,5 +1,7 @@
 // HTTP health probes. Only GET, short timeout, body kept small.
-export async function probe(url, { timeoutMs = 3000 } = {}) {
+// target: "http://..." or { url } (what the service form and Discover write).
+export async function probe(target, { timeoutMs = 3000 } = {}) {
+  const url = typeof target === 'string' ? target : target?.url;
   const started = Date.now();
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });

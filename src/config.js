@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import { backupConfig } from './backups.js';
 
 export const DEFAULTS = {
   server: { host: '127.0.0.1', port: 8800 },
@@ -21,6 +22,10 @@ export const DEFAULTS = {
   refresh: {},
   discover: { ignoreProcesses: [], runtimes: [] }, // extra process names to skip / treat as services
   services: [],
+  modes: [],                      // one-click situations: [{ id, name, unload, stop, start, holdFor, holdMin }]
+  plugins: { enabled: true, dir: '', disabled: [] }, // *.mjs in <config folder>/plugins
+  history: { keepDays: 30 },      // per-minute VRAM history on disk
+  setupDone: false,
   gpu: {
     enforce: true,
     safetyMB: 600,
@@ -29,7 +34,8 @@ export const DEFAULTS = {
     windows: [],
     inferFromNobook: '',          // older name of inferFrom.url
     inferFrom: { url: '', service: '' }, // sessions endpoint whose history suggests reservation windows
-    device: 0,                    // which GPU the scheduler manages on multi-GPU machines
+    device: 0,                    // default GPU for services that don't name one (gpu.device)
+    exclude: [],                  // GPU indexes the scheduler never touches
     defaultLeasePriority: 30,
     idleUtilPct: 10,              // GPU busier than this counts as activity for idle unloading
     busyMaxWaitSec: 300,          // how long a busy service (e.g. ComfyUI rendering) may delay an unload
@@ -106,6 +112,20 @@ export function refreshOf(cfg) {
   return out;
 }
 
+// First dependency circle among services, as [a, b, a], or null.
+export function findCycle(services) {
+  const deps = new Map(services.map((s) => [s.id, Array.isArray(s.dependsOn) ? s.dependsOn : []]));
+  const done = new Set();
+  const walk = (id, trail) => {
+    if (trail.includes(id)) return [...trail.slice(trail.indexOf(id)), id];
+    if (done.has(id)) return null;
+    for (const d of deps.get(id) || []) { const r = walk(d, [...trail, id]); if (r) return r; }
+    done.add(id); return null;
+  };
+  for (const id of deps.keys()) { const r = walk(id, []); if (r) return r; }
+  return null;
+}
+
 export function validate(cfg) {
   const errors = [];
   for (const r of cfg.projectRoots || []) {
@@ -113,7 +133,7 @@ export function validate(cfg) {
     if (!p || typeof p !== 'string') errors.push('projectRoots entries must be a folder path or { path, depth }');
     else if (typeof r === 'object' && r.depth != null && !(Number(r.depth) >= 1 && Number(r.depth) <= 6)) errors.push(`projectRoots ${p}: depth must be 1 to 6`);
   }
-  for (const [k, v] of Object.entries(cfg.refresh || {})) if (REFRESH[k] && !(Number(v) > 0)) errors.push(`refresh.${k} must be a positive number`);
+  for (const [k, v] of Object.entries(cfg.refresh || {})) if (v != null && REFRESH[k] && !(Number(v) > 0)) errors.push(`refresh.${k} must be a positive number`);
   const ids = new Set();
   for (const s of cfg.services) {
     if (!s.id || !/^[a-z0-9][a-z0-9-]*$/.test(s.id)) errors.push(`service id "${s.id}" must be lowercase letters, digits and dashes`);
@@ -125,7 +145,19 @@ export function validate(cfg) {
     if (s.gpu?.preempt === 'unload' && !s.gpu.unload) errors.push(`service ${s.id}: gpu.preempt "unload" needs gpu.unload (a preset name or { http } / { argv })`);
     if (s.restart && typeof s.restart !== 'object') errors.push(`service ${s.id}: restart must be an object`);
     if (s.gpu?.idleUnloadMin != null && !(Number(s.gpu.idleUnloadMin) >= 1)) errors.push(`service ${s.id}: gpu.idleUnloadMin must be 1 or more minutes`);
+    if (s.gpu?.device != null && s.gpu.device !== 'auto' && !(Number.isInteger(s.gpu.device) && s.gpu.device >= 0)) errors.push(`service ${s.id}: gpu.device must be a GPU number or "auto"`);
+    if (s.dependsOn && !Array.isArray(s.dependsOn)) errors.push(`service ${s.id}: dependsOn must be a list of service ids`);
     if (s.gpu?.idleAction && !['unload', 'stop'].includes(s.gpu.idleAction)) errors.push(`service ${s.id}: gpu.idleAction must be unload or stop`);
+  }
+  for (const s of cfg.services) for (const d of Array.isArray(s.dependsOn) ? s.dependsOn : []) if (!ids.has(d)) errors.push(`service ${s.id}: dependsOn names unknown service "${d}"`);
+  const loop = findCycle(cfg.services); if (loop) errors.push(`dependsOn goes in a circle: ${loop.join(' → ')}`);
+  const modeIds = new Set();
+  for (const m of cfg.modes || []) {
+    if (!m.id || !/^[a-z0-9][a-z0-9-]*$/.test(m.id)) errors.push(`mode id "${m.id}" must be lowercase letters, digits and dashes`);
+    if (modeIds.has(m.id)) errors.push(`duplicate mode id "${m.id}"`); modeIds.add(m.id);
+    for (const k of ['unload', 'stop', 'start']) for (const id of m[k] || []) if (!ids.has(id)) errors.push(`mode ${m.id}: unknown service "${id}"`);
+    if (m.holdFor && !ids.has(m.holdFor)) errors.push(`mode ${m.id}: unknown service "${m.holdFor}"`);
+    const both = (m.start || []).filter((id) => (m.stop || []).includes(id)); if (both.length) errors.push(`mode ${m.id}: ${both.join(', ')} is both started and stopped`);
   }
   for (const w of cfg.gpu.windows || []) {
     if (!ids.has(w.for)) errors.push(`gpu window for unknown service "${w.for}"`);
@@ -157,19 +189,33 @@ export function loadConfig(argPath, env = process.env) {
   return cfg;
 }
 
-// Writes only the keys the user owns (no defaults, no __ fields), atomically.
-export function saveConfig(cfg, patch) {
+const dropNulls = (v) => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)])) : v);
+
+export function readRawConfig(cfg) {
+  if (!cfg.__file || !fs.existsSync(cfg.__file)) return {};
+  return JSON.parse(fs.readFileSync(cfg.__file, 'utf8').replace(/^\uFEFF/, ''));
+}
+
+// Replaces the config file (atomically, keeping a backup) and updates cfg in place.
+export function writeConfig(cfg, next) {
   const file = cfg.__file;
-  let raw = {};
-  if (fs.existsSync(file)) raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  const next = merge(raw, patch);
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  try { backupConfig(cfg); } catch { /* a failed backup must not block saving */ }
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, file);
-  const merged = merge(DEFAULTS, next);
-  Object.assign(cfg, applyEnv(merged), { __file: cfg.__file, __dir: cfg.__dir, stateDir: cfg.stateDir });
+  const keep = { __file: cfg.__file, __dir: cfg.__dir, stateDir: cfg.stateDir };
+  const merged = applyEnv(merge(DEFAULTS, next));
+  for (const k of Object.keys(cfg)) if (!(k in merged) && !(k in keep)) delete cfg[k];
+  Object.assign(cfg, merged, keep);
   return cfg;
+}
+
+// Writes only the keys the user owns (no defaults, no __ fields). A null in the
+// patch removes that key, so the default applies again. Demo mode saves nothing.
+export function saveConfig(cfg, patch) {
+  if (cfg.demo) return Object.assign(cfg, dropNulls(merge(cfg, patch)));
+  return writeConfig(cfg, dropNulls(merge(readRawConfig(cfg), patch)));
 }
 
 export function newToken() { return crypto.randomBytes(24).toString('base64url'); }

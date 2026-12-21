@@ -22,7 +22,7 @@ export function nameMatcher(list = []) {
   return parts.length ? new RegExp(`^(${parts.join('|')})(\\.exe)?$`, 'i') : null;
 }
 
-export function candidatesFromSnapshot({ snap, services, projects, startupLinks = [], tasks = [], pm2 = [], docker = [], discover = {} }) {
+export function candidatesFromSnapshot({ snap, services, projects, startupLinks = [], tasks = [], pm2 = [], docker = [], discover = {}, selfPid = process.pid }) {
   const extraSkip = nameMatcher(discover.ignoreProcesses); const extraRun = nameMatcher(discover.runtimes);
   const SYSTEM_ = { test: (n) => SYSTEM.test(n) || Boolean(extraSkip?.test(n)) };
   const RUNTIMES_ = { test: (n) => RUNTIMES.test(n) || Boolean(extraRun?.test(n)) };
@@ -34,7 +34,7 @@ export function candidatesFromSnapshot({ snap, services, projects, startupLinks 
   const byRoot = new Map();
 
   for (const l of snap.listen || []) {
-    if (l.port >= 49152 || configuredPorts.has(l.port) || owner.has(l.pid)) continue;
+    if (l.pid === selfPid || l.port >= 49152 || configuredPorts.has(l.port) || owner.has(l.pid)) continue;
     const p = tree.byPid.get(l.pid); if (!p || SYSTEM_.test(p.name || '')) continue;
     // climb to the outermost ancestor that is still part of the app (not a shell or the session)
     let root = p; let up = tree.byPid.get(p.ppid); let hops = 0;

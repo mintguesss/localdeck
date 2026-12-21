@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { isWindows } from './util/exec.js';
-import { readGpus, UtilSampler, gpusFromWindowsCounters } from './collectors/gpu.js';
+import { readGpus, UtilSampler, gpusFromWindowsCounters, assignDevices } from './collectors/gpu.js';
 import { probe } from './collectors/health.js';
 import { readServe, readSelf, findTailscale } from './collectors/tailscale.js';
 import { discoverProjects, gitInfo, measure, normRoot, scanRoot } from './collectors/projects.js';
@@ -13,7 +13,14 @@ import { resolveStatus, startService, stopService, setAutostart } from './servic
 import { GpuScheduler } from './gpu/scheduler.js';
 import { activeWindows, inferWindows } from './gpu/schedule.js';
 import * as ollama from './gpu/ollama.js';
-import { unloadService, isBusy } from './gpu/unload.js';
+import { unloadService, isBusy, resolveUnload } from './gpu/unload.js';
+import { UsageLog, usageReport, peakHints } from './gpu/usage.js';
+import { LogTail, isOomLine, triedMB, adviseOom } from './gpu/oom.js';
+import { Measured, fitModel } from './gpu/fit.js';
+import { planMode, startOrder, dependents } from './modes.js';
+import { Plugins } from './plugins.js';
+import { splitCmd } from './discover.js';
+import net from 'node:net';
 import { scanModels, deleteModel } from './models.js';
 import { evaluate, AlertBook } from './alerts.js';
 import { createNotifier } from './notify/index.js';
@@ -33,7 +40,13 @@ export class Hub extends EventEmitter {
     super();
     this.config = config; this.logger = logger;
     this.state = { startedAt: new Date().toISOString(), host: os.hostname(), platform: process.platform, tick: 0 };
-    this.history = []; // [{ t, used, total, util, owners: { id: MB } }]
+    this.histories = {}; // GPU index -> [{ t, used, total, util, owners: { id: MB } }], the last hour
+    this.usage = new UsageLog({ stateDir: config.stateDir, keepDays: config.history?.keepDays || 30 });
+    this.measured = new Measured(this.loadJson('measured.json', {}));
+    this.ooms = this.loadJson('oom.json', []); this.tail = new LogTail();
+    this.mode = this.loadJson('mode.json', null); // the mode last switched on, until it is ended
+    this.plugins = new Plugins(config, { logger });
+    if (this.mode?.running) { this.mode.running = false; for (const x of this.mode.steps) if (x.status !== 'done') { x.status = 'skipped'; x.message = 'LocalDeck restarted'; } }
     this.projects = []; this.sizes = this.loadJson('sizes.json', {});
     this.suggestedWindows = [];
     this.serve = { ok: false, entries: [] }; this.tsSelf = null;
@@ -47,7 +60,7 @@ export class Hub extends EventEmitter {
       executors: {
         unloadOllama: (svc) => ollama.unloadAll(svc?.ollamaUrl || config.ai.ollama.baseUrl),
         stopService: (svc) => stopService(svc, this.snap),
-        startService: (svc) => startService(svc),
+        startService: (svc) => startService(svc, { env: this.gpuEnv(svc) }),
         unload: (svc) => unloadService(svc, { unloadOllama: (x) => ollama.unloadAll(x.ollamaUrl) }),
         isBusy: (svc) => isBusy(svc),
       },
@@ -69,6 +82,9 @@ export class Hub extends EventEmitter {
   }
 
   get services() { return this.config.services; }
+  get primaryGpu() { return this.state.gpu?.index ?? (Number(this.config.gpu.device) || 0); }
+  get history() { return (this.histories[this.primaryGpu] ||= []); }
+  gpuCtx() { return { gpu: this.state.gpu, gpus: this.state.gpus, services: this.services, statuses: this.state.statuses || {} }; }
 
   loadJson(name, fallback) { try { return JSON.parse(fs.readFileSync(path.join(this.config.stateDir, name), 'utf8')); } catch { return fallback; } }
   saveJson(name, data) { try { fs.writeFileSync(path.join(this.config.stateDir, name), JSON.stringify(data)); } catch (e) { this.logger.warn(`save ${name}: ${e.message}`); } }
@@ -84,6 +100,8 @@ export class Hub extends EventEmitter {
       else { const { PosixSnapshot } = await import('./platform/posix.js'); this.worker = new PosixSnapshot(); }
       this.sampler = new UtilSampler({ everyMs: refreshOf(this.config).gpuSampleMs });
     }
+    await this.plugins.load();
+    this.loadHistory();
     this.runJob('projects');
     this.loop();
     const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000 };
@@ -128,7 +146,7 @@ export class Hub extends EventEmitter {
     this.stopped = true;
     clearTimeout(this.timer); for (const t of ['saveTimer', 'digestTimer']) clearInterval(this[t]); for (const t of Object.values(this.jobTimers || {})) clearInterval(t);
     this.sampler?.stop();
-    try { this.calls.save(); this.saveJson('uptime.json', this.uptime); } catch { /* best effort */ }
+    try { this.calls.save(); this.saveJson('uptime.json', this.uptime); this.usage.flush(); } catch { /* best effort */ }
     this.worker?.stop();
   }
 
@@ -175,6 +193,7 @@ export class Hub extends EventEmitter {
     if (snap.ok) this.snap = { ...snap, listen: ports };
     else this.snap = { ...this.snap, listen: ports };
     if (!isWindows && gpu.apps?.length) this.snap.gpuProcesses = gpu.apps;
+    else if (gpu.gpus?.length > 1) this.snap.gpuProcesses = assignDevices(this.snap.gpuProcesses || [], gpu.gpus, gpu.apps);
     const tsEvery = refreshOf(this.config).tailscaleSec * 1000;
     if (n === 1 || Date.now() - (this.lastServeAt || 0) >= tsEvery) {
       this.serve = await readServe(this.tsExe);
@@ -192,27 +211,26 @@ export class Hub extends EventEmitter {
     const gpuInfo = g0 ? { ...g0 } : null;
     const now = new Date();
     const windows = activeWindows(this.config.gpu.windows, now);
-    const sched = await this.scheduler.tick({ gpu: gpuInfo, services: this.services, statuses: resolved.services, activeWindows: windows, probes });
+    const sched = await this.scheduler.tick({ gpu: gpuInfo, gpus: gpu.gpus, services: this.services, statuses: resolved.services, activeWindows: windows, probes });
 
     const registry = readServersMd(this.config.rules.serversMd);
     const exposure = checkExposure({ serve: this.serve.entries, rules: this.config.rules, services: this.services, listen: ports, registry });
     const drift = registryDrift(registry, this.services);
-    this.alerts.update(evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services, disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark }), now);
-
-    const owners = {};
-    for (const [id, st] of Object.entries(resolved.services)) if (st.vramMB) owners[id] = st.vramMB;
-    if (resolved.unclaimedVramMB) owners._other = resolved.unclaimedVramMB;
-    if (gpuInfo) {
-      this.history.push({ t: now.getTime(), used: gpuInfo.usedMB, total: gpuInfo.totalMB, util: gpuInfo.utilPct, owners });
-      if (this.history.length > 450) this.history.shift();
-    }
+    this.recordUsage({ gpus: gpu.gpus || [], primary: gpuInfo, statuses: resolved.services, unclaimedVramMB: resolved.unclaimedVramMB, unclaimedByGpu: resolved.unclaimedByGpu, now });
+    if (ollamaSvc && ollamaModels?.ok && this.measured.observe(ollamaModels.models, resolved.services[ollamaSvc.id]?.vramMB || 0, now) && this.measured.dirty) { this.saveJson('measured.json', this.measured.data); this.measured.dirty = false; }
+    this.watchOom(resolved.services, gpu.gpus || [], now);
+    // stopped on purpose, by a mode or by the scheduler: not an outage
+    const expected = new Set([...(this.mode?.stopped || []), ...this.scheduler.preempted.keys()]);
+    const found = evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services.map((x) => (expected.has(x.id) ? { ...x, optional: true } : x)), disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark });
+    this.alerts.update([...found, ...this.oomAlerts(now), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
     this.trackUptime(resolved.services, now);
     this.watchdog(resolved.services, now);
     const mem = { totalMB: Math.round(os.totalmem() / 1048576), freeMB: Math.round(os.freemem() / 1048576) };
     this.state = {
       ...this.state, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
       gpu: gpuInfo, gpus: gpu.gpus || [], cpuPct: this.cpuPct(), mem, disks: this.snap.disks,
-      statuses: resolved.services, otherGpuProcesses: resolved.otherGpuProcesses, unclaimedVramMB: resolved.unclaimedVramMB,
+      statuses: resolved.services, otherGpuProcesses: resolved.otherGpuProcesses, unclaimedVramMB: resolved.unclaimedVramMB, unclaimedByGpu: resolved.unclaimedByGpu,
+      mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length,
       ollama: ollamaModels, scheduler: sched, activeWindows: windows,
       tailscale: { ok: this.serve.ok, serve: this.serve.entries, self: this.tsSelf },
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
@@ -221,7 +239,93 @@ export class Hub extends EventEmitter {
       peers: Object.values(this.peers),
     };
     this.prevStatuses = resolved.services;
+    if (n === 1) await this.resumeHold();
     this.emit('state', this.state);
+  }
+
+  // ---- VRAM history ----
+  recordUsage({ gpus, primary, statuses, unclaimedVramMB = 0, unclaimedByGpu, now }) {
+    for (const g of gpus) {
+      if (g.usedMB == null) continue;
+      const idx = g.index; const main = idx === primary?.index; const owners = {};
+      for (const [id, st] of Object.entries(statuses)) { const mb = st.vramByGpu ? st.vramByGpu[idx] : main ? st.vramMB : 0; if (mb) owners[id] = mb; }
+      const other = unclaimedByGpu ? unclaimedByGpu[idx] : main ? unclaimedVramMB : 0; if (other) owners._other = other;
+      const h = (this.histories[idx] ||= []); const sample = { t: now.getTime(), used: g.usedMB, total: g.totalMB, util: g.utilPct, owners };
+      h.push(sample); while (h.length > 450) h.shift();
+      this.usage.add({ ...sample, index: idx });
+    }
+  }
+  // After a restart the last hour comes back from disk (one point a minute).
+  loadHistory() {
+    try { for (const r of this.usage.read(Date.now() - 3600000)) (this.histories[r.i] ||= []).push({ t: r.t, used: r.u, total: r.n, util: r.x, owners: r.o }); } catch { /* starts empty */ }
+  }
+  usageReport({ days = 7, gpu = null } = {}) {
+    const to = Date.now(); const from = to - days * 86400000; const idx = gpu ?? this.primaryGpu;
+    const rows = this.usage.read(from, to, idx);
+    return { gpu: idx, days, ...usageReport(rows, { from, to }), peakHints: peakHints(rows, this.services) };
+  }
+
+  // Set a service's peak to what its history shows.
+  applyPeak(id, actor = 'ui') {
+    const h = peakHints(this.usage.read(Date.now() - 30 * 86400000), this.services).find((x) => x.id === id); const s = this.service(id);
+    if (!h || !s) return { ok: false, message: 'nothing to change' };
+    const r = this.updateService(id, { ...s, gpu: { ...s.gpu, peakMB: h.suggestMB } }, actor);
+    return { ...r, message: r.message || `${id}: peak ${h.setMB} → ${h.suggestMB} MB` };
+  }
+
+  // ---- out of memory ----
+  watchOom(statuses, gpus, now) {
+    for (const s of this.services) {
+      if (!s.log) continue;
+      const lines = this.tail.read(s.log).filter(isOomLine); if (!lines.length) continue;
+      const best = lines.find((l) => triedMB(l)) || lines[0];
+      this.recordOom({ service: s.id, line: best, tried: triedMB(best), now, gpus });
+    }
+  }
+  recordOom({ service = null, client = null, line = '', tried = null, now = new Date(), gpus = this.state.gpus || [] }) {
+    const who = service || client; const prev = this.ooms.find((o) => (o.service || o.client) === who);
+    if (prev && now - Date.parse(prev.last || prev.at) < 60000) { prev.count = (prev.count || 1) + 1; prev.last = now.toISOString(); this.saveJson('oom.json', this.ooms); return prev; }
+    const svc = service ? this.service(service) : null;
+    const devs = this.scheduler.devices({ gpu: this.state.gpu || gpus[0], gpus });
+    const idx = svc ? this.scheduler.homeOf(svc, this.state.statuses || {}, devs) : devs[0]?.index ?? 0;
+    // the failing program may already have let go: use the fullest moment of the last 90 s
+    const near = (this.histories[idx] || []).filter((h) => now.getTime() - h.t < 90000).sort((a, b) => b.used - a.used)[0];
+    const g = gpus.find((x) => x.index === idx); const total = near?.total ?? g?.totalMB ?? null; const holders = near?.owners || {};
+    const asked = (this.scheduler.last?.demands || []).some((d) => d.owner === service);
+    const e = { id: `${now.getTime().toString(36)}-${String(who || 'gpu').slice(0, 40)}`, at: now.toISOString(), service, client, gpu: idx, line: String(line).trim().slice(0, 300), triedMB: tried, usedMB: near?.used ?? g?.usedMB ?? null, totalMB: total, holders, count: 1,
+      advice: adviseOom({ service: svc, services: this.services, holders, totalMB: total, safetyMB: this.config.gpu.safetyMB, defaultPriority: this.config.gpu.defaultLeasePriority, tried, asked }) };
+    this.ooms.unshift(e); this.ooms.length = Math.min(this.ooms.length, 100);
+    this.saveJson('oom.json', this.ooms);
+    this.audit({ actor: 'oom', service: who, action: 'oom', ok: false, message: e.line });
+    return e;
+  }
+  oomAlerts(now) {
+    const seen = new Set();
+    return this.ooms.filter((o) => now - Date.parse(o.last || o.at) < 30 * 60000 && !o.dismissed && !seen.has(o.service || o.client) && seen.add(o.service || o.client))
+      .map((o) => ({ key: `oom-${o.service || o.client}`, once: true, level: 'error', title: `${this.service(o.service)?.name || o.service || o.client} ran out of VRAM`, body: `${o.triedMB ? `tried to allocate ${o.triedMB} MB; ` : ''}${o.usedMB ?? '?'} / ${o.totalMB ?? '?'} MB in use` }));
+  }
+  // The one fix LocalDeck can make itself: a peak that was set too low.
+  applyOomFix(id, actor = 'ui') {
+    const o = this.ooms.find((x) => x.id === id); const a = o?.advice.find((x) => x.code === 'peak-too-low'); const svc = this.service(o?.service);
+    if (!a || !svc?.gpu) return { ok: false, message: 'nothing to apply' };
+    const r = this.updateService(svc.id, { ...svc, gpu: { ...svc.gpu, peakMB: Math.max(a.to, svc.gpu.peakMB || 0) } }, actor);
+    if (r.ok) { a.applied = true; o.dismissed = true; this.saveJson('oom.json', this.ooms); }
+    return { ...r, message: r.message || `${svc.id}: peak ${a.from} → ${a.to} MB` };
+  }
+  dismissOom(id) { const o = this.ooms.find((x) => x.id === id); if (!o) return { ok: false }; o.dismissed = true; this.saveJson('oom.json', this.ooms); return { ok: true }; }
+
+  // ---- model library with "does it fit right now" ----
+  modelsWithFit() {
+    if (!this.models) return null;
+    const ctx = this.gpuCtx(); const factor = this.measured.factor(this.models.items);
+    const ollamaId = this.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id || null;
+    const live = new Map((this.state.ollama?.models || []).map((m) => [m.name, m.vramMB]));
+    const items = this.models.items.map((m) => {
+      const x = m.source === 'ollama' && this.state.ollama?.ok ? { ...m, loaded: live.has(m.name), vramMB: live.get(m.name) || 0 } : m;
+      const owner = m.source === 'ollama' ? ollamaId : this.services.find((s) => s.gpu && (s.name === m.root || s.id === m.root))?.id || null;
+      return { ...x, fit: fitModel(x, { scheduler: this.scheduler, ctx, measured: this.measured, factor, owner }) };
+    });
+    return { ...this.models, items, fit: { factor: Math.round(factor * 100) / 100, measured: Object.keys(this.measured.data).length } };
   }
 
   async projectInputs() {
@@ -300,22 +404,136 @@ export class Hub extends EventEmitter {
     const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` };
     let r;
     if (action === 'start' || action === 'restart') {
-      const adm = this.scheduler.admission(s, this.state.gpu, this.state.statuses || {});
+      const adm = this.scheduler.admission(s, this.state.gpu, this.state.statuses || {}, this.state.gpus);
       if (!adm.ok && !force) return { ok: false, blocked: true, message: adm.reason };
-      if (action === 'restart') { const a = await stopService(s, this.snap); if (!a.ok) { r = a; } else await sleep(1500); }
-      if (!r) r = await startService(s);
+      if (action === 'start') { const deps = await this.startDeps(id, { actor }); if (!deps.ok) return deps; }
+      if (action === 'restart') { const a = await this.scheduler.exec.stopService(s); if (!a.ok) { r = a; } else await sleep(1500); }
+      if (!r) r = await this.scheduler.exec.startService(s);
       if (adm.warn) r.message = `${r.message} (${adm.warn})`;
       this.scheduler.preempted.delete(id); this.userStopped.delete(id);
     }
-    else if (action === 'stop') { r = await stopService(s, this.snap); if (r.ok) this.userStopped.add(id); }
+    else if (action === 'stop') {
+      const need = dependents(id, this.services).filter((x) => this.state.statuses?.[x]?.up);
+      if (need.length && !force) return { ok: false, blocked: true, message: `${need.map((x) => this.service(x)?.name || x).join(', ')} needs ${s.name || id}` };
+      r = await this.scheduler.exec.stopService(s); if (r.ok) { this.userStopped.add(id); this.scheduler.preempted.delete(id); }
+    }
     else if (action === 'deploy') r = await this.deploy(s, actor);
     else if (action === 'autostart-on') r = await setAutostart(s, true);
     else if (action === 'autostart-off') r = await setAutostart(s, false);
-    else if (action === 'unload-ollama') r = await ollama.unloadAll(s.ollamaUrl || this.config.ai.ollama.baseUrl);
+    else if (action === 'unload-ollama') r = await this.scheduler.exec.unloadOllama(s);
     else return { ok: false, message: `unknown action ${action}` };
     this.audit({ actor, service: id, action, force, ok: r.ok, message: r.message });
     setTimeout(() => this.tick().catch(() => {}), 2500);
     return r;
+  }
+
+  // A program LocalDeck starts itself gets the GPU it belongs on (several GPUs only).
+  gpuEnv(svc) {
+    if ((this.state.gpus?.length || 0) < 2 || !svc.gpu || svc.gpu.device == null || svc.startup?.type !== 'command') return undefined;
+    const devs = this.scheduler.devices(this.gpuCtx()); if (!devs.length) return undefined;
+    const { gpu } = this.scheduler.place({ mb: svc.gpu.peakMB || 0, priority: svc.gpu.priority ?? 0, owner: svc.id, svc }, this.gpuCtx(), devs);
+    return gpu == null ? undefined : { CUDA_DEVICE_ORDER: 'PCI_BUS_ID', CUDA_VISIBLE_DEVICES: String(gpu), HIP_VISIBLE_DEVICES: String(gpu) };
+  }
+
+  // ---- dependencies ----
+  async portsUp(s) {
+    if (!s.ports?.length) return Boolean(this.state.statuses?.[s.id]?.up);
+    // a service bound to one LAN or tailnet address can't be reached on loopback: trust the last snapshot
+    const seen = (port) => (this.state.statuses?.[s.id]?.ports || []).some((p) => p.port === port && p.up && p.addr && !/^(0\.0\.0\.0|127\.|::1?$|\*)/.test(p.addr));
+    return (await Promise.all(s.ports.map(async (p) => seen(p) || portOpen(p)))).every(Boolean);
+  }
+  async isUpNow(s) {
+    if (s.ports?.length) return await this.portsUp(s) && (!s.health || (await probe(s.health, { timeoutMs: 2500 })).ok);
+    return Boolean(this.state.statuses?.[s.id]?.up);
+  }
+  async waitUp(s, sec = s.startTimeoutSec || 90) {
+    const end = Date.now() + sec * 1000;
+    for (;;) { if (await this.isUpNow(s)) return true; if (Date.now() >= end || this.stopped) return false; await sleep(this.pollMs || 1500); }
+  }
+  // Start what a service needs first, each one once the one before it answers.
+  async startDeps(id, { actor = 'ui' } = {}) {
+    for (const d of startOrder([id], this.services)) {
+      if (d === id) continue;
+      const s = this.service(d); if (await this.isUpNow(s)) continue;
+      if (s.ports?.length && await this.portsUp(s)) { if (await this.waitUp(s)) continue; return { ok: false, message: `${s.name || d} is running but its health check fails` }; }
+      const adm = this.scheduler.admission(s, this.state.gpu, this.state.statuses || {}, this.state.gpus);
+      const r = adm.ok ? await this.scheduler.exec.startService(s) : { ok: false, message: adm.reason };
+      this.audit({ actor, service: d, action: 'start', ok: r.ok, message: `needed by ${id}: ${r.message}` });
+      if (!r.ok) return { ok: false, message: `${s.name || d}: ${r.message}` };
+      this.userStopped.delete(d); this.scheduler.preempted.delete(d);
+      if (!await this.waitUp(s)) return { ok: false, message: `${s.name || d} did not come up in time` };
+    }
+    return { ok: true };
+  }
+
+  // ---- modes ----
+  modes() { return (this.config.modes || []).map((m) => ({ ...m, plan: planMode(m, this.services, this.state.statuses || {}) })); }
+  saveMode() { this.saveJson('mode.json', this.mode); this.state.mode = this.mode; this.emit('state', this.state); }
+
+  // Runs in the background; progress is in state.mode.steps.
+  startMode(id, { actor = 'ui' } = {}) {
+    const m = (this.config.modes || []).find((x) => x.id === id); if (!m) return { ok: false, message: `unknown mode ${id}` };
+    if (this.mode?.running) return { ok: false, blocked: true, message: `${this.mode.name} is still being set up` };
+    const carried = this.mode?.stopped || []; if (this.mode?.leaseId) this.scheduler.releaseLease(this.mode.leaseId);
+    const { steps } = planMode(m, this.services, this.state.statuses || {});
+    this.mode = { id, name: m.name || id, at: new Date().toISOString(), running: true, steps: steps.map((s) => ({ ...s, status: 'pending' })), stopped: carried, leaseId: null };
+    this.saveMode(); this.audit({ actor, action: 'mode', service: id, ok: true, message: steps.map((s) => `${s.op} ${s.id}`).join(', ') || 'nothing to do' });
+    this.modeRun = this.runMode(this.mode, actor).catch((e) => { this.logger.warn(`mode ${id}: ${e.message}`); }).finally(() => { this.mode.running = false; this.saveMode(); });
+    return { ok: true, message: m.name || id, mode: this.mode };
+  }
+  async runMode(run, actor) {
+    const exec = this.scheduler.exec; const failed = new Set(); let freed = false;
+    for (const step of run.steps) {
+      const s = this.service(step.id); step.status = 'running'; this.saveMode();
+      if ((step.op === 'start' || step.op === 'hold') && freed) { freed = false; await sleep(this.pollMs || 1500); await this.tick().catch(() => {}); }
+      let r;
+      if (!s) r = { ok: false, message: 'service is gone' };
+      else if (step.op === 'unload') {
+        if (await exec.isBusy(s)) { step.status = 'skipped'; step.message = 'busy'; continue; }
+        r = s.gpu?.preempt === 'ollama-unload' ? await exec.unloadOllama(s) : s.gpu?.unload && !resolveUnload(s).error ? await exec.unload(s) : { ok: false, message: 'no way to unload this one; stop it instead' };
+        freed = true;
+      } else if (step.op === 'stop') {
+        r = await exec.stopService(s); freed = true;
+        if (r.ok) { this.userStopped.add(s.id); this.scheduler.preempted.delete(s.id); if (!run.stopped.includes(s.id)) run.stopped.push(s.id); }
+      } else if (step.op === 'start') {
+        const missing = (s.dependsOn || []).filter((d) => failed.has(d));
+        if (missing.length) { step.status = 'skipped'; step.message = `needs ${missing.join(', ')}`; failed.add(s.id); continue; }
+        const adm = this.scheduler.admission(s, this.state.gpu, this.state.statuses || {}, this.state.gpus);
+        r = adm.ok ? await exec.startService(s) : { ok: false, message: adm.reason };
+        if (r.ok) { this.userStopped.delete(s.id); this.scheduler.preempted.delete(s.id); run.stopped = run.stopped.filter((x) => x !== s.id); if (!await this.waitUp(s)) r = { ok: false, message: 'did not come up in time' }; }
+        if (!r.ok) failed.add(s.id);
+      } else r = await this.holdFor(run, s, step.min);
+      step.status = r.ok ? 'done' : 'failed'; step.message = r.message || '';
+      this.audit({ actor, service: step.id, action: `mode-${step.op}`, ok: r.ok, message: r.message });
+      this.saveMode();
+    }
+  }
+  // Keep a service's peak free for it, so lower-priority work can't move in.
+  async holdFor(run, s, min) {
+    const r = await this.scheduler.requestLease({ client: `mode:${run.name}`, mb: s.gpu?.peakMB || 0, owner: s.id, ttlSec: Math.min(min, 1440) * 60 }, this.gpuCtx());
+    if (r.decision !== 'grant') return { ok: false, message: r.reason };
+    run.leaseId = r.lease.id; run.holdUntil = new Date(r.lease.expiresAt).toISOString();
+    return { ok: true, message: `${s.gpu?.peakMB || 0} MB, ${min} min` };
+  }
+  // Leases live in memory: after a restart, take the rest of a mode's hold again.
+  async resumeHold() {
+    const run = this.mode; if (!run?.holdUntil || this.scheduler.leases.has(run.leaseId)) return;
+    const left = (Date.parse(run.holdUntil) - Date.now()) / 60000; const s = this.service(run.steps.find((x) => x.op === 'hold')?.id);
+    run.leaseId = null; if (left > 1 && s) await this.holdFor(run, s, left); this.saveJson('mode.json', run);
+  }
+  // Ends the mode: gives the hold back and starts again what the mode stopped.
+  async endMode({ restore = true, actor = 'ui' } = {}) {
+    const run = this.mode; if (!run) return { ok: false, message: 'no mode is on' };
+    if (run.running) return { ok: false, blocked: true, message: `${run.name} is still being set up` };
+    if (run.leaseId) this.scheduler.releaseLease(run.leaseId);
+    const back = restore ? startOrder(run.stopped.filter((id) => this.service(id)), this.services) : []; const bad = [];
+    this.mode = null; this.saveMode();
+    for (const id of back) {
+      const s = this.service(id); if (await this.isUpNow(s)) continue;
+      const r = await this.act(id, 'start', { actor }); if (!r.ok) bad.push(`${s.name || id}: ${r.message}`);
+    }
+    this.audit({ actor, action: 'mode-end', service: run.id, ok: !bad.length, message: bad.join('; ') || `restored ${back.join(', ') || 'nothing'}` });
+    return { ok: !bad.length, message: bad.join('; ') || run.name };
   }
 
   // ---- uptime & watchdog ----
@@ -377,7 +595,7 @@ export class Hub extends EventEmitter {
     if (!await step('git pull', 'git', ['-C', dir, 'pull', '--ff-only'], 120000)) return { ok: false, message: log.join('; ') };
     const after = (await run('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'])).stdout.trim();
     if (before === after && !s.deploy?.always) return { ok: true, message: `already up to date (${after})` };
-    for (const argv of s.deploy?.steps || []) { const [f, ...a] = argv; if (!await step(argv.join(' '), f, a)) return { ok: false, message: log.join('; ') }; }
+    for (const raw of s.deploy?.steps || []) { const argv = typeof raw === 'string' ? splitCmd(raw) : raw; const [f, ...a] = argv; if (!await step(argv.join(' '), f, a)) return { ok: false, message: log.join('; ') }; }
     if (this.state.statuses?.[s.id]?.up) {
       const st = await stopService(s, this.snap); log.push(`stop: ${st.ok ? 'ok' : st.message}`);
       await sleep(1500);
@@ -388,18 +606,31 @@ export class Hub extends EventEmitter {
   }
 
   // ---- editing services from the dashboard ----
-  saveServices(next, actor, what) {
-    const errors = validate({ ...this.config, services: next });
+  // refs: modes and windows to save along, when a rename or removal touches them
+  saveServices(next, actor, what, refs = null) {
+    const errors = validate({ ...this.config, ...(refs ? { modes: refs.modes, gpu: { ...this.config.gpu, windows: refs.windows } } : {}), services: next });
     if (errors.length) return { ok: false, message: errors.join('; ') };
-    if (this.config.demo) { this.config.services = next; return { ok: true, message: 'demo mode: not saved' }; }
-    saveConfig(this.config, { services: next.map(stripRuntime) });
+    saveConfig(this.config, { services: next.map(stripRuntime), ...(refs ? { modes: refs.modes, gpu: { windows: refs.windows } } : {}) });
+    if (this.config.demo) return { ok: true, message: 'demo mode: not saved' };
     this.audit({ actor, action: 'config', what });
     setTimeout(() => this.tick().catch(() => {}), 500);
     return { ok: true };
   }
   addService(svc, actor = 'ui') { if (this.service(svc.id)) return { ok: false, message: `id ${svc.id} is taken` }; return this.saveServices([...this.services, svc], actor, `add ${svc.id}`); }
-  updateService(id, svc, actor = 'ui') { if (!this.service(id)) return { ok: false, message: `unknown service ${id}` }; if (svc.id !== id && this.service(svc.id)) return { ok: false, message: `id ${svc.id} is taken` }; return this.saveServices(this.services.map((s) => s.id === id ? svc : s), actor, `edit ${id}`); }
-  removeService(id, actor = 'ui') { const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` }; if (s.self) return { ok: false, message: 'LocalDeck itself stays' }; return this.saveServices(this.services.filter((x) => x.id !== id), actor, `remove ${id}`); }
+  updateService(id, svc, actor = 'ui') { if (!this.service(id)) return { ok: false, message: `unknown service ${id}` }; if (svc.id !== id && this.service(svc.id)) return { ok: false, message: `id ${svc.id} is taken` };
+    const old = this.service(id); const swap = (x) => (x === id ? svc.id : x); const renamed = svc.id !== id;
+    // the form doesn't show these; keep them
+    const next = { ...Object.fromEntries(['self', 'stopAlso', 'auth', 'startTimeoutSec'].filter((k) => k in old).map((k) => [k, old[k]])), ...svc };
+    const services = this.services.map((s) => (s.id === id ? next : renamed && s.dependsOn ? { ...s, dependsOn: s.dependsOn.map(swap) } : s));
+    return this.saveServices(services, actor, `edit ${id}`, renamed ? this.refsWith((l) => l.map(swap), swap) : null);
+  }
+  // Modes and windows that mention services, with the ids mapped.
+  refsWith(list, one) {
+    const modes = (this.config.modes || []).map((m) => ({ ...m, unload: list(m.unload || []), stop: list(m.stop || []), start: list(m.start || []), ...(m.holdFor ? { holdFor: one(m.holdFor) } : {}) }));
+    const windows = (this.config.gpu.windows || []).map((w) => ({ ...w, for: one(w.for) })).filter((w) => w.for);
+    return { modes: modes.map((m) => { if (!m.holdFor) delete m.holdFor; return m; }), windows };
+  }
+  removeService(id, actor = 'ui') { const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` }; if (s.self) return { ok: false, message: 'LocalDeck itself stays' }; const left = this.services.filter((x) => x.id !== id).map((x) => (x.dependsOn?.includes(id) ? { ...x, dependsOn: x.dependsOn.filter((d) => d !== id) } : x)); return this.saveServices(left, actor, `remove ${id}`, this.refsWith((l) => l.filter((x) => x !== id), (x) => (x === id ? null : x))); }
 
   // ---- AI per project, repofolio, peers, digest ----
   async scanAi() {
@@ -468,5 +699,11 @@ export class Hub extends EventEmitter {
   }
 }
 
+function portOpen(port, host = '127.0.0.1') {
+  return new Promise((resolve) => {
+    const c = net.connect({ port, host }); const end = (v) => { c.destroy(); resolve(v); };
+    c.once('connect', () => end(true)); c.once('error', () => (host === '::1' ? end(false) : resolve(portOpen(port, '::1')))); c.setTimeout(1500, () => end(false));
+  });
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stripRuntime = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !k.startsWith('__')));

@@ -15,16 +15,21 @@ async function call(method, path, body) {
   return { status: r.status, data: await r.json().catch(() => ({})) };
 }
 
-export const requestLease = ({ mb, client = 'node', priority, ttlSec = 600, owner }) =>
-  call('POST', '/api/gpu/lease', { client, mb, ttlSec, ...(priority != null ? { priority } : {}), ...(owner ? { owner } : {}) });
+export const requestLease = ({ mb, client = 'node', priority, ttlSec = 600, owner, gpu }) =>
+  call('POST', '/api/gpu/lease', { client, mb, ttlSec, ...(priority != null ? { priority } : {}), ...(owner ? { owner } : {}), ...(gpu != null ? { gpu } : {}) });
 export const releaseLease = (id) => call('DELETE', `/api/gpu/lease/${encodeURIComponent(id)}`);
 
-export async function withVram({ mb, client = 'node', priority, waitSec = 600, ttlSec = 600, strict = false, owner }, work) {
+// Tell LocalDeck this program ran out of VRAM; resolves to its suggestions (null when it isn't running).
+export const reportOom = ({ client = 'node', message = '', triedMB, service }) =>
+  call('POST', '/api/gpu/oom', { client, message: String(message).slice(0, 300), triedMB, service }).then((r) => r.data, () => null);
+
+// gpu: a GPU number, or "auto" to let LocalDeck choose; lease.gpu says which one it is.
+export async function withVram({ mb, client = 'node', priority, waitSec = 600, ttlSec = 600, strict = false, owner, gpu }, work) {
   const deadline = Date.now() + waitSec * 1000;
   let lease;
   for (;;) {
     let res;
-    try { res = await requestLease({ mb, client, priority, ttlSec, owner }); } catch (e) {
+    try { res = await requestLease({ mb, client, priority, ttlSec, owner, gpu }); } catch (e) {
       if (strict) throw new Error(`LocalDeck unreachable: ${e.message}`);
       return work(null);
     }

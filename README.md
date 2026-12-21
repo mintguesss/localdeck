@@ -15,6 +15,11 @@ LocalDeck watches all of it:
   When something important needs memory, the scheduler unloads Ollama first, then lower-priority work. Afterwards it puts them back.
 - **Unload, not kill.** Built-in presets free VRAM without stopping the app: ComfyUI, Stable Diffusion WebUI (A1111/Forge), text-generation-webui, vLLM (sleep mode), LM Studio, llama-swap and Ollama.
 - **Waits for the job to finish.** A ComfyUI or SD WebUI with images in its queue is not unloaded mid-render; the scheduler waits (up to 5 minutes) and a lease answers "wait" meanwhile.
+- **Post-mortems for `CUDA out of memory`.** It spots the error in your logs, records who held what at that moment, and says what to change: a peak set too low, a holder that can never be unloaded, a program that didn't ask first. Some fixes are one click.
+- **A month of VRAM history.** Who uses the card, when it is busiest, how often it is nearly full, by day and hour, with CSV export. It also tells you when a service used far more than you configured.
+- **"Will this model fit right now?"** The model library answers for each one: loads now, after unloading X, or not at all. Sizes are measured the first time a model loads and correct the estimates for the rest.
+- **Modes.** One button for "Lecture" or "Image work": free the GPU, stop what is in the way, start what you need in dependency order, and keep VRAM reserved. End it and everything goes back.
+- **Several GPUs.** Every card is shown and planned on its own; a service can be pinned to one or left to `auto`.
 - **Idle unloading.** "Free ComfyUI's VRAM after 20 minutes of nobody using it": the program keeps running, its models go.
 - **Model proxies that ask first.** Point an app at port 11435 instead of Ollama's 11434, or at 8091 instead of llama-swap / llama.cpp's 8080. Before a model loads, the proxy asks the scheduler for VRAM. While the GPU is reserved it waits or answers 503.
 - **Model library.** Every model on disk in one list: Ollama, the Hugging Face cache, ComfyUI / SD WebUI model folders, LM Studio, GPT4All, Jan, llama.cpp's cache, and `models` folders inside your projects. Size, whether it is in VRAM, when something last called it, and a delete button for the 60 GB you haven't touched since spring.
@@ -25,8 +30,9 @@ LocalDeck watches all of it:
 - **Every service in one place.** Up/down, ports, health, per-process VRAM (it works on Windows, where `nvidia-smi` shows N/A),
   start/stop/restart, a start-at-boot toggle, logs, and **24 h / 7 day uptime**.
   It supports Task Scheduler, the Startup folder, pm2, Docker, systemd `--user`, launchd, or a plain command.
-- **Finds your projects wherever you keep them.** Folders you choose (any depth: `~/code/github.com/org/repo` works), the folders you recently opened in VS Code, Cursor, Windsurf, JetBrains IDEs, Claude Code or Codex, and your services' folders. It knows 20-odd stacks (Node, Python, Rust, Go, Java, .NET, Godot, Unreal, Docker…) and monorepos. Suggested folders, hand-added and hidden projects are all in Settings.
+- **Finds your projects wherever you keep them.** Folders you choose (any depth: `~/code/github.com/org/repo` works), the folders you recently opened in VS Code, Cursor, Windsurf, JetBrains IDEs, Claude Code or Codex, and your services' folders. It knows 19 stacks (Node, Python, Rust, Go, Java, .NET, Godot, Unreal, Docker…) and monorepos. Suggested folders, hand-added and hidden projects are all in Settings.
 - **Discover and add.** It finds programs that are listening but not listed yet: pm2 apps, Docker containers, scheduled tasks, shortcuts and `.project.yml` files. One click opens them in a prefilled form.
+- **Dependencies.** "The web app needs the database": starting one starts the other first and waits until it answers; stopping one that others need asks you first.
 - **Restart on crash and one-click deploy.** Each service can opt in to restart on crash, capped per hour. A deploy runs `git pull`, your build steps and a restart.
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
 - **Daily digest.** One message a morning: what was down, crashes, VRAM peak, AI calls, disk space.
@@ -34,17 +40,19 @@ LocalDeck watches all of it:
 - **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
-- **Phone-friendly.** Liquid-glass UI in violet or graphite, English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
+- **Phone-friendly.** Liquid-glass UI in lavender or graphite, English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
 - **Plays well with the rest of your homelab.** `/metrics` for Prometheus and Grafana, a JSON endpoint and an embeddable status card for Homepage, Homarr, Uptime Kuma and phone widgets, all behind a separate read-only token. On Windows, a tray icon shows VRAM next to the clock.
 - **Ask it.** A built-in assistant (Claude, any OpenAI-compatible API, or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button.
 - **MCP server.** `localdeck mcp` gives Claude Code, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram`.
 - **Alerts** to ntfy, Telegram, Discord or any webhook.
+- **Plugins.** Drop a `.mjs` file in a folder to add a notification channel, a way to unload a program, or an alert rule.
+- **Undo for settings.** Every change keeps the version before it. Compare, restore, export without secrets.
 
 No database and no build step. One dependency, optional (the Anthropic SDK for the assistant). Node 20+. Windows, Linux and macOS; NVIDIA, AMD (ROCm) and Apple silicon.
 
-| AI & API | Model library | Services | Phone |
+| Usage report | Model library | Services | Phone |
 |---|---|---|---|
-| ![AI & API](docs/screenshots/ai.jpg) | ![Model library](docs/screenshots/models.jpg) | ![Services](docs/screenshots/services.jpg) | ![Mobile](docs/screenshots/mobile.jpg) |
+| ![Usage report](docs/screenshots/report.jpg) | ![Model library](docs/screenshots/models.jpg) | ![Services](docs/screenshots/services.jpg) | ![Mobile](docs/screenshots/mobile.jpg) |
 
 ## Try it in 10 seconds
 
@@ -99,7 +107,8 @@ Most services can be added from **Services → Discover** or **Add service**. Th
   "match": ["C:\\code\\ComfyUI"],
   "gpu": { "priority": 50, "peakMB": 6000, "preempt": "unload", "unload": "comfyui" },
   "restart": { "onCrash": true, "maxPerHour": 3 },
-  "deploy": { "steps": ["npm ci", "npm run build"] }
+  "dependsOn": ["postgres"],
+  "deploy": { "steps": [["npm", "ci"], ["npm", "run", "build"]] }
 }
 ```
 
@@ -114,6 +123,9 @@ Most services can be added from **Services → Discover** or **Add service**. Th
 | `gpu.idleUnloadMin` | free its VRAM after this many minutes of no activity (`gpu.idleAction`: `unload`, the default, or `stop`) |
 | `gpu.busy` | how to ask it whether a job is running, for programs without a preset: `{ "endpoint": "/status", "path": "jobs", "nonEmpty": true }` |
 | `gpu.activeProbe` | JSON path on the health response that means "busy now", e.g. `{ "path": "active_sessions", "nonEmpty": true }` |
+| `gpu.device` | which GPU, on machines with several: a number, or `"auto"` to choose when it starts (programs started with `command` get `CUDA_VISIBLE_DEVICES`). Without it: the GPU it already uses, else the default |
+| `dependsOn` | ids of services to start first; each must answer before the next one starts (`startTimeoutSec`, 90) |
+| `log` | its log file, for the log viewer and for noticing out-of-memory errors |
 | `restart.onCrash` | restart it when it goes down without you stopping it (`maxPerHour`, `delaySec`) |
 | `deploy.steps` | commands run in the project folder after `git pull --ff-only`, then a restart |
 
@@ -136,11 +148,36 @@ A victim is restored once nothing above it needs the memory, it has been quiet f
 Set `gpu.enforce: false` to make it advise only: it logs what it would do and does nothing.
 Details: [docs/architecture.md](docs/architecture.md).
 
+On a machine with several GPUs each card is planned separately: a need on one never unloads work on another. `gpu.device` is the default card and `gpu.exclude` lists cards it should never touch.
+
+## Modes
+
+**Services → Edit modes**, or in the config:
+
+```json
+"modes": [{ "id": "lecture", "name": "Lecture", "unload": ["comfyui"], "stop": ["webapp"], "start": ["transcriber"], "holdFor": "transcriber", "holdMin": 180 }]
+```
+
+The steps run in that order, and you see them before you confirm. Starting brings dependencies up first. A program that is mid-job is not unloaded. If something fails to start, whatever needs it is skipped and the rest goes on.
+Ending a mode releases the reserved VRAM and offers to start again what the mode stopped.
+
+## When something runs out of memory
+
+LocalDeck follows the `log` of each service for PyTorch, llama.cpp, JAX, ROCm and Metal out-of-memory errors and shows them under **VRAM → Out of memory**.
+Programs without a log can report one themselves (no token needed on the same machine):
+
+```bash
+curl -X POST localhost:8800/api/gpu/oom -H 'content-type: application/json' -d '{"client":"train.py","triedMB":2048}'
+```
+
+Usage is sampled, not traced: it knows what each update saw (every 8 s), so a spike in between can be higher than the number shown.
+
 ## Leases from any language
 
 ```bash
 curl -X POST localhost:8800/api/gpu/lease -d '{"client":"me","mb":4000}'
-# 200 {"decision":"grant","lease":{"id":"L…"}}   or   202 {"decision":"wait","shortMB":1200,"retryAfterSec":15}
+# add "gpu":"auto" to let it pick a card; lease.gpu says which
+# 200 {"decision":"grant","lease":{"id":"L…","gpu":0}}   or   202 {"decision":"wait","shortMB":1200,"retryAfterSec":15}
 curl -X DELETE localhost:8800/api/gpu/lease/L…
 ```
 
@@ -151,7 +188,7 @@ with vram(6000, client="finetune"):
 ```
 
 Programs on the same machine need no token. Everything else does.
-Clients: [`clients/python/localdeck_gpu.py`](clients/python/localdeck_gpu.py) and [`clients/node/localdeck-gpu.js`](clients/node/localdeck-gpu.js). Both have no dependencies, and both fail open if LocalDeck is not running.
+Clients: [`clients/python/localdeck_gpu.py`](clients/python/localdeck_gpu.py) and [`clients/node/localdeck-gpu.js`](clients/node/localdeck-gpu.js). Both have no dependencies, and both fail open if LocalDeck is not running. Both also have a helper that reports an out-of-memory error.
 
 ## Model proxies (Ollama, llama-swap, llama.cpp)
 
@@ -265,6 +302,21 @@ The read-only tools are always on. `localdeck_service_action` (start/stop/restar
 `ai.provider`: `auto` (the default) picks Claude if `ANTHROPIC_API_KEY` is set (from the environment or the AI & API page), then an OpenAI-compatible endpoint if configured, then local Ollama.
 The model can read state and logs and propose actions. Every action is a button you confirm.
 
+## Plugins
+
+Put `.mjs` files in `plugins/` next to your config and press **Settings → Plugins → Reload**:
+
+```js
+export default {
+  name: 'heat',
+  alerts: (state) => state.gpus.filter((g) => g.tempC > 85).map((g) => ({ key: `hot-${g.index}`, level: 'warn', title: `${g.name} is at ${g.tempC} °C` })),
+  // channels: [{ type, fields, send(channel, message) }]
+  // unload: { 'my-app': { label, port, http: { method, path } } }
+};
+```
+
+There is a fuller example in [`examples/plugins`](examples/plugins/slack-and-heat.mjs). A plugin runs with LocalDeck's own rights, so only add files you trust; nothing can be installed from the web page.
+
 ## Security
 
 - It binds to `127.0.0.1` by default. Phone access goes through `tailscale serve`, so only your devices can reach it.
@@ -272,6 +324,7 @@ The model can read state and logs and propose actions. Every action is a button 
 - State-changing requests need a custom header. Static pages ship with a strict CSP.
 - API keys live in `.state/secrets.json` (mode 600), never in the config, and only their last four characters reach the browser. Environment variables always win.
 - The AI scan reads manifests, source and `*.example` env files. It never opens a real `.env`.
+- Config backups stay in `.state/backups` and hold the same secrets as the config. Exports leave out tokens, keys and webhook URLs; restoring or importing never changes the login token or address.
 - It never kills PID 4 or itself. Every action is written to `.state/audit.log`.
 
 ## Platform support
@@ -282,7 +335,11 @@ The model can read state and logs and propose actions. Every action is a button 
 | Linux | `ps`, `ss` | `nvidia-smi` | `nvidia-smi`, `rocm-smi` | systemd `--user`, pm2, Docker |
 | macOS | `ps`, `lsof` | – | `ioreg` (Apple silicon, unified memory) | launchd, pm2, Docker |
 
-Windows with NVIDIA is the primary, daily-tested target. The Linux, macOS, AMD and Apple parsers are tested against sample output written from the tools' documentation, not yet on real hardware; reports and fixes are welcome. On multi-GPU machines all cards are shown and `gpu.device` picks the one the scheduler manages. Service discovery can be taught extra process names with `discover.runtimes` and `discover.ignoreProcesses` (names or `/regex/`).
+Windows with NVIDIA is the primary, daily-tested target. The Linux, macOS, AMD and Apple parsers are tested against sample output written from the tools' documentation, not yet on real hardware; reports and fixes are welcome. Scheduling across several GPUs is covered by tests and by `localdeck demo --gpus 2`, but has not run on a real multi-GPU machine yet. Service discovery can be taught extra process names with `discover.runtimes` and `discover.ignoreProcesses` (names or `/regex/`).
+
+## Development
+
+`npm test` runs the unit tests. `npm run e2e` starts a real LocalDeck in a temporary folder with two throwaway programs and walks through setup, dependencies, modes, an out-of-memory error, plugins and backups; it only advises on the GPU and leaves the rest of the machine alone. CI runs both on Windows, Linux and macOS, and starts the container.
 
 ## License
 

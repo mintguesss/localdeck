@@ -3,3 +3,4 @@ config.local.json
 .state/
 *.log
 __pycache__/
+/plugins/

@@ -55,7 +55,7 @@ export async function callTool(api, name, a = {}, { allowActions }) {
     }
     case 'localdeck_gpu': {
       const { data } = await api('GET', '/api/gpu');
-      return { ...pick(data, ['scheduler', 'leases', 'preempted', 'windows', 'suggested', 'enforce']), recentActions: (data.log || []).slice(-20) };
+      return { ...pick(data, ['scheduler', 'leases', 'preempted', 'windows', 'suggested', 'enforce']), recentActions: (data.log || []).slice(0, 20) };
     }
     case 'localdeck_service_log': {
       if (!/^[a-z0-9-]+$/.test(a.id || '')) throw new Error('bad service id');
@@ -64,7 +64,7 @@ export async function callTool(api, name, a = {}, { allowActions }) {
     }
     case 'localdeck_projects': return (await api('GET', '/api/projects')).data;
     case 'localdeck_maintenance': return (await api('GET', '/api/maintenance')).data;
-    case 'localdeck_request_vram': return (await api('POST', '/api/gpu/lease', pick(a, ['client', 'mb', 'priority', 'ttlSec']))).data;
+    case 'localdeck_request_vram': return (await api('POST', '/api/gpu/lease', pick(a, ['client', 'mb', 'priority', 'ttlSec', 'gpu']))).data;
     case 'localdeck_release_vram':
       if (!/^[\w-]+$/.test(a.leaseId || '')) throw new Error('bad lease id');
       return (await api('DELETE', `/api/gpu/lease/${a.leaseId}`)).data;

@@ -1,0 +1,52 @@
+// Checks on the frontend that need no browser: both languages have the same
+// strings, every string a view asks for exists, and none is defined twice with
+// a different meaning by a later block.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const WEB = path.resolve(import.meta.dirname, '..', 'web');
+const src = fs.readFileSync(path.join(WEB, 'i18n.js'), 'utf8');
+function strings() {
+  const code = src.slice(0).replace(/^import .*$/gm, '').replace(/^export /gm, '');
+  const ctx = vm.createContext({ navigator: { language: 'en' }, localStorage: { getItem: () => null, setItem() {} }, document: { documentElement: {} } });
+  return vm.runInContext(`${code}\n;STRINGS`, ctx);
+}
+
+test('i18n: both languages have the same keys and placeholders', () => {
+  const S = strings(); const zh = S['zh-TW']; const en = S.en;
+  assert.deepEqual(Object.keys(zh).filter((k) => !(k in en)), []);
+  assert.deepEqual(Object.keys(en).filter((k) => !(k in zh)), []);
+  const ph = (s) => [...new Set(String(s).match(/\{\w+\}/g) || [])].sort().join();
+  assert.deepEqual(Object.keys(en).filter((k) => typeof en[k] === 'string' && ph(en[k]) !== ph(zh[k])), []);
+});
+
+test('i18n: every literal key used by the pages exists', () => {
+  const en = strings().en; const missing = new Set();
+  for (const f of ['app.js', 'features.js']) {
+    const code = fs.readFileSync(path.join(WEB, f), 'utf8');
+    for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) if (!(m[1] in en)) missing.add(`${f}: ${m[1]}`);
+  }
+  assert.deepEqual([...missing], []);
+});
+
+test('i18n: keys built at run time exist too', () => {
+  const en = strings().en; const need = [];
+  for (const c of ['too_big', 'not_managed', 'peak_too_low', 'held_above', 'cannot_unload', 'could_unload', 'did_not_ask', 'other_programs', 'unknown']) need.push(`oom_${c}`);
+  for (const h of ['measured', 'estimate', 'calibrated', 'rough']) need.push(`fit_how_${h}`);
+  for (const o of ['unload', 'stop', 'start', 'hold']) need.push(`op_${o}`, `mode_${o}`);
+  for (const s of ['pending', 'running', 'done', 'failed', 'skipped']) need.push(`step_${s}`);
+  for (const d of [1, 7, 30]) need.push(`days_${d}`);
+  for (const c of ['added', 'removed', 'changed']) need.push(`chg_${c}`);
+  for (const p of ['high', 'mid', 'low']) need.push(`prio_${p}`);
+  assert.deepEqual(need.filter((k) => !(k in en)), []);
+});
+
+test('no simplified-only characters in the Traditional Chinese strings', () => {
+  const simplified = /[为这个们说时对开关设启务显发现实过进还没与项队优级预约载释读写错误据库层删称查录网页应专]/u;
+  const shared = new Set('個現沒級約查'); // same code point in both scripts, or not simplified at all
+  const bad = Object.entries(strings()['zh-TW']).flatMap(([k, v]) => [...String(v)].filter((c) => simplified.test(c) && !shared.has(c)).map((c) => `${k}: ${c}`));
+  assert.deepEqual(bad, []);
+});

@@ -13,7 +13,7 @@ import { createServer } from './server/http.js';
 const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
-export function demoConfig(stateDir) {
+export function demoConfig(stateDir, { gpus = 1 } = {}) {
   const now = new Date();
   const hh = (d) => `${String(d.getHours()).padStart(2, '0')}:00`;
   const start = new Date(now.getTime() - 50 * 60000); const end = new Date(now.getTime() + 70 * 60000);
@@ -25,13 +25,17 @@ export function demoConfig(stateDir) {
     services: [
       { id: 'transcriber', name: 'Lecture transcriber', ports: [8000], startup: { type: 'scheduled-task', task: 'Transcriber' }, gpu: { priority: 100, peakMB: 7800, preempt: 'none' }, restart: { onCrash: true, maxPerHour: 3 }, deploy: { steps: [['npm', 'ci']] }, log: 'demo' },
       { id: 'comfyui', name: 'ComfyUI', ports: [8188], startup: { type: 'startup-folder', file: 'ComfyUI.lnk' }, gpu: { priority: 50, peakMB: 9000, preempt: 'unload', unload: 'comfyui', idleUnloadMin: 20 }, url: 'http://127.0.0.1:8188', log: 'demo' },
-      { id: 'ollama', name: 'Ollama', ports: [11434], startup: { type: 'startup-folder', file: 'Ollama.lnk' }, gpu: { priority: 10, peakMB: 9500, preempt: 'ollama-unload' } },
-      { id: 'webapp', name: 'Side-project web app', ports: [3000], startup: { type: 'pm2', name: 'webapp' }, restart: { onCrash: true }, deploy: {}, log: 'demo' },
+      { id: 'ollama', name: 'Ollama', ports: [11434], startup: { type: 'startup-folder', file: 'Ollama.lnk' }, gpu: { priority: 10, peakMB: 9500, preempt: 'ollama-unload', ...(gpus > 1 ? { device: 1 } : {}) } },
+      { id: 'webapp', name: 'Side-project web app', ports: [3000], startup: { type: 'pm2', name: 'webapp' }, restart: { onCrash: true }, deploy: {}, dependsOn: ['notes-api'], log: 'demo' },
       { id: 'notes-api', name: 'Notes API', ports: [8790], startup: { type: 'docker', container: 'notes-api' } },
       { id: 'backup', name: 'Nightly backup', optional: true, startup: { type: 'scheduled-task', task: 'Backup' } },
       { id: 'localdeck', name: 'LocalDeck', ports: [8899], self: true, startup: { type: 'scheduled-task', task: 'LocalDeck' } },
     ],
     gpu: { windows: [{ for: 'transcriber', days: [DAYS[now.getDay()]], start: hh(start), end: hh(end) > hh(start) ? hh(end) : '23:59', label: 'Lecture', leadMin: 10, enabled: true }] },
+    modes: [
+      { id: 'lecture', name: 'Lecture', unload: ['comfyui', 'ollama'], stop: [], start: ['transcriber'], holdFor: 'transcriber', holdMin: 180 },
+      { id: 'images', name: 'Image work', unload: ['ollama'], stop: ['transcriber'], start: ['comfyui'], holdFor: 'comfyui', holdMin: 120 },
+    ],
     peers: [{ name: 'nas', url: 'https://nas.example.ts.net:8800' }, { name: 'laptop', url: 'https://laptop.example.ts.net:8800' }],
     digest: { enabled: false },
   });
@@ -41,10 +45,11 @@ export function demoConfig(stateDir) {
 function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; }; }
 
 export class DemoHub extends Hub {
-  constructor(config) {
+  constructor(config, { gpus = 1 } = {}) {
     super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
+    this.nGpus = gpus; this.pollMs = 400;
     this.sim = { up: { transcriber: true, comfyui: true, ollama: true, webapp: true, 'notes-api': true, backup: false, localdeck: true }, comfyBusyUntil: 0, ollamaModel: 'qwen3:8b' };
     // the scheduler acts on the simulation only, never on this machine's real programs
     const sim = this.sim;
@@ -59,7 +64,22 @@ export class DemoHub extends Hub {
   }
 
   seed() {
+    const gpus = this.nGpus;
     const r = rng(42); const now = Date.now();
+    this.measured.data = { 'qwen3:8b': { mb: 5200, at: new Date(now - 3600000).toISOString() } };
+    // a month of VRAM history: lectures on weekday mornings, pictures in the evening
+    this.usage.bulk(() => { for (let t = now - 30 * 86400000; t < now - 3600000; t += 60000) {
+      const d = new Date(t); const h = d.getHours(); const wd = d.getDay(); const wave = Math.sin(t / 4e6);
+      if (h >= 2 && h < 7) continue; // the machine sleeps
+      const own = { _other: 700 + Math.round(120 * r()) };
+      if (wd > 0 && wd < 6 && h >= 9 && h < 12) own.transcriber = 6100 + Math.round(300 * wave); else own.transcriber = 1900;
+      if (h >= 19) own.comfyui = (wave > 0.2 ? 11800 : 6400) + Math.round(r() * 200); else if (h >= 14) own.comfyui = 2300;
+      if (gpus < 2 && (h === 13 || (h >= 21 && wave < 0))) own.ollama = 5200;
+      const used = Object.values(own).reduce((a, b) => a + b, 420);
+      this.usage.add({ t, index: 0, used, total: 24564, util: own.comfyui > 6000 ? 85 : own.transcriber > 5000 ? 38 : 4, owners: own });
+      if (gpus > 1) { const o = h >= 10 ? 5200 : 0; this.usage.add({ t, index: 1, used: 300 + o, total: 12288, util: o ? 30 : 0, owners: o ? { ollama: o } : {} }); }
+    } });
+    this.ooms = [{ id: 'demo-comfyui', at: new Date(now - 26 * 3600000).toISOString(), service: 'comfyui', gpu: 0, line: 'torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 4.50 GiB. GPU 0 has a total capacity of 23.99 GiB', triedMB: 4608, usedMB: 20260, totalMB: 24564, holders: { transcriber: 6120, comfyui: 11800, _other: 1920 }, count: 3, advice: [{ code: 'peak-too-low', from: 9000, to: 18100, apply: true }, { code: 'held-above', id: 'transcriber', mb: 6120 }, { code: 'other-programs', mb: 1920 }] }];
     // one hour of VRAM history
     for (let i = 450; i > 0; i--) {
       const t = now - i * 8000; const ph = i / 450;
@@ -67,7 +87,9 @@ export class DemoHub extends Hub {
       const cf = 2400 + (i % 120 < 30 ? 4200 : 0) + Math.round(r() * 200);
       const ol = ph > 0.45 && ph < 0.7 ? 5200 : 0;
       const other = 700 + Math.round(r() * 120);
-      this.history.push({ t, used: tr + cf + ol + other + 400, total: 24564, util: 40, owners: { transcriber: tr, comfyui: cf, ...(ol ? { ollama: ol } : {}), _other: other } });
+      const near = gpus > 1 ? 0 : ol;
+      (this.histories[0] ||= []).push({ t, used: tr + cf + near + other + 400, total: 24564, util: 40, owners: { transcriber: tr, comfyui: cf, ...(near ? { ollama: near } : {}), _other: other } });
+      if (gpus > 1) (this.histories[1] ||= []).push({ t, used: 300 + ol, total: 12288, util: ol ? 35 : 0, owners: ol ? { ollama: ol } : {} });
     }
     // a week of uptime, with one bad hour for the web app
     const h0 = Math.floor(now / 3600000);
@@ -140,24 +162,25 @@ export class DemoHub extends Hub {
     for (const svc of this.services) {
       const up = Boolean(s.up[svc.id]);
       statuses[svc.id] = { id: svc.id, up, partial: false, ports: (svc.ports || []).map((port) => ({ port, up, pid: up ? 1000 + port : null })), pids: up ? [1000 + (svc.ports?.[0] || 1)] : [],
-        vramMB: vram[svc.id] || 0, sharedMB: svc.id === 'comfyui' && up ? 900 : 0, memMB: up ? { transcriber: 3100, comfyui: 5200, ollama: 600, webapp: 240, 'notes-api': 180, localdeck: 70 }[svc.id] || 50 : 0,
+        vramMB: vram[svc.id] || 0, ...(this.nGpus > 1 ? { vramByGpu: vram[svc.id] ? { [svc.id === 'ollama' ? 1 : 0]: vram[svc.id] } : {} } : {}), sharedMB: svc.id === 'comfyui' && up ? 900 : 0, memMB: up ? { transcriber: 3100, comfyui: 5200, ollama: 600, webapp: 240, 'notes-api': 180, localdeck: 70 }[svc.id] || 50 : 0,
         health: svc.ports?.length && up ? { ok: true, status: 200, ms: 12 + Math.round(r() * 30) } : null,
         autostart: { type: svc.startup.type, enabled: svc.id !== 'backup', exists: true, toggle: ['scheduled-task', 'startup-folder', 'docker'].includes(svc.startup.type), detail: svc.startup.type === 'pm2' ? 'pm2 resurrect' : undefined } };
     }
     const other = 720 + Math.round(r() * 80);
-    const used = Object.values(vram).reduce((a, b) => a + b, 0) + other + 420;
+    const second = this.nGpus > 1; const used = vram.transcriber + vram.comfyui + (second ? 0 : vram.ollama) + other + 420;
     const gpu = { index: 0, name: 'NVIDIA GeForce RTX 4090', totalMB: 24564, usedMB: used, utilPct: comfyBusy ? 92 : 38, tempC: comfyBusy ? 71 : 55, powerW: comfyBusy ? 380 : 140, powerLimitW: 450 };
+    const gpus = second ? [gpu, { index: 1, name: 'NVIDIA GeForce RTX 3060', totalMB: 12288, usedMB: vram.ollama + 310, utilPct: vram.ollama ? 31 : 0, tempC: 44, powerW: vram.ollama ? 96 : 14, powerLimitW: 170 }] : [gpu];
     const { activeWindows } = await import('./gpu/schedule.js');
     const windows = activeWindows(this.config.gpu.windows, now);
-    const sched = await this.scheduler.tick({ gpu, services: this.services, statuses, activeWindows: windows, probes: {} });
-    const owners = { ...Object.fromEntries(Object.entries(vram).filter(([, v]) => v)), _other: other };
-    this.history.push({ t: now.getTime(), used, total: gpu.totalMB, util: gpu.utilPct, owners }); if (this.history.length > 450) this.history.shift();
+    const sched = await this.scheduler.tick({ gpu, gpus, services: this.services, statuses, activeWindows: windows, probes: {} });
+    const unclaimedByGpu = second ? { 0: other } : undefined;
+    this.recordUsage({ gpus, primary: gpu, statuses, unclaimedVramMB: other, unclaimedByGpu, now });
     this.trackUptime(statuses, now);
     this.state = {
-      ...this.state, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus: [gpu], cpuPct: 18 + Math.round(r() * 20),
+      ...this.state, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus, mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length, unclaimedByGpu, cpuPct: 18 + Math.round(r() * 20),
       mem: { totalMB: 65536, freeMB: 30200 - Math.round(r() * 800) }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
       statuses, otherGpuProcesses: [{ pid: 4120, name: 'dwm.exe', dedicatedMB: 410 }, { pid: 9900, name: 'chrome.exe', dedicatedMB: other - 410 }], unclaimedVramMB: other,
-      ollama: { ok: true, models: s.up.ollama && s.ollamaModel ? [{ name: s.ollamaModel, vramMB: 5200 }] : [] }, scheduler: sched, activeWindows: windows,
+      ollama: { ok: true, models: s.up.ollama && s.ollamaModel ? [{ name: s.ollamaModel, vramMB: 5200, sizeMB: 5200 }] : [] }, scheduler: sched, activeWindows: windows,
       tailscale: { ok: true, serve: [{ port: 8899 }, { port: 8188 }], self: { dnsName: 'demo-box.example.ts.net' } },
       exposure: [], drift: [], freePorts: [8801, 8802, 8803],
       alerts: comfyBusy ? [{ key: 'vram-high', level: 'warn', title: 'VRAM above 90%', body: 'ComfyUI is rendering', since: new Date(Date.now() - 60000).toISOString() }] : [],
@@ -168,14 +191,19 @@ export class DemoHub extends Hub {
     this.emit('state', this.state);
   }
 
-  async act(id, action) {
+  // start, stop and dependencies run the real code on the simulated machine
+  async isUpNow(s) { return Boolean(this.sim.up[s.id]); }
+  async portsUp(s) { return Boolean(this.sim.up[s.id]); }
+  async act(id, action, opts) {
     const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` };
-    if (action === 'start' || action === 'restart') this.sim.up[id] = true;
-    else if (action === 'stop') this.sim.up[id] = false;
-    else if (action === 'unload-ollama') this.sim.ollamaModel = null;
-    else if (action === 'deploy') { await new Promise((r) => setTimeout(r, 1200)); this.audit({ actor: 'ui', service: id, action, ok: true, message: 'a1b2c3d → e4f5a6b (demo)' }); return { ok: true, message: 'a1b2c3d → e4f5a6b; git pull: ok; npm ci: ok; restart: ok (demo)' }; }
+    if (['start', 'stop', 'restart', 'unload-ollama'].includes(action)) {
+      if (action === 'start' && id === 'ollama') this.sim.ollamaModel ||= 'qwen3:8b';
+      const r = await super.act(id, action, opts);
+      setTimeout(() => this.tick().catch(() => {}), 300);
+      return r;
+    }
+    if (action === 'deploy') { await new Promise((r) => setTimeout(r, 1200)); this.audit({ actor: 'ui', service: id, action, ok: true, message: 'a1b2c3d → e4f5a6b (demo)' }); return { ok: true, message: 'a1b2c3d → e4f5a6b; git pull: ok; npm ci: ok; restart: ok (demo)' }; }
     this.audit({ actor: 'ui', service: id, action, ok: true, message: 'demo' });
-    setTimeout(() => this.tick().catch(() => {}), 300);
     return { ok: true, message: `${action} (demo: nothing real was touched)` };
   }
 
@@ -234,12 +262,12 @@ export class DemoHub extends Hub {
   audit(entry) { (this.auditLog ||= []).unshift({ at: new Date().toISOString(), ...entry }); this.auditLog.length = Math.min(this.auditLog.length, 150); super.audit(entry); }
 }
 
-export async function runDemo({ port = 8899, host = '127.0.0.1' } = {}) {
+export async function runDemo({ port = 8899, host = '127.0.0.1', gpus = 1 } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdeck-demo-'));
-  const config = demoConfig(stateDir);
+  const config = demoConfig(stateDir, { gpus });
   config.server = { host, port };
   config.services.find((s) => s.self).ports = [port];
-  const hub = new DemoHub(config);
+  const hub = new DemoHub(config, { gpus });
   hub.assistant = null;
   const server = createServer({ hub, config });
   await hub.start();

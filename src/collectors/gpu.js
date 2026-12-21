@@ -51,21 +51,60 @@ export function gpusFromWindowsCounters({ adapters = [], usage = [] } = {}) {
   });
 }
 
-const FIELDS = ['name', 'memory.total', 'memory.used', 'utilization.gpu', 'temperature.gpu', 'power.draw', 'power.limit'];
+const FIELDS = ['name', 'memory.total', 'memory.used', 'utilization.gpu', 'temperature.gpu', 'power.draw', 'power.limit', 'index', 'uuid'];
 
 export function parseGpuCsv(text) {
   return text.trim().split(/\r?\n/).filter(Boolean).map((line, index) => {
     const c = line.split(',').map((x) => x.trim());
     const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
-    return { index, name: c[0], totalMB: num(c[1]), usedMB: num(c[2]), utilPct: num(c[3]), tempC: num(c[4]), powerW: num(c[5]), powerLimitW: num(c[6]) };
+    return { index, name: c[0], totalMB: num(c[1]), usedMB: num(c[2]), utilPct: num(c[3]), tempC: num(c[4]), powerW: num(c[5]), powerLimitW: num(c[6]), ...(c[7] ? { index: num(c[7]) ?? index } : {}), ...(c[8] ? { uuid: c[8] } : {}) };
   });
 }
 
-export function parseComputeApps(text) {
-  return text.trim().split(/\r?\n/).filter(Boolean).map((line) => {
-    const [pid, name, mem] = line.split(',').map((x) => x.trim());
-    const mb = Number(mem);
-    return { pid: Number(pid), name, dedicatedMB: Number.isFinite(mb) ? mb : null };
+// pid, process_name, used_memory, gpu_uuid (names may contain commas, so read
+// from both ends). A process on two GPUs has two rows; they are added up, with
+// byGpu saying how much sits where. Memory is null under Windows (WDDM).
+export function parseComputeApps(text, gpus = []) {
+  const byUuid = new Map(gpus.filter((g) => g.uuid).map((g) => [g.uuid, g.index]));
+  const out = new Map();
+  for (const line of text.trim().split(/\r?\n/).filter(Boolean)) {
+    const c = line.split(',').map((x) => x.trim());
+    const uuid = /^(GPU|MIG)-/.test(c.at(-1)) ? c.pop() : null;
+    const pid = Number(c[0]); const mb = Number(c.at(-1)); const known = Number.isFinite(mb) && c.at(-1) !== '';
+    if (!Number.isFinite(pid)) continue;
+    const e = out.get(pid) || { pid, name: c.slice(1, -1).join(', '), dedicatedMB: null, gpus: [] };
+    if (known) e.dedicatedMB = (e.dedicatedMB || 0) + mb;
+    if (uuid && byUuid.has(uuid)) { const i = byUuid.get(uuid); if (!e.gpus.includes(i)) e.gpus.push(i); if (known) (e.byGpu ||= {})[i] = (e.byGpu[i] || 0) + mb; }
+    out.set(pid, e);
+  }
+  return [...out.values()];
+}
+
+// Multi-GPU Windows: performance counters say how much each process uses per
+// adapter LUID, nvidia-smi says which GPU a process is on but not how much.
+// Processes seen on exactly one GPU vote for which LUID that GPU is; leftovers
+// are paired by the closest memory total. Returns processes with byGpu.
+export function assignDevices(procs, gpus, apps = []) {
+  if (gpus.length < 2) return procs;
+  const luids = new Map(); // luid -> total MB
+  for (const p of procs) for (const [l, mb] of Object.entries(p.byLuid || {})) luids.set(l, (luids.get(l) || 0) + mb);
+  const on = new Map(apps.filter((a) => a.gpus?.length === 1).map((a) => [a.pid, a.gpus[0]]));
+  const votes = [];
+  const tally = new Map();
+  for (const p of procs) { const g = on.get(p.pid); if (g == null) continue; for (const [l, mb] of Object.entries(p.byLuid || {})) if (mb > 0) tally.set(`${l}|${g}`, (tally.get(`${l}|${g}`) || 0) + mb); }
+  for (const [k, mb] of tally) { const [l, g] = k.split('|'); votes.push([l, Number(g), mb]); }
+  votes.sort((a, b) => b[2] - a[2]);
+  const map = new Map(); const taken = new Set();
+  for (const [l, g] of votes) if (!map.has(l) && !taken.has(g)) { map.set(l, g); taken.add(g); }
+  const rest = [];
+  for (const [l, mb] of luids) if (!map.has(l)) for (const g of gpus) if (!taken.has(g.index)) rest.push([l, g.index, Math.abs((g.usedMB || 0) - mb)]);
+  rest.sort((a, b) => a[2] - b[2]);
+  for (const [l, g] of rest) if (!map.has(l) && !taken.has(g)) { map.set(l, g); taken.add(g); }
+  return procs.map((p) => {
+    if (p.byGpu) return p;
+    const byGpu = {};
+    for (const [l, mb] of Object.entries(p.byLuid || {})) { const g = map.get(l); if (g != null && mb) byGpu[g] = (byGpu[g] || 0) + mb; }
+    return { ...p, byGpu };
   });
 }
 
@@ -112,9 +151,11 @@ export async function readGpus() {
   }
   const gpus = parseGpuCsv(r.stdout);
   let apps = [];
-  if (process.platform !== 'win32') {
-    const a = await run('nvidia-smi', ['--query-compute-apps=pid,process_name,used_memory', '--format=csv,noheader,nounits'], { timeout: 8000 });
-    if (a.ok) apps = parseComputeApps(a.stdout).filter((x) => x.dedicatedMB != null);
+  if (process.platform !== 'win32' || gpus.length > 1) {
+    const a = await run('nvidia-smi', ['--query-compute-apps=pid,process_name,used_memory,gpu_uuid', '--format=csv,noheader,nounits'], { timeout: 8000 });
+    if (a.ok) apps = parseComputeApps(a.stdout, gpus);
+    if (process.platform !== 'win32') apps = apps.filter((x) => x.dedicatedMB != null);
   }
+  for (const g of gpus) delete g.uuid; // only needed for the mapping above
   return { ok: true, gpus, apps };
 }
