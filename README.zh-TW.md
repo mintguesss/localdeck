@@ -1,38 +1,72 @@
 # LocalDeck
 
-**一個儀表板管理你在自己電腦上跑的所有服務，再加上顯存排程，讓本機模型不再搶同一張顯卡。**
+**一個儀表板管理你在自己電腦上跑的所有東西：服務、顯存、專案，以及它們用的 AI。還有顯存排程，讓本機模型不再搶同一張顯卡。**
 
 [English](README.md) · 繁體中文
 
+![總覽](docs/screenshots/overview.zh-TW.jpg)
+
 一台桌機、一張 12 GB 顯卡，上面跑著逐字稿服務、圖片工具、Ollama，還有幾個 side project。
 三不五時就有兩個同時載模型，然後某個 `CUDA out of memory` 掛掉，通常掛的就是你正需要的那個。
-LocalDeck 會盯著全部服務，並決定顯卡給誰用：
+而且哪個專案接了哪家 AI、金鑰放在哪裡，早就記不清了。
+LocalDeck 會盯著這些：
 
-- **顯存按優先順序分配**：每個服務設定優先度、峰值用量，以及騰出空間的方式（`ollama-unload`、`stop-service` 或 `none`）。重要的服務要用顯存時，先卸 Ollama 模型，再停低優先的服務；用完再自動放回去。
-- **時段保留**：例如「週一、三 09:00–12:00 上課」，提前 10 分鐘清出顯存。服務若有提供歷史 session，也能自動推出時段。
-- **給自己腳本用的租約 API**：載模型前先問。不是拿到顯存，就是收到「等一下，還差多少」。
-- **服務一覽**：上線/離線、埠、健康檢查、各程式顯存（Windows 上 `nvidia-smi` 顯示 N/A 也查得到）、啟動/停止/重啟、開機自動啟動開關、日誌。支援工作排程器、啟動資料夾、pm2、systemd `--user`、launchd。
-- **專案空間**：按類別算大小（venv、node_modules、模型、資料、.git）、git 狀態、可以清的舊快取。
-- **自家規則**：把埠的登記表、Tailscale `serve`/`funnel` 設定拿來和實際監聽的埠比對，不該公開的東西公開了就警告。
-- **手機好用**：深色液態玻璃介面，手機版有底部導覽列。透過 tailnet 連線，不對外公開。
+- **顯存按優先順序分配**：每個服務設定優先度、峰值用量，以及騰出空間的方式：卸載模型、停掉服務，或永遠不動它。重要的服務要用顯存時，先卸 Ollama，再處理低優先的工作；用完再自動放回去。
+- **卸載而不是關掉**：內建預設可以只釋放顯存、不關程式：ComfyUI、Stable Diffusion WebUI（A1111／Forge）、text-generation-webui、vLLM（睡眠模式）、LM Studio、Ollama。
+- **會先問的 Ollama 代理**：程式改連 11435 埠而不是 11434。載入模型前，代理會先向排程器要顯存。顯卡被保留時，它會等待或回 503。
+- **時段保留**：例如「週一、三 09:00–12:00 上課」，會提前 10 分鐘清出顯存。也可以直接打一句話，例如「週三下午兩點到五點 nobook」，就會變成一個時段。
+- **各專案用哪些 AI**：從 SDK、環境變數名稱、模型 id 和 import 看出來，旁邊列出最近實際呼叫過的模型。
+- **AI 呼叫紀錄**：經過 LocalDeck 的呼叫（助理、Ollama 代理、自行回報的程式）會記下哪個程式、哪個模型、成功與否。不存提示詞和回答。
+- **API 金鑰放本機**：可以新增、測試、移除 Anthropic、OpenAI、Gemini、OpenRouter、Groq、DeepSeek、Mistral、Hugging Face 的金鑰。金鑰存在這台電腦，不會傳回瀏覽器。
+- **服務一覽**：
+  - 上線／離線、埠、健康檢查。
+  - 各程式顯存：Windows 上 `nvidia-smi` 顯示 N/A 也查得到。
+  - 啟動／停止／重啟、開機自動啟動開關、日誌。
+  - **24 小時／7 天上線率**。
+  - 啟動方式支援工作排程器、啟動資料夾、pm2、Docker、systemd `--user`、launchd，或一般指令。
+- **偵測並加入**：找出有在監聽、但還沒加進來的程式，包括 pm2、Docker 容器、排程工作、捷徑和 `.project.yml`。按一下就開啟已填好的表單。
+- **當機自動重啟、一鍵部署**：每個服務可以選擇當機時自動重啟，每小時有次數上限。部署會跑 `git pull`、你的建置步驟，再重新啟動。
+- **AI 解釋錯誤**：日誌視窗有 AI 按鈕，會讀最後幾行，告訴你哪裡壞了、可以試什麼。
+- **每日摘要**：每天早上一則通知，內容是誰掛過、當機次數、顯存高峰、AI 呼叫、磁碟空間。
+- **多台電腦**：填另一台 LocalDeck 的網址和 token，總覽就會顯示它。
+- **repofolio 串接**：
+  - LocalDeck 讀 repofolio 的 `inventory.json`，在專案頁顯示星數、版本、部署和健康狀態。
+  - LocalDeck 也會輸出 `localdeck.json`（這台跑了哪些 repo、上線率、用哪些 AI），讓 repofolio 顯示。
+- **專案空間**：按類別算大小（venv、node_modules、模型、資料、.git）、git 狀態，以及可以清的舊快取。
+- **自家規則**：把埠的登記表、Tailscale `serve`／`funnel` 設定拿來和實際監聽的埠比對，不該公開的東西公開了就警告。
+- **手機好用**：液態玻璃介面，英文與繁體中文，手機版有底部導覽列。透過 tailnet 連線，不對外公開。
 - **AI 助理**：可接 Claude、任何 OpenAI 相容 API，或本機 Ollama（會先申請顯存租約）。助理看得到同一份狀態，但只會*提議*動作，按鈕由你決定按不按。
 - **MCP 伺服器**：`localdeck mcp` 讓 Claude Code、Claude Desktop 或任何 MCP 客戶端用同一組工具，包含 `localdeck_request_vram`。
-- **通知**：可發到 ntfy、Telegram、Discord 或任何 webhook。通知管道是外掛。
+- **通知**：可發到 ntfy、Telegram、Discord 或任何 webhook。
 
-不用資料庫，不用建置。只有一個選用依賴（助理接 Claude 時才用到的 Anthropic SDK）。需要 Node 20+。
+不用資料庫，不用建置。只有一個選用依賴（助理接 Claude 時才用到的 Anthropic SDK）。需要 Node 20+。支援 Windows、Linux、macOS，以及 NVIDIA、AMD（ROCm）、Apple silicon。
+
+![AI 與 API](docs/screenshots/ai.zh-TW.jpg)
+
+## 10 秒試玩
+
+```bash
+node bin/localdeck.js demo
+```
+
+示範模式在 http://127.0.0.1:8899 用假資料開出完整儀表板，不會讀取或動到你的電腦。
 
 ## 快速開始
 
 ```bash
 npm install                      # 選用：只有助理接 Claude 時需要
 node bin/localdeck.js init       # 產生 config.local.json 並印出登入 token
-node bin/localdeck.js check      # 跑一次並以文字列出結果
-node bin/localdeck.js serve      # http://127.0.0.1:8800
+node bin/localdeck.js serve      # http://127.0.0.1:8800，接著到「服務 → 偵測服務」
 ```
 
-Windows 上可以用 `scripts/install-windows.ps1` 註冊登入時自動啟動的排程工作。加上 `-Tailscale` 只會發布到自己的 tailnet（`tailscale serve`，絕不用 Funnel）。
+開機自動啟動：
 
-設定欄位、排程邏輯、租約 API 與 MCP 的說明請見 [README.md](README.md) 與 [docs/architecture.md](docs/architecture.md)。
+- Windows：`scripts/install-windows.ps1`。
+- Linux／macOS：`sh scripts/install-unix.sh`（systemd 使用者服務或 launchd）。
+
+加上 `-Tailscale`／`--tailscale` 只會發布到自己的 tailnet（`tailscale serve`，絕不用 Funnel）。
+
+設定欄位、排程邏輯、租約 API、Ollama 代理、AI 呼叫紀錄、多台電腦與 MCP 的完整說明，請見 [README.md](README.md) 和 [docs/architecture.md](docs/architecture.md)。
 
 ## 授權
 

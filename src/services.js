@@ -96,7 +96,11 @@ export function autostartState(s, snap) {
     case 'pm2': return { type: st.type, enabled: true, exists: true, toggle: false, detail: 'pm2 resurrect' };
     case 'docker': return { type: st.type, enabled: null, exists: true, toggle: true, detail: `container ${st.container}` };
     case 'command': return { type: st.type, enabled: false, exists: true, toggle: false, detail: 'started from LocalDeck' };
-    case 'systemd-user': case 'launchd': return { type: st.type, enabled: null, exists: true, toggle: true };
+    case 'systemd-user': case 'launchd': {
+      const t = (snap.tasks || []).find((x) => x.name === (st.unit || st.label) || x.name === `${st.unit}.service`);
+      if (!t) return { type: st.type, enabled: null, exists: true, toggle: true };
+      return { type: st.type, enabled: st.type === 'launchd' ? t.exists : t.enabled, exists: t.exists, toggle: t.exists, state: t.state, lastResult: t.lastResult };
+    }
     case 'on-demand': return { type: st.type, enabled: null, exists: true, toggle: false, detail: st.by ? `started by ${st.by}` : 'started on demand' };
     default: return { type: st.type || 'none', enabled: false, exists: false, toggle: false };
   }

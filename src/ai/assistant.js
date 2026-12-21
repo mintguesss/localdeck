@@ -115,7 +115,7 @@ function anthropicProvider(cfg, Anthropic, track = () => {}) {
           if (e instanceof Anthropic.APIError) throw new Error(`Anthropic API ${e.status}: ${e.message}`);
           throw e;
         }
-        track({ provider: 'anthropic', model: res.model || model, inTok: res.usage?.input_tokens, outTok: res.usage?.output_tokens, cacheWriteTok: res.usage?.cache_creation_input_tokens, cacheReadTok: res.usage?.cache_read_input_tokens });
+        track({ provider: 'anthropic', model: res.model || model });
         const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
         if (res.stop_reason === 'refusal') return { reply: text || 'The model declined this request.', steps };
         if (res.stop_reason === 'max_tokens') return { reply: `${text}\n…(cut off)`, steps };
@@ -139,7 +139,7 @@ function anthropicProvider(cfg, Anthropic, track = () => {}) {
         thinking: { type: 'adaptive' }, output_config: { effort: 'low' },
         ...(cfg.fallbacks === false ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
       });
-      track({ provider: 'anthropic', model: res.model || model, inTok: res.usage?.input_tokens, outTok: res.usage?.output_tokens, cacheWriteTok: res.usage?.cache_creation_input_tokens, cacheReadTok: res.usage?.cache_read_input_tokens });
+      track({ provider: 'anthropic', model: res.model || model });
       if (res.stop_reason === 'refusal') throw new Error('the model declined this request');
       return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     },
@@ -194,8 +194,7 @@ function openaiProvider(cfg, track = () => {}) {
 }
 
 function trackOpenai(track, res, model) {
-  const u = res.usage || {}; const cached = u.prompt_tokens_details?.cached_tokens || 0;
-  track({ provider: undefined, model: res.model || model, inTok: Math.max(0, (u.prompt_tokens || 0) - cached), outTok: u.completion_tokens, cacheReadTok: cached });
+  track({ model: res.model || model });
 }
 
 function ollamaProvider(cfg, hub, track = () => {}) {
@@ -213,7 +212,7 @@ function ollamaProvider(cfg, hub, track = () => {}) {
         const steps = [];
         for (let i = 0; i < maxSteps; i++) {
           const res = await postJson(`${base}/api/chat`, { model: cfg.model, messages, tools: fnTools(), stream: false, keep_alive: '2m', think: false, options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
-          track({ provider: 'ollama', model: cfg.model, inTok: res.prompt_eval_count, outTok: res.eval_count });
+          track({ provider: 'local', model: cfg.model });
           const msg = res.message; if (!msg) throw new Error('empty response from Ollama');
           messages.push(msg);
           if (!msg.tool_calls?.length) return { reply: msg.content || '', steps };
@@ -231,7 +230,7 @@ function ollamaProvider(cfg, hub, track = () => {}) {
       if (lease.decision !== 'grant') throw new Error(`GPU reserved (${lease.reason || 'higher-priority work'})`);
       try {
         const res = await postJson(`${base}/api/chat`, { model: cfg.model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], stream: false, keep_alive: '2m', think: false, options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
-        track({ provider: 'ollama', model: cfg.model, inTok: res.prompt_eval_count, outTok: res.eval_count });
+        track({ provider: 'local', model: cfg.model });
         return res.message?.content || '';
       } finally { hub.scheduler.releaseLease(lease.lease.id); }
     },
@@ -244,7 +243,7 @@ export async function createAssistant({ config, hub, sdk = null }) {
   const ai = config.ai || {};
   const want = ai.provider || 'auto';
   if (want === 'off' || want === 'none') return null;
-  const track = (e) => { try { hub.usage?.add({ source: 'localdeck-assistant', project: 'localdeck', ...e }); } catch { /* ledger is best effort */ } };
+  const track = (e) => { try { hub.calls?.add({ source: 'localdeck-assistant', project: 'localdeck', ...e }); } catch { /* the log is best effort */ } };
   const tryAnthropic = async () => { const A = sdk || await loadAnthropicSdk(); return A ? anthropicProvider(ai.anthropic || {}, A, track) : null; };
   let provider = null;
   if (want === 'anthropic') provider = await tryAnthropic();

@@ -1,4 +1,4 @@
-// API routes for discovery, service editing, deploy, uptime, AI usage and keys,
+// API routes for discovery, service editing, deploy, uptime, AI calls and keys,
 // per-project AI, repofolio, peers, the daily digest and settings.
 // Called by http.js after authentication; returns true when it answered.
 import { discover } from '../discover.js';
@@ -58,7 +58,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   const lang = String(req.headers['accept-language'] || 'en').split(',')[0];
 
   // ---- discovery & editing ----
-  if (p === '/api/discover') return send(res, 200, await discover({ hub })), true;
+  if (p === '/api/discover') return send(res, 200, hub.demoDiscover ? hub.demoDiscover() : await discover({ hub })), true;
   if (p === '/api/services' && req.method === 'POST') { const r = hub.addService(cleanService(await body(req)), actor); return send(res, r.ok ? 200 : 400, r), true; }
   if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)$/))) {
     if (req.method === 'GET') { const s = hub.service(m[1]); return send(res, s ? 200 : 404, s ? { ...s, ...(s.auth ? { auth: '••••' } : {}) } : { error: 'not found' }), true; }
@@ -68,6 +68,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/uptime$/))) return send(res, 200, { hours: hub.uptimeHours(m[1], 48), crashes: (hub.crashes[m[1]] || []).slice(0, 10), h24: hub.uptimePct(m[1], 24), d7: hub.uptimePct(m[1], 168) }), true;
   if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/explain$/)) && req.method === 'POST') {
     const s = hub.service(m[1]); if (!s) return send(res, 404, { error: 'not found' }), true;
+    if (hub.demoExplain) return send(res, 200, { text: hub.demoExplain(m[1], lang) }), true;
     if (!assistant()) return send(res, 503, { error: 'assistant not configured' }), true;
     const log = hub.tailLog(m[1], 200); if (!log.ok) return send(res, 400, { error: log.message }), true;
     try { return send(res, 200, { text: await explainLog({ assistant: assistant(), service: s, lines: log.lines, lang }) }), true; } catch (e) { return send(res, 502, { error: e.message }), true; }
@@ -80,9 +81,8 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     try { return send(res, 200, await parseWindow(String(b.text || '').slice(0, 300), { services: hub.services, assistant: assistant() })), true; } catch (e) { return send(res, 502, { ok: false, missing: [e.message] }), true; }
   }
 
-  // ---- AI usage, keys, per-project ----
-  if (p === '/api/ai/usage' && req.method === 'GET') return send(res, 200, hub.usage.summary({ days: Math.min(Number(url.searchParams.get('days')) || 30, 365) })), true;
-  if (p === '/api/ai/usage/rescan' && req.method === 'POST') { hub.usage.scanLocal({ claudeCode: config.usage?.claudeCode !== false, codex: config.usage?.codex !== false }).catch(() => {}); return send(res, 202, { ok: true }), true; }
+  // ---- AI calls, keys, per-project ----
+  if (p === '/api/ai/calls' && req.method === 'GET') return send(res, 200, hub.calls.summary({ days: Math.min(Number(url.searchParams.get('days')) || 30, 365) })), true;
   if (p === '/api/ai/keys' && req.method === 'GET') return send(res, 200, hub.keys.list()), true;
   if ((m = p.match(/^\/api\/ai\/keys\/([a-z]+)$/))) {
     if (req.method === 'PUT') { const r = hub.keys.set(m[1], (await body(req)).value); hub.audit({ actor, action: 'ai-key-set', provider: m[1], ok: r.ok }); if (r.ok) await rebuildAssistant(); return send(res, r.ok ? 200 : 400, r), true; }
@@ -104,11 +104,11 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/digest' && req.method === 'GET') return send(res, 200, hub.digest || null), true;
   if (p === '/api/digest/send' && req.method === 'POST') { try { return send(res, 200, await hub.sendDigest()), true; } catch (e) { return send(res, 500, { error: e.message }), true; } }
 
-  // ---- settings (notifications, digest, assistant, usage, peers) ----
+  // ---- settings (notifications, digest, assistant, peers, proxy) ----
   if (p === '/api/settings' && req.method === 'GET') {
     return send(res, 200, {
       notify: { minLevel: config.notify.minLevel, channels: maskedChannels(config.notify.channels), types: channelTypes() },
-      digest: config.digest, usage: { claudeCode: config.usage?.claudeCode !== false, codex: config.usage?.codex !== false, budgetUSD: config.usage?.budgetUSD || 0 },
+      digest: config.digest,
       ai: { provider: config.ai.provider, anthropic: { model: config.ai.anthropic?.model, effort: config.ai.anthropic?.effort }, openai: { model: config.ai.openai?.model, baseUrl: config.ai.openai?.baseUrl }, ollama: { model: config.ai.ollama?.model, vramMB: config.ai.ollama?.vramMB } },
       peers: (config.peers || []).map((x) => ({ name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '' })),
       proxy: config.proxy, demo: Boolean(config.demo),
@@ -118,7 +118,6 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     const b = await body(req); const patch = {};
     if (b.notify) patch.notify = { minLevel: ['info', 'warn', 'error'].includes(b.notify.minLevel) ? b.notify.minLevel : config.notify.minLevel, channels: unmaskChannels(b.notify.channels || [], config.notify.channels) };
     if (b.digest) patch.digest = { enabled: Boolean(b.digest.enabled), at: /^\d\d:\d\d$/.test(b.digest.at) ? b.digest.at : '08:30', useAi: Boolean(b.digest.useAi) };
-    if (b.usage) patch.usage = { claudeCode: b.usage.claudeCode !== false, codex: b.usage.codex !== false, budgetUSD: Math.max(0, Number(b.usage.budgetUSD) || 0) };
     if (b.ai) {
       patch.ai = { provider: ['auto', 'anthropic', 'openai', 'ollama', 'off'].includes(b.ai.provider) ? b.ai.provider : 'auto' };
       if (b.ai.anthropic) patch.ai.anthropic = { model: String(b.ai.anthropic.model || 'claude-opus-5-5'), effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(b.ai.anthropic.effort) ? b.ai.anthropic.effort : 'medium' };

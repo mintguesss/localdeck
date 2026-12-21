@@ -72,29 +72,28 @@ export function digestFacts(hub, now = new Date()) {
   const svc = hub.services.map((s) => ({ id: s.id, name: s.name || s.id, up: st.statuses?.[s.id]?.up, optional: s.optional, uptime: hub.uptimePct?.(s.id, 24) ?? null, crashes: (hub.crashes?.[s.id] || []).filter((c) => now - new Date(c.at) < day).length }));
   const hist = hub.history.filter((h) => now - h.t < day);
   const peak = hist.reduce((m, h) => Math.max(m, h.used), 0);
-  const u = hub.usage?.summary({ days: 2, now }).periods;
+  const calls = (hub.calls?.calls || []).filter((c) => now - new Date(c.at) < day);
   return {
     host: st.host, at: now.toISOString(),
     down: svc.filter((s) => !s.up && !s.optional).map((s) => s.name),
-    flaky: svc.filter((s) => s.crashes || (s.uptime != null && s.uptime < 99)).map((s) => `${s.name} ${s.uptime != null ? `${s.uptime}%` : ''}${s.crashes ? `, ${s.crashes} crash(es)` : ''}`),
+    flaky: svc.filter((s) => !s.optional && (s.crashes || (s.uptime != null && s.uptime < 99))).map((s) => `${s.name} ${s.uptime != null ? `${s.uptime}%` : ''}${s.crashes ? `, ${s.crashes} crash(es)` : ''}`),
     vram: st.gpu ? { peakMB: peak, totalMB: st.gpu.totalMB, nowMB: st.gpu.usedMB } : null,
     schedulerActions: (hub.scheduler?.log || []).filter((l) => now - new Date(l.at) < day).length,
-    ai: u ? { tokensYday: u.yday.tokens, costYday: u.yday.costUSD, tokensWeek: u.week.tokens, costWeek: u.week.costUSD } : null,
-    disks: (st.disks || []).map((d) => `${d.name}: ${d.freeGB} GB free`),
+    ai: calls.length ? { calls: calls.length, failed: calls.filter((c) => !c.ok).length, models: [...new Set(calls.map((c) => c.model))].slice(0, 5) } : null,
+    disks: (st.disks || []).map((d) => ({ name: d.name, freeGB: Math.round(d.freeGB) })),
     alerts: (st.alerts || []).map((a) => a.title),
   };
 }
 
 export function digestText(f, lang = 'en') {
   const zh = lang.startsWith('zh');
-  const k = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
   const L = [];
   L.push(zh ? `${f.host} 每日摘要` : `${f.host} daily digest`);
   L.push(f.down.length ? (zh ? `沒在跑：${f.down.join('、')}` : `Down: ${f.down.join(', ')}`) : (zh ? '服務全部正常' : 'All services up'));
   if (f.flaky.length) L.push((zh ? '不穩：' : 'Unstable: ') + f.flaky.join(zh ? '、' : '; '));
   if (f.vram) L.push(zh ? `顯存高峰 ${(f.vram.peakMB / 1024).toFixed(1)} / ${(f.vram.totalMB / 1024).toFixed(1)} GB，排程動作 ${f.schedulerActions} 次` : `VRAM peak ${(f.vram.peakMB / 1024).toFixed(1)} / ${(f.vram.totalMB / 1024).toFixed(1)} GB, ${f.schedulerActions} scheduler actions`);
-  if (f.ai) L.push(zh ? `AI 用量 昨天 ${k(f.ai.tokensYday)} tokens（約 $${f.ai.costYday.toFixed(2)}），近 7 天 ${k(f.ai.tokensWeek)}（約 $${f.ai.costWeek.toFixed(2)}）` : `AI: ${k(f.ai.tokensYday)} tokens yesterday (~$${f.ai.costYday.toFixed(2)}), ${k(f.ai.tokensWeek)} this week (~$${f.ai.costWeek.toFixed(2)})`);
-  if (f.disks.length) L.push((zh ? '磁碟 ' : 'Disks ') + f.disks.join(', '));
+  if (f.ai) L.push(zh ? `AI 呼叫 ${f.ai.calls} 次${f.ai.failed ? `（${f.ai.failed} 次失敗）` : ''}：${f.ai.models.join('、')}` : `AI calls: ${f.ai.calls}${f.ai.failed ? ` (${f.ai.failed} failed)` : ''}: ${f.ai.models.join(', ')}`);
+  if (f.disks.length) L.push(zh ? `磁碟剩餘 ${f.disks.map((d) => `${d.name}: ${d.freeGB} GB`).join('、')}` : `Disk free ${f.disks.map((d) => `${d.name}: ${d.freeGB} GB`).join(', ')}`);
   if (f.alerts.length) L.push((zh ? '警報：' : 'Alerts: ') + f.alerts.join(zh ? '、' : '; '));
   return L.join('\n');
 }

@@ -19,7 +19,7 @@ import { readServersMd, checkExposure, registryDrift, suggestPort } from './rule
 import { projectFindings, cleanupCandidates } from './maintenance.js';
 import { saveConfig, validate } from './config.js';
 import { run } from './util/exec.js';
-import { UsageLedger } from './ai/usage.js';
+import { CallLog } from './ai/calls.js';
 import { KeyStore } from './ai/keys.js';
 import { scanProject } from './ai/scan.js';
 import { buildDigest } from './ai/helpers.js';
@@ -50,7 +50,7 @@ export class Hub extends EventEmitter {
       },
     });
     this.tsExe = findTailscale(config.tailscale.exe);
-    this.usage = new UsageLedger({ stateDir: config.stateDir, prices: config.usage?.prices || {}, logger });
+    this.calls = new CallLog({ stateDir: config.stateDir });
     this.keys = new KeyStore({ stateDir: config.stateDir });
     this.aiScan = this.loadJson('ai-scan.json', {});
     this.uptime = this.loadJson('uptime.json', {}); // id -> { hourKey: [upTicks, ticks] }
@@ -73,7 +73,10 @@ export class Hub extends EventEmitter {
   }
 
   async start() {
-    if (isWindows && !this.config.demo) { const { SnapshotWorker } = await import('./platform/windows.js'); this.worker = new SnapshotWorker(); }
+    if (!this.config.demo) {
+      if (isWindows) { const { SnapshotWorker } = await import('./platform/windows.js'); this.worker = new SnapshotWorker(); }
+      else { const { PosixSnapshot } = await import('./platform/posix.js'); this.worker = new PosixSnapshot(); }
+    }
     this.refreshProjects().catch((e) => this.logger.warn(`projects: ${e.message}`));
     this.loop();
     this.slowTimer = setInterval(() => this.refreshProjects().catch(() => {}), 5 * 60000);
@@ -81,9 +84,7 @@ export class Hub extends EventEmitter {
     this.sizeTimer = setInterval(() => this.scanSizes().catch(() => {}), (this.config.maintenance.sizeScanHours || 24) * 3600000);
     this.inferTimer = setInterval(() => this.inferSchedule().catch(() => {}), 3600000);
     setTimeout(() => this.inferSchedule().catch(() => {}), 5000);
-    const usageScan = () => this.usage.scanLocal({ claudeCode: this.config.usage?.claudeCode !== false, codex: this.config.usage?.codex !== false }).catch((e) => this.logger.warn(`usage scan: ${e.message}`));
-    setTimeout(usageScan, 10000); this.usageTimer = setInterval(usageScan, 120000);
-    this.saveTimer = setInterval(() => { this.usage.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
+    this.saveTimer = setInterval(() => { this.calls.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
     setTimeout(() => this.scanAi().catch(() => {}), 60000); this.aiTimer = setInterval(() => this.scanAi().catch(() => {}), 12 * 3600000);
     setTimeout(() => this.refreshRepofolio().catch(() => {}), 15000); this.repoTimer = setInterval(() => this.refreshRepofolio().catch(() => {}), 10 * 60000);
     this.peerTimer = setInterval(() => this.pollPeers().catch(() => {}), 15000); setTimeout(() => this.pollPeers().catch(() => {}), 3000);
@@ -92,8 +93,8 @@ export class Hub extends EventEmitter {
 
   stop() {
     this.stopped = true;
-    clearTimeout(this.timer); for (const t of ['slowTimer', 'sizeTimer', 'inferTimer', 'usageTimer', 'saveTimer', 'aiTimer', 'repoTimer', 'peerTimer', 'digestTimer']) clearInterval(this[t]);
-    try { this.usage.save(); this.saveJson('uptime.json', this.uptime); } catch { /* best effort */ }
+    clearTimeout(this.timer); for (const t of ['slowTimer', 'sizeTimer', 'inferTimer', 'saveTimer', 'aiTimer', 'repoTimer', 'peerTimer', 'digestTimer']) clearInterval(this[t]);
+    try { this.calls.save(); this.saveJson('uptime.json', this.uptime); } catch { /* best effort */ }
     this.worker?.stop();
   }
 
@@ -115,14 +116,17 @@ export class Hub extends EventEmitter {
   async tick() {
     const n = ++this.state.tick;
     const taskNames = this.services.filter((s) => s.startup?.type === 'scheduled-task').map((s) => s.startup.task);
+    const units = this.services.filter((s) => s.startup?.type === 'systemd-user').map((s) => s.startup.unit);
+    const labels = this.services.filter((s) => s.startup?.type === 'launchd').map((s) => s.startup.label);
     const win = isWindows ? await import('./platform/windows.js') : null;
     const [snap, listen, gpu] = await Promise.all([
-      this.worker ? this.worker.snapshot({ taskNames }) : Promise.resolve({ ok: false }),
-      win ? win.listeningPorts() : Promise.resolve([]),
+      this.worker ? this.worker.snapshot({ taskNames, units, labels }) : Promise.resolve({ ok: false }),
+      win ? win.listeningPorts() : Promise.resolve(null),
       readGpus(),
     ]);
-    if (snap.ok) this.snap = { ...snap, listen };
-    else this.snap = { ...this.snap, listen };
+    const ports = listen || snap.listen || [];
+    if (snap.ok) this.snap = { ...snap, listen: ports };
+    else this.snap = { ...this.snap, listen: ports };
     if (!isWindows && gpu.apps?.length) this.snap.gpuProcesses = gpu.apps;
     if (n === 1 || n % 8 === 0) {
       this.serve = await readServe(this.tsExe);
@@ -141,7 +145,7 @@ export class Hub extends EventEmitter {
     const sched = await this.scheduler.tick({ gpu: gpuInfo, services: this.services, statuses: resolved.services, activeWindows: windows, probes });
 
     const registry = readServersMd(this.config.rules.serversMd);
-    const exposure = checkExposure({ serve: this.serve.entries, rules: this.config.rules, services: this.services, listen, registry });
+    const exposure = checkExposure({ serve: this.serve.entries, rules: this.config.rules, services: this.services, listen: ports, registry });
     const drift = registryDrift(registry, this.services);
     this.alerts.update(evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services, disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark }), now);
 
@@ -161,7 +165,7 @@ export class Hub extends EventEmitter {
       statuses: resolved.services, otherGpuProcesses: resolved.otherGpuProcesses, unclaimedVramMB: resolved.unclaimedVramMB,
       ollama: ollamaModels, scheduler: sched, activeWindows: windows,
       tailscale: { ok: this.serve.ok, serve: this.serve.entries, self: this.tsSelf },
-      exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen, serve: this.serve.entries, registry }),
+      exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
       alerts: this.alerts.list(),
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
       peers: Object.values(this.peers),

@@ -1,50 +1,75 @@
 # LocalDeck
 
-**One dashboard for everything you self-host on your own machine, and a VRAM scheduler so your local models stop fighting over one GPU.**
+**One dashboard for everything you self-host on your own machine: services, VRAM, projects and the AI they use. A VRAM scheduler stops your local models from fighting over one GPU.**
 
 English · [繁體中文](README.zh-TW.md)
 
+![Overview](docs/screenshots/overview.jpg)
+
 You run a transcriber, an image tool, Ollama and a few side projects on one desktop with one 12 GB card.
 Every so often two of them load models at the same time and something dies with `CUDA out of memory`, usually the one you needed.
-LocalDeck watches all of it and decides who gets the GPU:
+And you have lost track of which project talks to which AI, and where each API key lives.
+LocalDeck watches all of it:
 
-- **VRAM by priority.** Each service gets a priority, a peak and a way to make room (`ollama-unload`, `stop-service`, or `none`).
-  When something important needs memory, the scheduler unloads Ollama first, then stops lower-priority services. Afterwards it puts them back.
-- **Reserved time windows.** "Lectures Mon/Wed 09:00–12:00": memory is cleared 10 minutes early.
-  If a service exposes its session history, LocalDeck can infer the windows from it.
-- **A lease API for your own scripts.** Ask before you load a model. You get the memory, or a "wait" telling you how much is missing:
-  ```python
-  from localdeck_gpu import vram
-  with vram(6000, client="finetune"):
-      train()
-  ```
+- **VRAM by priority.** Each service gets a priority, a peak and a way to make room: unload its models, stop it, or never touch it.
+  When something important needs memory, the scheduler unloads Ollama first, then lower-priority work. Afterwards it puts them back.
+- **Unload, not kill.** Built-in presets free VRAM without stopping the app: ComfyUI, Stable Diffusion WebUI (A1111/Forge), text-generation-webui, vLLM (sleep mode), LM Studio and Ollama.
+- **An Ollama proxy that asks first.** Point an app at port 11435 instead of 11434. Before a model loads, the proxy asks the scheduler for VRAM. While the GPU is reserved it waits or answers 503.
+- **Reserved time windows.** "Lectures Mon/Wed 09:00–12:00": memory is cleared 10 minutes early. Type it as a sentence ("weekdays 9-11am transcriber") and it becomes a window.
+- **Which AI each project uses.** Found from its SDKs, env var names, model ids and imports, next to the models it actually called recently.
+- **An AI call log.** Calls that pass through LocalDeck (the assistant, the Ollama proxy, apps that report in): which program, which model, whether it worked. No prompts or answers are kept.
+- **API keys, kept local.** Add, test and remove keys for Anthropic, OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral and Hugging Face. They are stored on this machine and never sent back to the browser.
 - **Every service in one place.** Up/down, ports, health, per-process VRAM (it works on Windows, where `nvidia-smi` shows N/A),
-  start/stop/restart, a start-at-boot toggle, and logs. It supports Task Scheduler, the Startup folder, pm2, systemd `--user` and launchd.
+  start/stop/restart, a start-at-boot toggle, logs, and **24 h / 7 day uptime**.
+  It supports Task Scheduler, the Startup folder, pm2, Docker, systemd `--user`, launchd, or a plain command.
+- **Discover and add.** It finds programs that are listening but not listed yet: pm2 apps, Docker containers, scheduled tasks, shortcuts and `.project.yml` files. One click opens them in a prefilled form.
+- **Restart on crash and one-click deploy.** Each service can opt in to restart on crash, capped per hour. A deploy runs `git pull`, your build steps and a restart.
+- **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
+- **Daily digest.** One message a morning: what was down, crashes, VRAM peak, AI calls, disk space.
+- **Several machines.** Add another LocalDeck by URL and token and it shows up on the overview.
+- **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
-- **Phone-friendly.** Liquid-glass dark UI with a bottom nav on mobile. Reach it over your tailnet; it is never public.
-- **Ask it.** A built-in assistant (Claude, any OpenAI-compatible API, or a local Ollama model that takes a VRAM lease first) reads the same state.
-  It can *suggest* a restart, but you click the button.
+- **Phone-friendly.** Liquid-glass UI, English and 繁體中文, a bottom nav on mobile. Reach it over your tailnet; it is never public.
+- **Ask it.** A built-in assistant (Claude, any OpenAI-compatible API, or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button.
 - **MCP server.** `localdeck mcp` gives Claude Code, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram`.
-- **Alerts** to ntfy, Telegram, Discord or any webhook. Channels are plugins.
+- **Alerts** to ntfy, Telegram, Discord or any webhook.
 
-No database and no build step. One dependency, optional (the Anthropic SDK for the assistant). Node 20+.
+No database and no build step. One dependency, optional (the Anthropic SDK for the assistant). Node 20+. Windows, Linux and macOS; NVIDIA, AMD (ROCm) and Apple silicon.
+
+| AI & API | Services | Phone |
+|---|---|---|
+| ![AI & API](docs/screenshots/ai.jpg) | ![Services](docs/screenshots/services.jpg) | ![Mobile](docs/screenshots/mobile.jpg) |
+
+## Try it in 10 seconds
+
+```bash
+node bin/localdeck.js demo
+```
+
+Demo mode serves the whole dashboard with made-up data on http://127.0.0.1:8899. It does not read or touch your machine.
 
 ## Quick start
 
 ```bash
 git clone https://github.com/<you>/localdeck && cd localdeck
-npm install            # optional: only the assistant's Claude provider uses it
+npm install                     # optional: only the assistant's Claude provider uses it
 node bin/localdeck.js init      # writes config.local.json and prints your login token
-# describe your services in config.local.json (see config.example.json)
-node bin/localdeck.js check     # one pass, printed as text
-node bin/localdeck.js serve     # http://127.0.0.1:8800
+node bin/localdeck.js serve     # http://127.0.0.1:8800, then Services → Discover
 ```
 
-On Windows, `scripts/install-windows.ps1` registers a logon task that keeps it running.
-Add `-Tailscale` to publish it to your tailnet only (`tailscale serve`, never Funnel).
+To run it at login:
+
+- Windows: `scripts/install-windows.ps1` registers a logon task.
+- Linux and macOS: `sh scripts/install-unix.sh` adds a systemd user unit or a launchd agent.
+
+Add `-Tailscale` / `--tailscale` to publish it to your tailnet only (`tailscale serve`, never Funnel).
+
+Other commands: `check` (one pass printed as text), `token`, `mcp`, `export --out localdeck.json`, `version`.
 
 ## Describing a service
+
+Most services can be added from **Services → Discover** or **Add service**. The same fields in `config.local.json`:
 
 ```json
 {
@@ -53,7 +78,9 @@ Add `-Tailscale` to publish it to your tailnet only (`tailscale serve`, never Fu
   "health": "http://127.0.0.1:8188/",
   "startup": { "type": "scheduled-task", "task": "ComfyUI" },
   "match": ["C:\\code\\ComfyUI"],
-  "gpu": { "priority": 50, "peakMB": 6000, "idleMB": 2000, "preempt": "stop-service" }
+  "gpu": { "priority": 50, "peakMB": 6000, "preempt": "unload", "unload": "comfyui" },
+  "restart": { "onCrash": true, "maxPerHour": 3 },
+  "deploy": { "steps": ["npm ci", "npm run build"] }
 }
 ```
 
@@ -61,15 +88,29 @@ Add `-Tailscale` to publish it to your tailnet only (`tailscale serve`, never Fu
 |---|---|
 | `ports` | what "up" means: all of these are listening |
 | `match` | substrings of the command line or exe path; claims processes (and their children) for VRAM and RAM accounting |
-| `startup.type` | `scheduled-task`, `startup-folder`, `pm2`, `systemd-user`, `launchd`, `command`, `on-demand`, `none` |
+| `startup.type` | `scheduled-task`, `startup-folder`, `pm2`, `docker`, `systemd-user`, `launchd`, `command`, `on-demand`, `none` |
 | `gpu.priority` | higher wins; a service is only ever preempted for something strictly higher |
-| `gpu.preempt` | `ollama-unload`, `stop-service`, or `none` (never touched) |
+| `gpu.preempt` | `ollama-unload`, `unload` (with `gpu.unload`), `stop-service`, or `none` (never touched) |
+| `gpu.unload` | a preset (`comfyui`, `sd-webui`, `textgen-webui`, `vllm`, `lmstudio`, `ollama`) or `{ "http": { "method", "path", "body" } }` or `{ "argv": [...] }` |
 | `gpu.activeProbe` | JSON path on the health response that means "busy now", e.g. `{ "path": "active_sessions", "nonEmpty": true }` |
+| `restart.onCrash` | restart it when it goes down without you stopping it (`maxPerHour`, `delaySec`) |
+| `deploy.steps` | commands run in the project folder after `git pull --ff-only`, then a restart |
+
+A project can describe itself in a `.project.yml` at its root, and Discover picks it up:
+
+```yaml
+localdeck:
+  id: notes-api
+  ports: [8790]
+  health: http://127.0.0.1:8790/health
+  startup: { type: pm2, name: notes-api }
+  gpu: { priority: 20, peakMB: 3000, preempt: stop-service }
+```
 
 ## How the scheduler decides
 
 Every tick (8 s) it collects demands: active windows, busy probes and granted leases. Each demand needs `peakMB` minus whatever its service already holds.
-If free memory minus a safety margin is short, it picks victims with lower priority, cheapest first. It unloads Ollama models before stopping anything.
+If free memory minus a safety margin is short, it picks victims with lower priority, cheapest first. It unloads models before stopping anything.
 A victim is restored once nothing above it needs the memory, it has been quiet for `restoreAfterSec`, and its peak fits.
 Set `gpu.enforce: false` to make it advise only: it logs what it would do and does nothing.
 Details: [docs/architecture.md](docs/architecture.md).
@@ -82,8 +123,49 @@ curl -X POST localhost:8800/api/gpu/lease -d '{"client":"me","mb":4000}'
 curl -X DELETE localhost:8800/api/gpu/lease/L…
 ```
 
+```python
+from localdeck_gpu import vram
+with vram(6000, client="finetune"):
+    train()
+```
+
 Programs on the same machine need no token. Everything else does.
 Clients: [`clients/python/localdeck_gpu.py`](clients/python/localdeck_gpu.py) and [`clients/node/localdeck-gpu.js`](clients/node/localdeck-gpu.js). Both have no dependencies, and both fail open if LocalDeck is not running.
+
+## Ollama proxy
+
+```json
+"proxy": { "ollama": { "enabled": true, "port": 11435, "upstream": "http://127.0.0.1:11434", "waitSec": 120 } }
+```
+
+Set an app's `OLLAMA_HOST` to `http://127.0.0.1:11435`. Requests that load a model (`/api/generate`, `/api/chat`, `/api/embed`, `/v1/chat/completions` and similar) take a VRAM lease sized from the model file first.
+Everything else is forwarded untouched. Send `X-LocalDeck-Project: name` to label the call with a project.
+
+## AI call log
+
+Every call through LocalDeck's assistant or the Ollama proxy is logged with its time, program, provider, model, project and outcome. Your own apps can add theirs from the same machine, no token needed:
+
+```bash
+curl -X POST localhost:8800/api/ai/calls -H 'content-type: application/json' \
+  -d '{"model":"claude-sonnet-5-5","project":"my-app","ok":true,"ms":1840}'
+```
+
+The log keeps the last 500 calls in `.state/ai-calls.json`. It never stores prompts, answers or keys.
+
+## Other machines
+
+```json
+"peers": [{ "name": "nas", "url": "https://nas.your-tailnet.ts.net:8800", "tokenEnv": "LOCALDECK_NAS_TOKEN" }]
+```
+
+Each peer is another LocalDeck. The overview shows its services, GPU and alerts. Its token stays in an environment variable, or in the Settings page.
+
+## repofolio
+
+LocalDeck looks for a project that has `repofolio.config.yml` and reads its `out/inventory.json`. To point at one directly, set `"repofolio": { "inventory": "/path/to/inventory.json" }`.
+The Projects page then shows each repo's stars, latest release, deployments and health issues.
+The other way, `GET /api/export/localdeck.json` (or `localdeck export`) lists which repos run here, their uptime and the AI they use.
+It contains no paths, ports or hostnames, so repofolio can show it on its private admin page.
 
 ## MCP
 
@@ -95,7 +177,7 @@ The read-only tools are always on. `localdeck_service_action` (start/stop/restar
 
 ## Assistant
 
-`ai.provider`: `auto` (the default) picks Claude if `ANTHROPIC_API_KEY` is set (or use `ant auth login` with `"provider": "anthropic"`), then an OpenAI-compatible endpoint if configured, then local Ollama.
+`ai.provider`: `auto` (the default) picks Claude if `ANTHROPIC_API_KEY` is set (from the environment or the AI & API page), then an OpenAI-compatible endpoint if configured, then local Ollama.
 The model can read state and logs and propose actions. Every action is a button you confirm.
 
 ## Security
@@ -103,12 +185,19 @@ The model can read state and logs and propose actions. Every action is a button 
 - It binds to `127.0.0.1` by default. Phone access goes through `tailscale serve`, so only your devices can reach it.
 - Login is a long random token (`localdeck token`), stored as an HMAC session cookie. Login is rate-limited.
 - State-changing requests need a custom header. Static pages ship with a strict CSP.
+- API keys live in `.state/secrets.json` (mode 600), never in the config, and only their last four characters reach the browser. Environment variables always win.
+- The AI scan reads manifests, source and `*.example` env files. It never opens a real `.env`.
 - It never kills PID 4 or itself. Every action is written to `.state/audit.log`.
 
 ## Platform support
 
-Windows 10/11 is the primary target: per-process VRAM via performance counters, Task Scheduler, and the Startup folder.
-On Linux and macOS, systemd `--user`, launchd and pm2 work, and per-process VRAM comes from `nvidia-smi`. Contributions are welcome.
+| | processes & ports | per-process VRAM | GPU totals | autostart |
+|---|---|---|---|---|
+| Windows 10/11 | PowerShell (CIM, netstat) | performance counters | `nvidia-smi` | Task Scheduler, Startup folder, pm2, Docker |
+| Linux | `ps`, `ss` | `nvidia-smi` | `nvidia-smi`, `rocm-smi` | systemd `--user`, pm2, Docker |
+| macOS | `ps`, `lsof` | – | `ioreg` (Apple silicon, unified memory) | launchd, pm2, Docker |
+
+Windows is the primary, daily-tested target. The Linux and macOS parsers are tested against captured command output; reports and fixes are welcome.
 
 ## License
 

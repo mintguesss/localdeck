@@ -254,3 +254,5 @@ dialog { max-width: min(760px, 94vw); }
   .bottomnav a { flex: 0 0 auto; min-width: 64px; }
 }
 @media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } .barrow { grid-template-columns: 1fr 1fr 56px; } .barrow .faint { display: none; } }
+.scroll-x .btn, .scroll-x .pill, .scroll-x .chip { white-space: nowrap; }
+.scroll-x td .row { flex-wrap: nowrap; }

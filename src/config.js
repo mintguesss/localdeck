@@ -41,9 +41,9 @@ export const DEFAULTS = {
   mcp: { allowActions: false },
   peers: [],                      // other LocalDeck instances: [{ name, url, token | tokenEnv }]
   proxy: { ollama: { enabled: false, port: 11435, upstream: 'http://127.0.0.1:11434', host: '127.0.0.1', waitSec: 120 } },
-  usage: { claudeCode: true, codex: true, budgetUSD: 0 },
+
   digest: { enabled: false, at: '08:30', useAi: false },
-  repofolio: { catalog: '', projectsJson: '' },
+  repofolio: { inventory: '' },
   tailscale: { exe: '' },
 };
 

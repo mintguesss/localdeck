@@ -2,8 +2,8 @@
 // it gets the scheduler for free: before a request that would load a model,
 // the proxy asks for a lease sized to that model, waits (or answers 503) when
 // higher-priority work holds the GPU, then forwards the request untouched and
-// streams the answer back. Token counts from the answer go into the AI usage
-// ledger. Programs don't change a line besides the URL.
+// streams the answer back. Each model call goes into the AI call log
+// (model, project, ok; never the content).
 import http from 'node:http';
 
 const LOADS = new Set(['/api/generate', '/api/chat', '/api/embed', '/api/embeddings', '/v1/chat/completions', '/v1/completions', '/v1/embeddings', '/v1/responses']);
@@ -11,17 +11,6 @@ const LOADS = new Set(['/api/generate', '/api/chat', '/api/embed', '/api/embeddi
 export function estimateMB(sizeBytes, numCtx = 4096) {
   if (!sizeBytes) return 4000;
   return Math.round(sizeBytes / 1048576 * 1.1 + 300 + numCtx / 8);
-}
-
-export function usageFromBody(text) {
-  // last JSON object in an NDJSON / SSE / plain JSON answer that carries counts
-  const lines = String(text).split(/\r?\n/).map((l) => l.replace(/^data:\s*/, '').trim()).filter((l) => l.startsWith('{'));
-  for (let i = lines.length - 1; i >= 0; i--) {
-    let j; try { j = JSON.parse(lines[i]); } catch { continue; }
-    if (j.eval_count != null || j.prompt_eval_count != null) return { inTok: j.prompt_eval_count || 0, outTok: j.eval_count || 0 };
-    if (j.usage) return { inTok: j.usage.prompt_tokens ?? j.usage.input_tokens ?? 0, outTok: j.usage.completion_tokens ?? j.usage.output_tokens ?? 0 };
-  }
-  return null;
 }
 
 export function createOllamaProxy({ hub, config, logger = console, fetchImpl = fetch }) {
@@ -71,15 +60,12 @@ export function createOllamaProxy({ hub, config, logger = console, fetchImpl = f
     const headers = { ...req.headers, host: upstream.host, 'content-length': body.length };
     const up = http.request({ hostname: upstream.hostname, port: upstream.port, path: req.url, method: req.method, headers }, (ur) => {
       res.writeHead(ur.statusCode, ur.headers);
-      let tail = '';
-      ur.on('data', (c) => { res.write(c); if (model) tail = (tail + c.toString('utf8')).slice(-16384); });
+      const started = Date.now();
+      ur.on('data', (c) => res.write(c));
       ur.on('end', () => {
         res.end();
         if (grant?.id) hub.scheduler.releaseLease(grant.id);
-        if (model && ur.statusCode < 400) {
-          const u = usageFromBody(tail);
-          if (u) hub.usage?.add({ source: 'ollama-proxy', provider: 'ollama', model, project: String(req.headers['x-localdeck-project'] || req.headers['user-agent'] || '').split(/[\s/]/)[0].slice(0, 40), ...u });
-        }
+        if (model) hub.calls?.add({ source: 'ollama-proxy', provider: 'local', model, project: String(req.headers['x-localdeck-project'] || req.headers['user-agent'] || '').split(/[\s/]/)[0].slice(0, 40), ok: ur.statusCode < 400, ms: Date.now() - started });
       });
     });
     up.on('error', (e) => {

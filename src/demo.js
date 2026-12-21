@@ -10,6 +10,7 @@ import { Hub } from './hub.js';
 import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
 
+const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 export function demoConfig(stateDir) {
@@ -41,8 +42,7 @@ function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 10139
 export class DemoHub extends Hub {
   constructor(config) {
     super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
-    // never read the real machine's AI logs or keys
-    this.usage.scanLocal = async () => {};
+    // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
     this.sim = { up: { transcriber: true, comfyui: true, ollama: true, webapp: true, 'notes-api': true, backup: false, localdeck: true }, comfyBusyUntil: 0, ollamaModel: 'qwen3:8b' };
     this.seed();
@@ -66,20 +66,15 @@ export class DemoHub extends Hub {
       for (let k = h0 - 167; k <= h0; k++) u[k] = s.id === 'webapp' && (k === h0 - 30 || k === h0 - 31) ? [300, 450] : s.id === 'backup' ? [k % 24 === 3 ? 400 : 0, 450] : [450, 450];
     }
     this.crashes = { webapp: [{ at: new Date(now - 30 * 3600000).toISOString(), restarted: true, message: 'pm2 start: ok' }] };
-    // 30 days of AI usage
-    const models = [['claude-code', 'anthropic', 'claude-opus-5-5', 'webapp'], ['claude-code', 'anthropic', 'claude-sonnet-5-5', 'notes-api'], ['ollama-proxy', 'ollama', 'qwen3:8b', 'transcriber'], ['localdeck-assistant', 'anthropic', 'claude-opus-5-5', 'localdeck'], ['api', 'openai', 'gpt-5-mini', 'webapp']];
-    for (let d = 29; d >= 0; d--) {
-      for (const [source, provider, model, project] of models) {
-        const n = Math.round((source === 'claude-code' ? 40 : 8) * (0.4 + r()) * (d % 7 === 5 || d % 7 === 6 ? 0.4 : 1));
-        for (let k = 0; k < Math.min(n, 6); k++) {
-          const scale = n / Math.min(n, 6);
-          this.usage.add({ at: new Date(now - d * 86400000 - k * 3600000).toISOString(), source, provider, model, project,
-            inTok: Math.round((source === 'claude-code' ? 900 : 1800) * scale * (0.5 + r())), outTok: Math.round(2500 * scale * (0.5 + r())),
-            cacheReadTok: source === 'claude-code' ? Math.round(420000 * scale * (0.5 + r())) : 0, cacheWriteTok: source === 'claude-code' ? Math.round(30000 * scale * r()) : 0 });
-        }
-      }
+    // a few days of AI calls through LocalDeck
+    const calls = [['ollama-proxy', 'local', 'qwen3:8b', 'lecture-transcriber'], ['api', 'anthropic', 'claude-sonnet-5-5', 'side-webapp'], ['api', 'openai', 'gpt-5-mini', 'side-webapp'], ['localdeck-assistant', 'anthropic', 'claude-opus-5-5', 'localdeck'], ['ollama-proxy', 'local', 'nomic-embed-text', 'notes-api']];
+    const log = [];
+    for (let i = 0; i < 120; i++) {
+      const [source, provider, model, project] = calls[Math.floor(r() * calls.length)];
+      log.push({ at: new Date(now - Math.round(r() * 5 * 86400000)).toISOString(), source, provider, model, project, ok: r() > 0.04, ms: Math.round(300 + r() * 4000) });
     }
-    this.usage.lastScan = new Date().toISOString();
+    log.sort((a, b) => a.at.localeCompare(b.at)).forEach((c) => this.calls.add(c));
+    this.calls.dirty = false;
     this.peers = {
       nas: { name: 'nas', url: 'https://nas.example.ts.net:8800', ok: true, at: new Date().toISOString(), host: 'nas', platform: 'linux', gpu: null, cpuPct: 6, mem: { totalMB: 16384, freeMB: 9100 }, services: { up: 5, total: 5, down: [] }, alerts: 0 },
       laptop: { name: 'laptop', url: 'https://laptop.example.ts.net:8800', ok: false, error: 'no answer', at: new Date().toISOString() },
@@ -89,7 +84,7 @@ export class DemoHub extends Hub {
 
   // nothing below reads the real machine
   async refreshProjects() {
-    const P = (name, group, total, cats, git, ai) => ({ id: name.toLowerCase().replace(/\W+/g, '-'), name, group, path: path.join(os.homedir(), 'projects', name), notes: '', git, size: { total, totals: cats, at: new Date().toISOString() }, __ai: ai });
+    const P = (name, group, total, cats, git, ai) => ({ id: name.toLowerCase().replace(/\W+/g, '-'), name, group, path: path.join(DEMO_ROOT, name), notes: '', git, size: { total, totals: cats, at: new Date().toISOString() }, __ai: ai });
     const G = (subject, days, extra = {}) => ({ isRepo: true, branch: 'main', changed: 0, untracked: 0, ahead: 0, behind: 0, lastCommitAt: new Date(Date.now() - days * 86400000).toISOString(), lastCommitSubject: subject, remote: `https://github.com/example/${extra.repo || 'repo'}`, ...extra });
     const GB = 1e9;
     this.projects = [
@@ -165,6 +160,20 @@ export class DemoHub extends Hub {
     this.audit({ actor: 'ui', service: id, action, ok: true, message: 'demo' });
     setTimeout(() => this.tick().catch(() => {}), 300);
     return { ok: true, message: `${action} (demo: nothing real was touched)` };
+  }
+
+  demoDiscover() {
+    return [
+      { source: 'port', reason: 'listening on 7860 from stable-diffusion-webui', service: { id: 'sd-webui', name: 'stable-diffusion-webui', ports: [7860], project: path.join(DEMO_ROOT, 'stable-diffusion-webui'), startup: { type: 'startup-folder', file: 'webui.lnk' }, gpu: { priority: 30, peakMB: 6500, preempt: 'unload', unload: 'sd-webui' }, health: { url: 'http://127.0.0.1:7860/' } } },
+      { source: '.project.yml', reason: 'declared in .project.yml', service: { id: 'dotfiles-sync', name: 'dotfiles sync', ports: [], startup: { type: 'command', argv: ['node', 'sync.js'] } } },
+      { source: 'docker', reason: 'container postgres (postgres:17)', service: { id: 'postgres', name: 'postgres', ports: [5432], startup: { type: 'docker', container: 'postgres' } } },
+    ];
+  }
+
+  demoExplain(id, lang = 'en') {
+    const zh = String(lang).toLowerCase().startsWith('zh');
+    if (id === 'webapp') return zh ? '出錯的是這行：「Error: connect ECONNREFUSED 127.0.0.1:5432」。網頁程式啟動時資料庫（Postgres，5432 埠）還沒好，所以第一次連線被拒；之後重試成功，現在是正常的。\n\n可以試：\n1. 讓網頁程式等資料庫健康檢查通過才啟動。\n2. 把資料庫也加進 LocalDeck 並設開機自動啟動。\n3. 連線重試次數保留，現在的 5 次就夠。' : 'The key line is "Error: connect ECONNREFUSED 127.0.0.1:5432": the web app started before its Postgres database was ready, so the first connection was refused; the retry worked and it has been healthy since.\n\nTo try:\n1. Start the app only after the database health check passes.\n2. Add the database to LocalDeck with autostart on.\n3. Keep the retry loop; 5 attempts is enough.';
+    return zh ? '看起來正常：模型載入成功，每段音訊都在 3 秒內轉完。唯一的警告是 ComfyUI 算圖時顯存接近滿載；排程器會在上課時段先卸載 ComfyUI 的模型。' : 'Looks healthy: the model loaded and each chunk is transcribed in under 3 seconds. The only warning is VRAM near full while ComfyUI renders; during the lecture window the scheduler unloads ComfyUI\'s models first.';
   }
 
   tailLog(id) {

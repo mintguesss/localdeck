@@ -1,7 +1,7 @@
 {
   "name": "localdeck",
-  "version": "0.1.0",
-  "description": "A control deck for the AI services and side projects on your own machine: status, autostart, logs, and a VRAM scheduler so local models stop fighting over one GPU.",
+  "version": "0.2.0",
+  "description": "One dashboard for everything you self-host: services, uptime, a VRAM scheduler so local models stop fighting over one GPU, API keys and which AI each project uses.",
   "type": "module",
   "bin": {
     "localdeck": "bin/localdeck.js"
@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node bin/localdeck.js serve",
     "test": "node --test test/*.test.js",
-    "check": "node bin/localdeck.js check"
+    "check": "node bin/localdeck.js check",
+    "demo": "node bin/localdeck.js demo"
   },
   "engines": {
     "node": ">=20"
@@ -24,10 +25,29 @@
     "self-hosted",
     "tailscale",
     "mcp",
-    "windows"
+    "windows",
+    "linux",
+    "macos",
+    "rocm",
+    "comfyui",
+    "uptime",
+    "pm2",
+    "docker"
   ],
   "license": "MIT",
   "optionalDependencies": {
     "@anthropic-ai/sdk": "^1.23.0"
-  }
+  },
+  "files": [
+    "bin",
+    "src",
+    "web",
+    "clients",
+    "scripts",
+    "docs/architecture.md",
+    "config.example.json",
+    "README.md",
+    "README.zh-TW.md",
+    "LICENSE"
+  ]
 }

@@ -100,8 +100,8 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'set-cookie': 'ld_session=; Path=/; Max-Age=0' });
 
       // GPU leases: local programs may call without a token.
-      // AI usage reports too: a local script can log its own model calls.
-      const leaseRoute = p.startsWith('/api/gpu/lease') || (p === '/api/ai/usage' && req.method === 'POST');
+      // So can AI call reports: a local script can log which model it called.
+      const leaseRoute = p.startsWith('/api/gpu/lease') || (p === '/api/ai/calls' && req.method === 'POST');
       const authed = Boolean(config.demo) || isAuthed(req, config.auth.token);
       if (!authed && !(leaseRoute && isDirectLocal(req))) return send(res, 401, { error: 'login required' });
       if (req.method !== 'GET' && !leaseRoute && req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
@@ -123,11 +123,11 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         return l ? send(res, 200, { lease: l }) : send(res, 404, { error: 'no such lease' });
       }
       if ((m = p.match(/^\/api\/gpu\/lease\/([\w-]+)$/)) && req.method === 'DELETE') return send(res, 200, { released: hub.scheduler.releaseLease(m[1]) });
-      if (p === '/api/ai/usage' && req.method === 'POST') {
+      if (p === '/api/ai/calls' && req.method === 'POST') {
         const b = await body(req);
         if (!b.model) return send(res, 400, { error: 'need model' });
-        const e = hub.usage.add({ ...b, source: 'api', project: b.project || String(req.headers['x-localdeck-client'] || '') });
-        return send(res, 200, { ok: true, costUSD: e.costUSD });
+        hub.calls.add({ provider: b.provider, model: b.model, ok: b.ok, ms: b.ms, error: b.error, source: 'api', project: b.project || String(req.headers['x-localdeck-client'] || '') });
+        return send(res, 200, { ok: true });
       }
       if (leaseRoute && !authed) return send(res, 404, { error: 'not found' });
 
