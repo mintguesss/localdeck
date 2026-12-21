@@ -8,6 +8,11 @@
 // memory back: unload Ollama models first, stop services marked as stoppable
 // next. Stopped services are started again once the demand is over.
 //
+// Two refinements: a program that says it is busy (ComfyUI with a job queued)
+// is not unloaded mid-job; the scheduler waits up to gpu.busyMaxWaitSec. And a
+// service with gpu.idleUnloadMin gives its memory back after sitting idle that
+// long, even when nobody is asking for it.
+//
 // plan() and decideLease() are pure; GpuScheduler wires them to the machine.
 
 export function plan({ totalMB, usedMB, safetyMB = 0, workloads, demands }) {
@@ -67,6 +72,8 @@ export class GpuScheduler {
     this.preempted = new Map(); // service id -> { at, reason }
     this.cooldown = new Map(); // service id -> ms timestamp
     this.lastDemandAt = new Map(); // owner id -> ms
+    this.busySince = new Map(); // service id -> ms when an unload was first put off because it was busy
+    this.idle = new Map(); // service id -> { lastActive, lastMB }
     this.log = [];
     this.last = null;
   }
@@ -116,15 +123,18 @@ export class GpuScheduler {
         if (!this.settings.enforce) { executed.push({ ...a, dryRun: true }); continue; }
         const svc = services.find((s) => s.id === a.id);
         const r = await this.run(a, svc);
+        if (r.deferred) { executed.push({ ...a, deferred: true, message: r.message }); continue; }
         executed.push({ ...a, ok: r.ok, message: r.message });
         this.cooldown.set(a.id, t + 60000);
       }
-      if (executed.length) this.notify({ level: this.settings.enforce ? 'warn' : 'info', key: 'gpu-preempt', title: this.settings.enforce ? 'VRAM: freed memory' : 'VRAM: would free memory', body: executed.map((e) => `${e.type} ${e.id} (~${e.freesMB} MB): ${e.reason}`).join('\n') });
+      if (executed.some((e) => !e.deferred)) this.notify({ level: this.settings.enforce ? 'warn' : 'info', key: 'gpu-preempt', title: this.settings.enforce ? 'VRAM: freed memory' : 'VRAM: would free memory', body: executed.filter((e) => !e.deferred).map((e) => `${e.type} ${e.id} (~${e.freesMB} MB): ${e.reason}`).join('\n') });
     }
+    const idled = await this.idleCheck({ gpu, services, statuses, demands, t });
     // Restore services this scheduler stopped once nothing above them needs memory.
     const restoreAfter = (this.settings.restoreAfterSec ?? 180) * 1000;
     for (const [id, info] of this.preempted) {
       const svc = services.find((s) => s.id === id); if (!svc) { this.preempted.delete(id); continue; }
+      if (info.idle) continue; // stopped for being idle: stays down until someone starts it
       const myPrio = svc.gpu?.priority ?? 0;
       const blocking = demands.some((d) => (d.priority ?? 0) > myPrio);
       const lastBlock = Math.max(0, ...[...this.lastDemandAt.entries()].filter(([o]) => (services.find((s) => s.id === o)?.gpu?.priority ?? 100) > myPrio).map(([, v]) => v));
@@ -136,14 +146,27 @@ export class GpuScheduler {
       this.notify({ level: 'info', key: `gpu-restore-${id}`, title: `VRAM: restarted ${svc.name || id}`, body: r.message });
       this.preempted.delete(id);
     }
-    this.last = { ok: true, at: this.now().toISOString(), totalMB: gpu.totalMB, usedMB: gpu.usedMB, ...p, demands, workloads, executed, enforce: this.settings.enforce };
+    this.last = { ok: true, at: this.now().toISOString(), totalMB: gpu.totalMB, usedMB: gpu.usedMB, ...p, demands, workloads, executed, idled, enforce: this.settings.enforce };
     return this.last;
   }
 
-  async run(action, svc) {
+  async run(action, svc, { idle = false } = {}) {
+    // Don't pull the rug out from under a running job; give it busyMaxWaitSec to finish.
+    if (!idle && (action.type === 'unload' || action.type === 'stop-service') && this.exec.isBusy && svc) {
+      const t = this.now().getTime();
+      if (await this.exec.isBusy(svc)) {
+        const first = !this.busySince.has(action.id);
+        const since = this.busySince.get(action.id) ?? t; this.busySince.set(action.id, since);
+        if (t - since < (this.settings.busyMaxWaitSec ?? 300) * 1000) {
+          if (first) this.record({ type: 'deferred', id: action.id, reason: `${svc.name || action.id} is busy; waiting for its job to finish` });
+          return { ok: false, deferred: true, message: `${svc.name || action.id} is busy` };
+        }
+      }
+      this.busySince.delete(action.id);
+    }
     let r;
     if (action.type === 'ollama-unload') r = await this.exec.unloadOllama(svc);
-    else if (action.type === 'stop-service') { r = await this.exec.stopService(svc); if (r.ok) this.preempted.set(action.id, { at: this.now().toISOString(), reason: action.reason }); }
+    else if (action.type === 'stop-service') { r = await this.exec.stopService(svc); if (r.ok) this.preempted.set(action.id, { at: this.now().toISOString(), reason: action.reason, idle }); }
     else if (action.type === 'unload' && this.exec.unload) r = await this.exec.unload(svc);
     else r = { ok: false, message: `unknown action ${action.type}` };
     this.record({ type: action.type, id: action.id, freesMB: action.freesMB, reason: action.reason, ok: r.ok, message: r.message });
@@ -163,7 +186,9 @@ export class GpuScheduler {
     const need = Math.max(0, mb - held);
     const d = decideLease({ totalMB: gpu.totalMB, usedMB: gpu.usedMB, safetyMB: this.settings.safetyMB, outstandingMB: outstanding, workloads, request: { client, mb: need, priority: prio, owner } });
     if (d.decision === 'wait') { this.record({ type: 'lease-wait', client, mb, shortMB: d.shortMB }); return { ...d, reason: `short ~${d.shortMB} MB that lower-priority work cannot free`, retryAfterSec: 15 }; }
-    for (const a of d.actions) { const s = ctx.services.find((x) => x.id === a.id); if (this.settings.enforce) await this.run(a, s); }
+    const busy = [];
+    for (const a of d.actions) { const s = ctx.services.find((x) => x.id === a.id); if (this.settings.enforce) { const r = await this.run(a, s); if (r.deferred) busy.push(a.id); } }
+    if (busy.length) { this.record({ type: 'lease-wait', client, mb, reason: `${busy.join(', ')} busy` }); return { decision: 'wait', actions: d.actions, reason: `${busy.join(', ')} is finishing a job`, retryAfterSec: 10 }; }
     const id = `L${Date.now().toString(36)}${(++leaseSeq).toString(36)}`;
     const lease = { id, client: String(client).slice(0, 60), mb, priority: prio, owner: owner || null, state: 'granted', grantedAt: t, expiresAt: t + ttlSec * 1000 };
     this.leases.set(id, lease);
@@ -179,6 +204,36 @@ export class GpuScheduler {
   releaseLease(id) {
     const l = this.leases.get(id); if (!l) return false;
     this.leases.delete(id); this.record({ type: 'lease-release', id, client: l.client }); return true;
+  }
+
+  // ---- idle unloading (gpu.idleUnloadMin) ----
+  // Activity: the service's VRAM moved by more than 256 MB, the GPU is busier
+  // than gpu.idleUtilPct, it has a demand or a lease, or it says it is busy.
+  async idleCheck({ gpu, services, statuses, demands, t }) {
+    const gpuBusy = (gpu.utilPct ?? 0) >= (this.settings.idleUtilPct ?? 10);
+    const owners = new Set(demands.map((d) => d.owner));
+    for (const l of this.leases.values()) if (l.owner) owners.add(l.owner);
+    const out = [];
+    for (const s of services) {
+      const min = Number(s.gpu?.idleUnloadMin); if (!min) continue;
+      const st = statuses[s.id]; const use = st?.vramMB || 0;
+      const prev = this.idle.get(s.id) || { lastActive: t, lastMB: use };
+      const holdsLittle = use <= (s.gpu.idleMB || 0) + 256;
+      const active = !st?.up || holdsLittle || gpuBusy || owners.has(s.id) || Math.abs(use - prev.lastMB) > 256;
+      const rec = { lastActive: active ? t : prev.lastActive, lastMB: use };
+      this.idle.set(s.id, rec);
+      if (active || t - rec.lastActive < min * 60000) continue;
+      const type = s.gpu.idleAction === 'stop' ? 'stop-service' : ['unload', 'ollama-unload'].includes(s.gpu.preempt) ? s.gpu.preempt : null;
+      if (!type) continue;
+      if (this.exec.isBusy && await this.exec.isBusy(s)) { rec.lastActive = t; continue; }
+      const a = { type, id: s.id, freesMB: use, reason: `idle for ${min} min` };
+      rec.lastActive = t;
+      if (!this.settings.enforce) { out.push({ ...a, dryRun: true }); this.record({ ...a, type: `idle-${type}`, dryRun: true }); continue; }
+      const r = await this.run(a, s, { idle: true });
+      out.push({ ...a, ok: r.ok, message: r.message });
+    }
+    if (out.some((x) => !x.dryRun)) this.notify({ level: 'info', key: 'gpu-idle', title: 'VRAM: gave back idle memory', body: out.map((x) => `${x.type} ${x.id} (~${x.freesMB} MB): ${x.reason}`).join('\n') });
+    return out;
   }
 
   // Manual start from the UI: would this fit without pushing out something more important?

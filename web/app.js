@@ -50,10 +50,20 @@ async function api(path, { method = 'GET', body } = {}) {
   return { status: res.status, ok: res.ok, data };
 }
 
+// ---------- theme ----------
+const THEMES = { violet: '#0b0614', graphite: '#0c0d10' };
+function applyTheme(name) {
+  const th = THEMES[name] ? name : 'violet';
+  document.documentElement.dataset.theme = th;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEMES[th]);
+  return th;
+}
+applyTheme(localStorage.getItem('ld-theme'));
+
 // ---------- app state ----------
 const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, calls: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
-const VIEWS = ['overview', 'services', 'gpu', 'ai', 'projects', 'maint', 'assistant', 'settings'];
-const NAV_ICON = { overview: '◎', services: '▤', gpu: '▦', ai: '◇', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
+const VIEWS = ['overview', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'];
+const NAV_ICON = { overview: '◎', services: '▤', gpu: '▦', ai: '◇', models: '◈', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
 
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
@@ -70,6 +80,7 @@ async function boot() {
   S.cfg = await r.json();
   S.demo = Boolean(S.cfg.demo);
   setLang(S.cfg.ui?.lang || 'auto');
+  applyTheme(localStorage.getItem('ld-theme') || S.cfg.ui?.theme);
   document.title = S.cfg.ui?.title || 'LocalDeck';
   shell();
   connect();
@@ -200,9 +211,13 @@ const SKELETON = {
     <section class="glass card"><h2>${t('api_keys')}</h2><div class="scroll-x" id="keysBox"></div></section>
     <section class="glass card"><h2>${t('ai_per_project')}<span class="spacer"></span><button class="btn sm" id="aiProjRescan">${t('rescan')}</button></h2><div class="scroll-x" id="aiProjBox"></div></section>
     <section class="glass card"><h2>${t('call_log')}</h2><div class="scroll-x" id="recentBox"></div></section></div>`,
+  models: () => html`<div class="stack">
+    <section class="glass card" id="modelHero"></section>
+    <section class="glass card"><h2>${t('model_library')}<span class="spacer"></span><span class="seg" id="modelFilter"></span><button class="btn sm" id="modelRescan">${t('rescan')}</button></h2><div class="scroll-x" id="modelTable"></div></section></div>`,
   settings: () => html`<div class="stack">
+    <div class="grid g-2"><section class="glass card"><h2>${t('appearance')}</h2><div id="setLook"></div></section><section class="glass card"><h2>${t('connect')}</h2><div id="setConnect"></div></section></div>
     <div class="grid g-2"><section class="glass card"><h2>${t('assistant')}</h2><div id="setAi"></div></section><section class="glass card"><h2>${t('notifications')}</h2><div id="setNotify"></div></section></div>
-    <div class="grid g-2"><section class="glass card"><h2>${t('digest')}</h2><div id="setDigest"></div></section><section class="glass card"><h2>${t('ollama_proxy')}</h2><div id="setProxy"></div></section></div>
+    <div class="grid g-2"><section class="glass card"><h2>${t('digest')}</h2><div id="setDigest"></div></section><section class="glass card"><h2>${t('model_proxies')}</h2><div id="setProxy"></div></section></div>
     <section class="glass card"><h2>${t('machines')}</h2><div id="setPeers"></div></section>
     <section class="glass card"><h2>repofolio</h2><div id="setExport"></div></section></div>`,
   assistant: () => html`<section class="glass card"><h2>${t('assistant')}<span class="spacer"></span><span id="aiInfo" class="faint"></span></h2>
@@ -218,6 +233,7 @@ const UPDATE = {
   maint() { maint(); },
   assistant() {},
   ai() {},
+  models() { modelsView(); },
   settings() {},
 };
 
@@ -226,6 +242,7 @@ const BIND = {
   services() { svcToolbar(); },
   ai() { loadAi(); $('#aiProjRescan').onclick = async () => { await api('/api/ai/projects/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 15000); }; },
   settings() { loadSettings(); },
+  models() { loadModels(); $('#modelRescan').onclick = async () => { $('#modelRescan').disabled = true; toast(t('scanning')); const r = await api('/api/models/rescan', { method: 'POST' }); if (r.ok) S.models = r.data; $('#modelRescan').disabled = false; modelsView(); }; },
   gpu() {
     bindTableToggle();
     $('#enforceSw').onchange = async (e) => {
@@ -336,7 +353,7 @@ function history() {
     const c = seriesColor(id === '_other' ? '' : id); const a = id === '_other' ? 0.5 : 1;
     // glassy fill: stronger at the top edge, fading down; a crisp 1.5px edge carries the series colour
     return `<linearGradient id="hg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity="${0.62 * a}"/><stop offset="1" stop-color="${c}" stop-opacity="${0.22 * a}"/></linearGradient>`
-      + `<path d="M${top.join('L')}L${bot.join('L')}Z" fill="url(#hg${k})" stroke="rgba(4,8,18,.55)" stroke-width="1" stroke-linejoin="round"/>`
+      + `<path d="M${top.join('L')}L${bot.join('L')}Z" fill="url(#hg${k})" stroke="rgba(6,3,12,.55)" stroke-width="1" stroke-linejoin="round"/>`
       + `<path d="M${top.join('L')}" fill="none" stroke="${c}" stroke-opacity="${a}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }).join('');
   const totalLine = `<path class="total-line" d="M${h.map((p) => `${x(p.t).toFixed(1)},${y(p.used).toFixed(1)}`).join('L')}"/>`;
@@ -649,7 +666,9 @@ async function editService(id, preset) {
     <div class="grid2"><label class="fld"><span>${t('uses_gpu')}</span><span class="switch"><input type="checkbox" name="gpuOn" ${s.gpu ? raw('checked') : ''}><i></i></span></label>
       ${field(t('priority'), 'prio', s.gpu?.priority ?? 30, 'type="number" min="0" max="1000"')}${field(t('peak') + ' (MB)', 'peak', s.gpu?.peakMB ?? 2000, 'type="number" min="0"')}
       <label class="fld"><span>${t('preempt')}</span><select name="preempt">${['none', 'unload', 'ollama-unload', 'stop-service'].map((x) => html`<option value="${x}" ${x === (s.gpu?.preempt || 'none') ? raw('selected') : ''}>${t(`preempt_${x}`)}</option>`)}</select></label>
-      <label class="fld"><span>${t('unload_how')}</span><select name="unload"><option value="">–</option>${unloadPresets.map((p) => html`<option value="${p.id}" ${p.id === (typeof s.gpu?.unload === 'string' ? s.gpu.unload : s.gpu?.unload?.preset) ? raw('selected') : ''}>${p.label}</option>`)}</select></label></div>
+      <label class="fld"><span>${t('unload_how')}</span><select name="unload"><option value="">–</option>${unloadPresets.map((p) => html`<option value="${p.id}" ${p.id === (typeof s.gpu?.unload === 'string' ? s.gpu.unload : s.gpu?.unload?.preset) ? raw('selected') : ''}>${p.label}</option>`)}</select></label>
+      ${field(t('idle_unload_min'), 'idleMin', s.gpu?.idleUnloadMin ?? '', `type="number" min="1" max="1440" placeholder="${t('off')}"`)}</div>
+    <div class="faint small">${t('idle_unload_hint')}</div>
     <h4>${t('reliability')}</h4>
     <div class="grid2"><label class="fld"><span>${t('auto_restart')}</span><span class="switch"><input type="checkbox" name="rOn" ${s.restart?.onCrash ? raw('checked') : ''}><i></i></span></label>${field(t('max_per_hour'), 'rMax', s.restart?.maxPerHour ?? 3, 'type="number" min="1" max="20"')}
       <label class="fld wide"><span>${t('deploy_steps')}</span><textarea name="deploy" rows="2" placeholder="npm ci&#10;npm run build">${(s.deploy?.steps || []).map((x) => x.join(' ')).join('\n')}</textarea></label></div>
@@ -666,7 +685,7 @@ async function editService(id, preset) {
     if (type === 'command') { startup.argv = splitArgs(f.argv); if (f.scwd) startup.cwd = f.scwd; }
     const body = { ...s, id: f.id.trim(), name: f.name.trim() || f.id.trim(), ports: f.ports.split(/[,\s]+/).map(Number).filter(Boolean), project: f.project || undefined, log: f.log || undefined, url: f.url || undefined, optional: chk('optional'), startup,
       health: f.health ? { url: f.health } : undefined, match: f.project ? (s.match?.length ? s.match : [f.project]) : s.match,
-      gpu: chk('gpuOn') ? { priority: Number(f.prio), peakMB: Number(f.peak), preempt: f.preempt, ...(f.preempt === 'unload' && f.unload ? { unload: f.unload } : {}) } : undefined,
+      gpu: chk('gpuOn') ? { ...(s.gpu || {}), priority: Number(f.prio), peakMB: Number(f.peak), preempt: f.preempt, unload: f.preempt === 'unload' && f.unload ? f.unload : undefined, idleUnloadMin: Number(f.idleMin) >= 1 ? Number(f.idleMin) : undefined } : undefined,
       restart: chk('rOn') ? { onCrash: true, maxPerHour: Number(f.rMax) || 3 } : undefined,
       deploy: f.deploy.trim() ? { steps: f.deploy.trim().split(/\r?\n/).map(splitArgs).filter((x) => x.length) } : undefined };
     const r = await api(id ? `/api/services/${id}` : '/api/services', { method: id ? 'PUT' : 'POST', body });
@@ -786,6 +805,51 @@ function aiProjects() {
   set(el, rows.length ? html`<table><thead><tr><th>${t('project')}</th><th>${t('ai_used')}</th><th>${t('models_seen')}</th><th>${t('called_recently')}</th></tr></thead><tbody>${rows.map((p) => { const c = called(p.id, p.name); return html`<tr><td>${p.name}</td><td>${aiChips(p.providers)}</td><td class="small faint">${p.providers.flatMap((x) => x.models).slice(0, 5).join(', ')}</td><td class="small">${c ? html`${c.models.slice(0, 3).join(', ')} <span class="faint">· ${ago(c.last)}</span>` : html`<span class="faint">–</span>`}</td></tr>`; })}</tbody></table><div class="faint small mt">${t('no_ai_n', { n: none })}</div>` : html`<div class="faint">${t('scanning')}</div>`);
 }
 
+// ================= model library =================
+let modelSrc = 'all';
+const MSRC = ['ollama', 'hf', 'file'];
+const msrcColor = (k) => `var(--s${MSRC.indexOf(k) + 1})`;
+const msrcName = (k) => (k === 'file' ? t('model_files') : k === 'hf' ? 'Hugging Face' : 'Ollama');
+async function loadModels() { const r = await api('/api/models'); if (r.ok) S.models = r.data; modelsView(); }
+function modelsView() {
+  const m = S.models; if (!$('#modelHero')) return;
+  if (!m) return set($('#modelHero'), html`<div class="faint">${t('scanning')}</div>`);
+  const lastUse = (x) => Date.parse(x.lastCalledAt || x.modifiedAt || 0) || 0;
+  const loaded = m.items.filter((x) => x.loaded);
+  const stale = m.items.filter((x) => !x.loaded && Date.now() - lastUse(x) > 90 * 86400000);
+  const staleBytes = stale.reduce((a, x) => a + x.bytes, 0);
+  const srcs = MSRC.filter((k) => m.bySource?.[k]);
+  set($('#modelHero'), html`<h2>${t('models')}<span class="spacer"></span><span class="faint small">${t('scanned')} ${ago(m.at)}</span></h2>
+    <div class="stats4"><div><div class="k">${t('model_disk')}</div><div class="v num">${bytes(m.totalBytes)}</div></div>
+      <div><div class="k">${t('model_count')}</div><div class="v num">${m.items.length}</div></div>
+      <div><div class="k">${t('model_loaded')}</div><div class="v small">${loaded.length ? loaded.map((x) => html`<span class="chip">${x.name} · ${gb(x.vramMB)}</span>`) : html`<span class="faint">${t('none')}</span>`}</div></div>
+      <div><div class="k">${t('model_stale')}</div><div class="v num">${bytes(staleBytes)}<small>${t('model_stale_n', { n: stale.length })}</small></div></div></div>
+    <div class="segbar mt" role="img" aria-label="${t('model_disk')}">${srcs.map((k) => html`<i style="flex:${m.bySource[k].bytes};background:${msrcColor(k)}" title="${msrcName(k)}: ${bytes(m.bySource[k].bytes)}"></i>`)}</div>
+    <div class="legend">${srcs.map((k) => html`<span><i class="sw" style="background:${msrcColor(k)}"></i>${msrcName(k)} <b class="num">${bytes(m.bySource[k].bytes)}</b> <span class="faint">· ${m.bySource[k].count}</span></span>`)}</div>
+    ${m.sources?.ollama && !m.sources.ollama.ok ? html`<div class="faint small mt">Ollama: ${m.sources.ollama.error || '–'}</div>` : ''}`);
+  set($('#modelFilter'), ['all', ...srcs].map((k) => html`<button class="${k === modelSrc ? 'on' : ''}" data-msrc="${k}">${k === 'all' ? t('all') : msrcName(k)}</button>`));
+  $('#modelFilter').querySelectorAll('[data-msrc]').forEach((b) => { b.onclick = () => { modelSrc = b.dataset.msrc; modelsView(); }; });
+  const rows = m.items.filter((x) => modelSrc === 'all' || x.source === modelSrc);
+  const max = Math.max(1, ...rows.map((x) => x.bytes));
+  set($('#modelTable'), rows.length ? html`<table><thead><tr><th>${t('model')}</th><th>${t('source')}</th><th style="min-width:160px">${t('size')}</th><th class="r"></th><th>${t('status')}</th><th>${t('last_used')}</th><th></th></tr></thead><tbody>${rows.map((x) => html`<tr>
+      <td><div class="name ellipsis" style="max-width:320px" title="${x.name}">${x.name}</div><div class="faint small">${[x.params, x.quant, x.root, x.folder].filter(Boolean).join(' · ')}</div></td>
+      <td><span class="row"><i class="sw" style="background:${msrcColor(x.source)}"></i>${msrcName(x.source)}</span></td>
+      <td><div class="segbar thin" style="width:${Math.max(3, x.bytes / max * 100)}%"><i style="flex:1;background:${msrcColor(x.source)}"></i></div></td>
+      <td class="r num">${bytes(x.bytes)}</td>
+      <td>${x.loaded ? pill('good', `${t('model_in_vram')} ${gb(x.vramMB)}`) : Date.now() - lastUse(x) > 90 * 86400000 ? pill('idle', t('model_unused')) : ''}</td>
+      <td class="small">${x.lastCalledAt ? html`${t('called')} ${ago(x.lastCalledAt)}` : html`<span class="faint">${t('added')} ${ago(x.modifiedAt)}</span>`}</td>
+      <td class="r"><button class="btn sm danger" data-mdel="${x.id}" ${x.loaded ? raw('disabled') : ''} title="${x.loaded ? t('unload_first') : t('remove')}">${t('remove')}</button></td></tr>`)}</tbody></table>
+    <div class="faint small mt">${t('models_note')}</div>` : html`<div class="faint">${t('nothing')}</div>`);
+  $('#modelTable').querySelectorAll('[data-mdel]').forEach((b) => { b.onclick = async () => {
+    const x = m.items.find((i) => i.id === b.dataset.mdel); if (!x) return;
+    const ok = await dialog(html`<h3>${t('confirm_model_delete', { x: x.name })}</h3><p class="muted small">${t('model_delete_hint', { size: bytes(x.bytes), src: msrcName(x.source) })}</p>`, [{ label: t('cancel'), value: false }, { label: t('remove'), value: true, cls: 'danger' }]);
+    if (!ok) return;
+    const r = await api('/api/models/delete', { method: 'POST', body: { id: x.id } });
+    toast(r.ok ? `✓ ${r.data.message}` : `✕ ${r.data.message || r.data.error}`, 5000);
+    if (r.ok) loadModels();
+  }; });
+}
+
 // ================= settings view =================
 async function loadSettings() { const r = await api('/api/settings'); if (r.ok) S.settings = r.data; settingsView(); }
 const CH_FIELDS = { ntfy: ['url', 'topic', 'token'], telegram: ['botToken', 'chatId'], discord: ['url'], webhook: ['url'] };
@@ -828,10 +892,46 @@ function settingsView() {
   $('#pAdd').onclick = () => { peers.push({ name: '', url: '', token: '' }); settingsView(); };
   $('#pSave').onclick = () => saveSettings({ peers });
 
-  const px = s.proxy.ollama;
-  set($('#setProxy'), html`<form id="fPx" class="form"><div class="grid2"><label class="fld"><span>${t('enabled')}</span><span class="switch"><input type="checkbox" name="en" ${px.enabled ? raw('checked') : ''}><i></i></span></label><label class="fld"><span>${t('port')}</span><input type="number" name="port" value="${px.port}"></label></div>
-    <div class="faint small mt">${t('proxy_note', { port: px.port, up: px.upstream })}</div><pre class="code">OLLAMA_HOST=http://127.0.0.1:${px.port}</pre><div class="row"><span class="grow"></span><button class="btn primary sm">${t('save')}</button></div></form>`);
-  $('#fPx').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ proxy: { ollama: { enabled: el.en.checked, port: Number(el.port.value) } } }); };
+  const px = s.proxy.ollama; const ls = s.proxy.llamaswap || {};
+  set($('#setProxy'), html`<form id="fPx" class="form">
+    <h4>Ollama</h4><div class="grid2"><label class="fld"><span>${t('enabled')}</span><span class="switch"><input type="checkbox" name="en" ${px.enabled ? raw('checked') : ''}><i></i></span></label><label class="fld"><span>${t('port')}</span><input type="number" name="port" value="${px.port}"></label></div>
+    <div class="faint small mt">${t('proxy_note', { port: px.port, up: px.upstream })}</div><pre class="code">OLLAMA_HOST=http://127.0.0.1:${px.port}</pre>
+    <h4>llama-swap</h4><div class="grid2"><label class="fld"><span>${t('enabled')}</span><span class="switch"><input type="checkbox" name="lsEn" ${ls.enabled ? raw('checked') : ''}><i></i></span></label><label class="fld"><span>${t('port')}</span><input type="number" name="lsPort" value="${ls.port}"></label>
+      <label class="fld"><span>${t('upstream')}</span><input name="lsUp" value="${ls.upstream || ''}"></label><label class="fld"><span>${t('default_mb')}</span><input type="number" name="lsMb" value="${ls.defaultMB || 6000}"></label></div>
+    <div class="faint small mt">${t('llamaswap_note', { port: ls.port, up: ls.upstream })}</div><pre class="code">OPENAI_BASE_URL=http://127.0.0.1:${ls.port}/v1</pre>
+    <div class="row"><span class="grow"></span><button class="btn primary sm">${t('save')}</button></div></form>`);
+  $('#fPx').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ proxy: { ollama: { enabled: el.en.checked, port: Number(el.port.value) }, llamaswap: { enabled: el.lsEn.checked, port: Number(el.lsPort.value), upstream: el.lsUp.value.trim(), defaultMB: Number(el.lsMb.value) } } }); };
+
+  const cur = document.documentElement.dataset.theme;
+  set($('#setLook'), html`<div class="form"><div class="theme-pick">${Object.keys(THEMES).map((th) => html`<button type="button" class="theme-sw ${th === cur ? 'on' : ''}" data-theme-pick="${th}"><i class="prev ${th}"></i><span>${t(`theme_${th}`)}</span></button>`)}</div>
+    <div class="faint small">${t('theme_note')}</div></div>`);
+  $('#setLook').querySelectorAll('[data-theme-pick]').forEach((b) => { b.onclick = async () => { const th = applyTheme(b.dataset.themePick); localStorage.setItem('ld-theme', th); await api('/api/settings', { method: 'POST', body: { ui: { theme: th } } }); settingsView(); }; });
+
+  const base = `${location.origin}`; const key = s.read?.token || '';
+  const wurl = `${base}/widget?key=${key}`; const jurl = `${base}/api/widget?key=${key}`;
+  set($('#setConnect'), html`<div class="form small">
+    <div class="muted">${t('connect_note')}</div>
+    <label class="fld"><span>${t('read_token')}</span><span class="row"><input id="rtok" type="password" value="${key}" readonly class="grow" aria-label="${t('read_token')}"><button type="button" class="btn sm" id="rtokShow">${t('show')}</button></span></label>
+    <div><b>${t('phone_widget')}</b> · <a href="${wurl}" target="_blank" rel="noopener">/widget ↗</a></div>
+    <details><summary>Homepage (customapi)</summary><pre class="code">- LocalDeck:
+    href: ${base}
+    widget:
+      type: customapi
+      url: ${base}/api/widget?key=&lt;read token&gt;
+      mappings:
+        - { field: vram, label: VRAM }
+        - { field: services, label: ${t('services')} }
+        - { field: alerts, label: ${t('alerts')} }</pre></details>
+    <details><summary>Homarr / iframe</summary><pre class="code">${base}/widget?key=&lt;read token&gt;&amp;bg=1</pre></details>
+    <details><summary>Prometheus / Grafana</summary><pre class="code">- job_name: localdeck
+  metrics_path: /metrics
+  authorization: { credentials: &lt;read token&gt; }
+  static_configs: [{ targets: ['${location.host}'] }]</pre></details>
+    <details><summary>Uptime Kuma</summary><pre class="code">${t('kuma_note')}
+${base}/api/widget?key=&lt;read token&gt;
+json query: status   ==   ok</pre></details>
+    <details><summary>${t('tray')}</summary><pre class="code">node bin/localdeck.js tray</pre><div class="faint">${t('tray_note')}</div></details></div>`);
+  $('#rtokShow').onclick = () => { const i = $('#rtok'); i.type = i.type === 'password' ? 'text' : 'password'; };
 
   set($('#setExport'), html`<div class="small muted">${t('export_note')}</div><div class="row mt"><a class="btn sm" href="/api/export/localdeck.json" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">localdeck.json ↗</a><code class="small faint">localdeck export --out localdeck.json</code></div>`);
 }

@@ -13,8 +13,11 @@ LocalDeck watches all of it:
 
 - **VRAM by priority.** Each service gets a priority, a peak and a way to make room: unload its models, stop it, or never touch it.
   When something important needs memory, the scheduler unloads Ollama first, then lower-priority work. Afterwards it puts them back.
-- **Unload, not kill.** Built-in presets free VRAM without stopping the app: ComfyUI, Stable Diffusion WebUI (A1111/Forge), text-generation-webui, vLLM (sleep mode), LM Studio and Ollama.
-- **An Ollama proxy that asks first.** Point an app at port 11435 instead of 11434. Before a model loads, the proxy asks the scheduler for VRAM. While the GPU is reserved it waits or answers 503.
+- **Unload, not kill.** Built-in presets free VRAM without stopping the app: ComfyUI, Stable Diffusion WebUI (A1111/Forge), text-generation-webui, vLLM (sleep mode), LM Studio, llama-swap and Ollama.
+- **Waits for the job to finish.** A ComfyUI or SD WebUI with images in its queue is not unloaded mid-render; the scheduler waits (up to 5 minutes) and a lease answers "wait" meanwhile.
+- **Idle unloading.** "Free ComfyUI's VRAM after 20 minutes of nobody using it": the program keeps running, its models go.
+- **Model proxies that ask first.** Point an app at port 11435 instead of Ollama's 11434, or at 8091 instead of llama-swap / llama.cpp's 8080. Before a model loads, the proxy asks the scheduler for VRAM. While the GPU is reserved it waits or answers 503.
+- **Model library.** Every model on disk in one list: Ollama, the Hugging Face cache, ComfyUI / SD WebUI model folders, LM Studio. Size, whether it is in VRAM, when something last called it, and a delete button for the 60 GB you haven't touched since spring.
 - **Reserved time windows.** "Lectures Mon/Wed 09:00–12:00": memory is cleared 10 minutes early. Type it as a sentence ("weekdays 9-11am transcriber") and it becomes a window.
 - **Which AI each project uses.** Found from its SDKs, env var names, model ids and imports, next to the models it actually called recently.
 - **An AI call log.** Calls that pass through LocalDeck (the assistant, the Ollama proxy, apps that report in): which program, which model, whether it worked. No prompts or answers are kept.
@@ -30,32 +33,38 @@ LocalDeck watches all of it:
 - **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
-- **Phone-friendly.** Liquid-glass UI, English and 繁體中文, a bottom nav on mobile. Reach it over your tailnet; it is never public.
+- **Phone-friendly.** Liquid-glass UI in violet or graphite, English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
+- **Plays well with the rest of your homelab.** `/metrics` for Prometheus and Grafana, a JSON endpoint and an embeddable status card for Homepage, Homarr, Uptime Kuma and phone widgets, all behind a separate read-only token. On Windows, a tray icon shows VRAM next to the clock.
 - **Ask it.** A built-in assistant (Claude, any OpenAI-compatible API, or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button.
 - **MCP server.** `localdeck mcp` gives Claude Code, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram`.
 - **Alerts** to ntfy, Telegram, Discord or any webhook.
 
 No database and no build step. One dependency, optional (the Anthropic SDK for the assistant). Node 20+. Windows, Linux and macOS; NVIDIA, AMD (ROCm) and Apple silicon.
 
-| AI & API | Services | Phone |
-|---|---|---|
-| ![AI & API](docs/screenshots/ai.jpg) | ![Services](docs/screenshots/services.jpg) | ![Mobile](docs/screenshots/mobile.jpg) |
+| AI & API | Model library | Services | Phone |
+|---|---|---|---|
+| ![AI & API](docs/screenshots/ai.jpg) | ![Model library](docs/screenshots/models.jpg) | ![Services](docs/screenshots/services.jpg) | ![Mobile](docs/screenshots/mobile.jpg) |
 
 ## Try it in 10 seconds
 
 ```bash
-node bin/localdeck.js demo
+npx github:mintguesss/localdeck demo
 ```
 
-Demo mode serves the whole dashboard with made-up data on http://127.0.0.1:8899. It does not read or touch your machine.
+or, from a clone, `node bin/localdeck.js demo`. Demo mode serves the whole dashboard with made-up data on http://127.0.0.1:8899. It does not read or touch your machine.
 
 ## Quick start
 
 ```bash
-git clone https://github.com/<you>/localdeck && cd localdeck
+npx github:mintguesss/localdeck serve    # first run writes ~/.localdeck/config.json and prints your login token
+```
+
+Open http://127.0.0.1:8800, log in, then **Services → Discover**. To keep it around, clone it instead:
+
+```bash
+git clone https://github.com/mintguesss/localdeck && cd localdeck
 npm install                     # optional: only the assistant's Claude provider uses it
-node bin/localdeck.js init      # writes config.local.json and prints your login token
-node bin/localdeck.js serve     # http://127.0.0.1:8800, then Services → Discover
+node bin/localdeck.js serve     # same first run; a config.local.json in this folder wins if you make one
 ```
 
 To run it at login:
@@ -65,7 +74,16 @@ To run it at login:
 
 Add `-Tailscale` / `--tailscale` to publish it to your tailnet only (`tailscale serve`, never Funnel).
 
-Other commands: `check` (one pass printed as text), `token`, `mcp`, `export --out localdeck.json`, `version`.
+Other commands: `check` (one pass printed as text), `token` (`--read` for the read-only one), `tray` (Windows), `mcp`, `export --out localdeck.json`, `version`.
+
+### Docker (Linux)
+
+```bash
+docker compose up -d && docker compose logs localdeck   # the login token is in the log
+```
+
+[`docker-compose.yml`](docker-compose.yml) uses the host's network and process list (so it can see which program holds which VRAM) and the NVIDIA runtime. Without a GPU, delete the `deploy` block.
+Images are published to `ghcr.io/mintguesss/localdeck` for each release. `LOCALDECK_HOST`, `LOCALDECK_PORT`, `LOCALDECK_TOKEN`, `LOCALDECK_READ_TOKEN` and `LOCALDECK_CONFIG` override the config.
 
 ## Describing a service
 
@@ -92,6 +110,8 @@ Most services can be added from **Services → Discover** or **Add service**. Th
 | `gpu.priority` | higher wins; a service is only ever preempted for something strictly higher |
 | `gpu.preempt` | `ollama-unload`, `unload` (with `gpu.unload`), `stop-service`, or `none` (never touched) |
 | `gpu.unload` | a preset (`comfyui`, `sd-webui`, `textgen-webui`, `vllm`, `lmstudio`, `ollama`) or `{ "http": { "method", "path", "body" } }` or `{ "argv": [...] }` |
+| `gpu.idleUnloadMin` | free its VRAM after this many minutes of no activity (`gpu.idleAction`: `unload`, the default, or `stop`) |
+| `gpu.busy` | how to ask it whether a job is running, for programs without a preset: `{ "endpoint": "/status", "path": "jobs", "nonEmpty": true }` |
 | `gpu.activeProbe` | JSON path on the health response that means "busy now", e.g. `{ "path": "active_sessions", "nonEmpty": true }` |
 | `restart.onCrash` | restart it when it goes down without you stopping it (`maxPerHour`, `delaySec`) |
 | `deploy.steps` | commands run in the project folder after `git pull --ff-only`, then a restart |
@@ -132,7 +152,7 @@ with vram(6000, client="finetune"):
 Programs on the same machine need no token. Everything else does.
 Clients: [`clients/python/localdeck_gpu.py`](clients/python/localdeck_gpu.py) and [`clients/node/localdeck-gpu.js`](clients/node/localdeck-gpu.js). Both have no dependencies, and both fail open if LocalDeck is not running.
 
-## Ollama proxy
+## Model proxies (Ollama, llama-swap, llama.cpp)
 
 ```json
 "proxy": { "ollama": { "enabled": true, "port": 11435, "upstream": "http://127.0.0.1:11434", "waitSec": 120 } }
@@ -140,6 +160,32 @@ Clients: [`clients/python/localdeck_gpu.py`](clients/python/localdeck_gpu.py) an
 
 Set an app's `OLLAMA_HOST` to `http://127.0.0.1:11435`. Requests that load a model (`/api/generate`, `/api/chat`, `/api/embed`, `/v1/chat/completions` and similar) take a VRAM lease sized from the model file first.
 Everything else is forwarded untouched. Send `X-LocalDeck-Project: name` to label the call with a project.
+
+For [llama-swap](https://github.com/mostlygeek/llama-swap) (which wraps llama.cpp's `llama-server` and others):
+
+```json
+"proxy": { "llamaswap": { "enabled": true, "port": 8091, "upstream": "http://127.0.0.1:8080", "models": { "qwen3-32b": 22000 }, "defaultMB": 6000 } }
+```
+
+Point OpenAI-compatible clients at `http://127.0.0.1:8091/v1`. A request for a model that isn't loaded takes a lease first, sized from `models` (or `defaultMB`). To let the scheduler free llama-swap's VRAM, give its service `"gpu": { "preempt": "unload", "unload": "llama-swap" }`.
+
+## Model library
+
+The **Models** page lists what is on disk: Ollama models (from its API), the Hugging Face cache (`HF_HOME` or `~/.cache/huggingface/hub`), weight files (`.safetensors`, `.gguf`, `.ckpt` and similar, over 50 MB) in the `models` folder of each ComfyUI or SD WebUI service, LM Studio's folder, and any `models.dirs` you add.
+It is rescanned every 12 hours. Delete only removes something this scan listed, inside those folders; an Ollama model that is loaded must be unloaded first.
+
+## Homepage, Homarr, Grafana, Uptime Kuma and phones
+
+These use the **read-only token** (`localdeck token --read`, or Settings → Other tools). It can read status and nothing else.
+
+| | |
+|---|---|
+| Prometheus | `scrape_configs: [{ job_name: localdeck, bearer_token: <read token>, static_configs: [{ targets: ['127.0.0.1:8800'] }] }]`. Metrics include `localdeck_gpu_memory_used_bytes`, `localdeck_service_up`, `localdeck_service_vram_bytes`, `localdeck_service_uptime_ratio`, `localdeck_alerts` |
+| Homepage | a `customapi` widget on `http://host:8800/api/widget?key=<read token>` with mappings `vram`, `services`, `alerts` |
+| Homarr, Dashy, anything with an iframe | `http://host:8800/widget?key=<read token>` (a compact status card; `&bg=1` for a background, `&lang=zh-TW`) |
+| Uptime Kuma | HTTP(s) - Json Query on `/api/widget?key=…`, expression `status`, expected value `ok` |
+| Phones | open `/widget?key=…` and add it to the home screen, or point a widget app (Scriptable on iOS, KWGT or HTTP Shortcuts on Android) at `/api/widget` |
+| Windows tray | `node bin/localdeck.js tray`. To start it at logon: `scripts\tray-windows.ps1 -Install` |
 
 ## AI call log
 

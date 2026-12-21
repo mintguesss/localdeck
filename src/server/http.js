@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { saveConfig } from '../config.js';
 import { validate } from '../config.js';
 import { extraRoutes } from './routes-extra.js';
+import { widgetData, metricsText } from './widgets.js';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -32,6 +33,17 @@ export function isAuthed(req, token) {
   if (h.startsWith('Bearer ') && safeEqual(h.slice(7), token)) return true;
   const c = cookies(req).ld_session;
   return Boolean(c) && safeEqual(c, sessionValue(token));
+}
+
+// Read-only access (/metrics, /api/widget): the login token, or the read token
+// as a bearer token or ?key=, so dashboards and phone widgets can use a URL.
+export function isReadAuthed(req, url, config) {
+  if (config.demo || isAuthed(req, config.auth.token)) return true;
+  const rt = config.auth.readToken; if (!rt) return false;
+  const h = req.headers.authorization || '';
+  if (h.startsWith('Bearer ') && safeEqual(h.slice(7), rt)) return true;
+  const k = url.searchParams.get('key');
+  return Boolean(k) && safeEqual(k, rt);
 }
 
 // Direct loopback only: tailscale serve also connects from 127.0.0.1, but it
@@ -81,6 +93,11 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
     try {
+      if (p === '/metrics' || p === '/api/widget') {
+        if (!isReadAuthed(req, url, config)) return send(res, 401, { error: 'read token required: ?key=<readToken> or Authorization: Bearer' });
+        if (p === '/metrics') { res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' }); return res.end(metricsText(hub)); }
+        return send(res, 200, widgetData(hub), { 'access-control-allow-origin': '*' });
+      }
       if (!p.startsWith('/api/')) return serveStatic(p, res);
       if (p === '/api/health') return send(res, 200, { ok: true, name: 'localdeck', tick: hub.state.tick, demo: Boolean(config.demo) });
 
@@ -185,12 +202,14 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   });
 
   function serveStatic(p, res) {
-    let file = p === '/' ? '/index.html' : p;
+    let file = p === '/' ? '/index.html' : p === '/widget' ? '/widget.html' : p;
     file = path.normalize(path.join(WEB, decodeURIComponent(file)));
     if (!file.startsWith(WEB + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(WEB, 'index.html');
+    // The status widget may be framed by another dashboard (Homarr, Homepage iframe); nothing else may.
+    const frame = path.basename(file) === 'widget.html' ? '*' : "'none'";
     res.writeHead(200, {
       'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache',
-      'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+      'content-security-policy': `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors ${frame}`,
     });
     fs.createReadStream(file).pipe(res);
   }

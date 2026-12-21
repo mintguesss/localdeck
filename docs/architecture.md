@@ -81,3 +81,24 @@ The pure functions `plan()` and `decideLease()` are covered by `test/scheduler.t
 - **Platform**: `src/platform/<os>.js` providing the snapshot shape that `resolveStatus` reads (`processes`, `listen`, `gpuProcesses`, `tasks`, `disks`, `startup`).
 - **Unload preset**: an entry in `PRESETS` in `src/gpu/unload.js` (an HTTP call or an argv).
 - **AI provider for keys**: an entry in `PROVIDERS` in `src/ai/keys.js` with its env name and a cheap test request.
+
+## 0.3 additions
+
+**Busy-aware unloading.** Before `unload` or `stop-service`, the scheduler asks the program whether it has work in flight (`isBusy` in `src/gpu/unload.js`):
+ComfyUI's `/queue`, SD WebUI's `/sdapi/v1/progress`, or a `gpu.busy` spec. A busy target is deferred, logged once as `deferred`, and retried each tick without a cooldown.
+After `gpu.busyMaxWaitSec` (300) it is unloaded anyway. A lease that would need a busy target answers `wait` instead of granting.
+
+**Idle unloading.** `GpuScheduler.idleCheck` tracks, per service with `gpu.idleUnloadMin`, when it last looked active.
+Active means any of: not running, VRAM at or below its idle size, GPU utilization at or above `gpu.idleUtilPct`, being a demand or holding a lease, VRAM moving by more than 256 MB, or reporting busy.
+Past the limit it runs the service's unload (or `stop-service` with `idleAction: "stop"`) once; stopped-for-idle services are not restored automatically.
+
+**Model proxies.** `src/gpu/proxy.js` has one proxy with two backends. `ollama` sizes a model from `/api/tags` and knows what is loaded from `/api/ps`.
+`llamaswap` takes sizes from `proxy.llamaswap.models` (or `defaultMB`) and reads `/running`. Both take a lease before forwarding a request that would load a model.
+
+**Model library.** `src/models.js` scans Ollama (`/api/tags`, `/api/ps`), the Hugging Face hub cache (`models--org--name`, sized from `blobs`), and weight files of 50 MB or more under each ComfyUI/SD WebUI service's `models` folder, LM Studio's folders and `models.dirs`.
+The result is cached in `.state/models.json` and refreshed every `models.scanHours`. `deleteModel` only accepts an id from the last scan, refuses a loaded Ollama model, and refuses any path outside the scanned roots.
+
+**Read-only access.** `auth.readToken` (generated on first start) opens exactly two routes: `/api/widget` (flat JSON for dashboards and phones, CORS `*`) and `/metrics` (Prometheus text).
+It is accepted as `Authorization: Bearer` or `?key=`. Every other route still needs the login token. `/widget` is the only page that may be framed (`frame-ancestors *`).
+
+**Containers.** `applyEnv` maps `LOCALDECK_HOST`, `LOCALDECK_PORT`, `LOCALDECK_TOKEN`, `LOCALDECK_READ_TOKEN` and `LOCALDECK_STATE_DIR` onto the config. `serve` with no config anywhere writes one (`~/.localdeck/config.json` or `LOCALDECK_CONFIG`).

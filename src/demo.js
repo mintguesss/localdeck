@@ -18,12 +18,12 @@ export function demoConfig(stateDir) {
   const hh = (d) => `${String(d.getHours()).padStart(2, '0')}:00`;
   const start = new Date(now.getTime() - 50 * 60000); const end = new Date(now.getTime() + 70 * 60000);
   return merge(DEFAULTS, {
-    demo: true, stateDir, auth: { token: newToken() },
+    demo: true, stateDir, auth: { token: newToken(), readToken: newToken() },
     ui: { lang: 'auto', title: 'LocalDeck demo' },
     tickSeconds: 4,
     services: [
       { id: 'transcriber', name: 'Lecture transcriber', ports: [8000], startup: { type: 'scheduled-task', task: 'Transcriber' }, gpu: { priority: 100, peakMB: 7800, preempt: 'none' }, restart: { onCrash: true, maxPerHour: 3 }, deploy: { steps: [['npm', 'ci']] }, log: 'demo' },
-      { id: 'comfyui', name: 'ComfyUI', ports: [8188], startup: { type: 'startup-folder', file: 'ComfyUI.lnk' }, gpu: { priority: 50, peakMB: 9000, preempt: 'unload', unload: 'comfyui' }, url: 'http://127.0.0.1:8188', log: 'demo' },
+      { id: 'comfyui', name: 'ComfyUI', ports: [8188], startup: { type: 'startup-folder', file: 'ComfyUI.lnk' }, gpu: { priority: 50, peakMB: 9000, preempt: 'unload', unload: 'comfyui', idleUnloadMin: 20 }, url: 'http://127.0.0.1:8188', log: 'demo' },
       { id: 'ollama', name: 'Ollama', ports: [11434], startup: { type: 'startup-folder', file: 'Ollama.lnk' }, gpu: { priority: 10, peakMB: 9500, preempt: 'ollama-unload' } },
       { id: 'webapp', name: 'Side-project web app', ports: [3000], startup: { type: 'pm2', name: 'webapp' }, restart: { onCrash: true }, deploy: {}, log: 'demo' },
       { id: 'notes-api', name: 'Notes API', ports: [8790], startup: { type: 'docker', container: 'notes-api' } },
@@ -45,6 +45,15 @@ export class DemoHub extends Hub {
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
     this.sim = { up: { transcriber: true, comfyui: true, ollama: true, webapp: true, 'notes-api': true, backup: false, localdeck: true }, comfyBusyUntil: 0, ollamaModel: 'qwen3:8b' };
+    // the scheduler acts on the simulation only, never on this machine's real programs
+    const sim = this.sim;
+    this.scheduler.exec = {
+      unloadOllama: async () => { sim.ollamaModel = null; return { ok: true, message: 'unloaded (demo)' }; },
+      stopService: async (svc) => { sim.up[svc.id] = false; return { ok: true, message: 'stopped (demo)' }; },
+      startService: async (svc) => { sim.up[svc.id] = true; return { ok: true, message: 'started (demo)' }; },
+      unload: async () => ({ ok: true, message: 'POST /free: 200 (demo)' }),
+      isBusy: async (svc) => (svc.id === 'comfyui' ? sim.comfyBusy : null),
+    };
     this.seed();
   }
 
@@ -114,6 +123,7 @@ export class DemoHub extends Hub {
     const n = ++this.state.tick; const now = new Date(); const s = this.sim;
     const r = rng(n * 7919);
     const comfyBusy = Date.now() < s.comfyBusyUntil || n % 40 < 8;
+    s.comfyBusy = comfyBusy;
     const vram = {
       transcriber: s.up.transcriber ? 6000 + Math.round(350 * Math.sin(n / 6)) : 0,
       comfyui: s.up.comfyui ? (comfyBusy ? 6400 : 2300) + Math.round(r() * 150) : 0,
@@ -162,6 +172,36 @@ export class DemoHub extends Hub {
     return { ok: true, message: `${action} (demo: nothing real was touched)` };
   }
 
+  async refreshModels() {
+    const GB = 1e9; const now = Date.now(); const ago = (d) => new Date(now - d * 86400000).toISOString();
+    const call = (m) => this.calls.calls.find((c) => c.model === m)?.at || null;
+    const items = [
+      { id: 'ollama:qwen3:8b', source: 'ollama', name: 'qwen3:8b', bytes: 5.2 * GB, modifiedAt: ago(20), family: 'qwen3', params: '8.2B', quant: 'Q4_K_M', loaded: Boolean(this.sim.ollamaModel), vramMB: this.sim.ollamaModel ? 5200 : 0 },
+      { id: 'ollama:llama3.3:70b', source: 'ollama', name: 'llama3.3:70b', bytes: 42.5 * GB, modifiedAt: ago(96), family: 'llama', params: '70.6B', quant: 'Q4_K_M', loaded: false, vramMB: 0 },
+      { id: 'ollama:nomic-embed-text', source: 'ollama', name: 'nomic-embed-text', bytes: 0.27 * GB, modifiedAt: ago(40), family: 'nomic-bert', params: '137M', quant: 'F16', loaded: false, vramMB: 0 },
+      { id: 'ollama:gemma3:12b', source: 'ollama', name: 'gemma3:12b', bytes: 8.1 * GB, modifiedAt: ago(150), family: 'gemma3', params: '12.2B', quant: 'Q4_K_M', loaded: false, vramMB: 0 },
+      { id: 'hf:models--openai--whisper-large-v3', source: 'hf', name: 'openai/whisper-large-v3', bytes: 2.9 * GB, modifiedAt: ago(60) },
+      { id: 'hf:models--BAAI--bge-m3', source: 'hf', name: 'BAAI/bge-m3', bytes: 2.2 * GB, modifiedAt: ago(210) },
+      { id: 'file:flux1-dev-fp8.safetensors', source: 'file', name: 'flux1-dev-fp8.safetensors', folder: 'checkpoints', root: 'ComfyUI', bytes: 16.1 * GB, modifiedAt: ago(33) },
+      { id: 'file:sdxl_base_1.0.safetensors', source: 'file', name: 'sd_xl_base_1.0.safetensors', folder: 'checkpoints', root: 'ComfyUI', bytes: 6.5 * GB, modifiedAt: ago(300) },
+      { id: 'file:ae.safetensors', source: 'file', name: 'ae.safetensors', folder: 'vae', root: 'ComfyUI', bytes: 0.31 * GB, modifiedAt: ago(33) },
+      { id: 'file:t5xxl_fp8_e4m3fn.safetensors', source: 'file', name: 't5xxl_fp8_e4m3fn.safetensors', folder: 'clip', root: 'ComfyUI', bytes: 4.6 * GB, modifiedAt: ago(33) },
+      { id: 'file:pixel-art-xl.safetensors', source: 'file', name: 'pixel-art-xl.safetensors', folder: 'loras', root: 'ComfyUI', bytes: 0.16 * GB, modifiedAt: ago(180) },
+      { id: 'file:Qwen3-14B-Q4_K_M.gguf', source: 'file', name: 'Qwen3-14B-Q4_K_M.gguf', folder: 'lmstudio-community', root: 'LM Studio', bytes: 8.4 * GB, modifiedAt: ago(75) },
+    ].map((m) => ({ ...m, bytes: Math.round(m.bytes), lastCalledAt: call(m.name) })).filter((m) => !(this.deletedModels || new Set()).has(m.id)).sort((a, b) => b.bytes - a.bytes);
+    const bySource = {}; for (const m of items) { const b = bySource[m.source] ||= { count: 0, bytes: 0 }; b.count++; b.bytes += m.bytes; }
+    this.models = { at: new Date().toISOString(), items, bySource, totalBytes: items.reduce((a, m) => a + m.bytes, 0), sources: { ollama: { ok: true, url: 'http://127.0.0.1:11434' }, hf: { dir: '~/.cache/huggingface/hub' }, roots: [{ dir: 'D:\\projects\\ComfyUI\\models', label: 'ComfyUI' }, { dir: '~/.lmstudio/models', label: 'LM Studio' }] } };
+    return this.models;
+  }
+
+  async deleteModel(id) {
+    const m = this.models?.items.find((x) => x.id === id); if (!m) return { ok: false, message: 'not in the last scan; rescan first' };
+    if (m.loaded) return { ok: false, message: `${m.name} is loaded; unload it first` };
+    (this.deletedModels ||= new Set()).add(id); await this.refreshModels();
+    this.audit({ actor: 'ui', action: 'model-delete', model: m.name, ok: true, message: 'demo' });
+    return { ok: true, message: `deleted ${m.name} (demo: nothing real was touched)`, freed: m.bytes };
+  }
+
   demoDiscover() {
     return [
       { source: 'port', reason: 'listening on 7860 from stable-diffusion-webui', service: { id: 'sd-webui', name: 'stable-diffusion-webui', ports: [7860], project: path.join(DEMO_ROOT, 'stable-diffusion-webui'), startup: { type: 'startup-folder', file: 'webui.lnk' }, gpu: { priority: 30, peakMB: 6500, preempt: 'unload', unload: 'sd-webui' }, health: { url: 'http://127.0.0.1:7860/' } } },
@@ -187,17 +227,17 @@ export class DemoHub extends Hub {
   audit(entry) { (this.auditLog ||= []).unshift({ at: new Date().toISOString(), ...entry }); this.auditLog.length = Math.min(this.auditLog.length, 150); super.audit(entry); }
 }
 
-export async function runDemo({ port = 8899 } = {}) {
+export async function runDemo({ port = 8899, host = '127.0.0.1' } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdeck-demo-'));
   const config = demoConfig(stateDir);
-  config.server = { host: '127.0.0.1', port };
+  config.server = { host, port };
   config.services.find((s) => s.self).ports = [port];
   const hub = new DemoHub(config);
   hub.assistant = null;
   const server = createServer({ hub, config });
   await hub.start();
   hub.stop = ((orig) => () => { orig.call(hub); fs.rmSync(stateDir, { recursive: true, force: true }); })(hub.stop);
-  server.listen(port, '127.0.0.1', () => console.log(`LocalDeck demo on http://127.0.0.1:${port}  (made-up data; nothing on this machine is touched)`));
+  server.listen(port, host, () => console.log(`LocalDeck demo on http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}  (made-up data; nothing on this machine is touched)`));
   const bye = () => { hub.stop(); server.close(); process.exit(0); };
   process.on('SIGINT', bye); process.on('SIGTERM', bye);
   return { hub, server };

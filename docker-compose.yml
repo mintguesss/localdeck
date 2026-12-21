@@ -1,0 +1,26 @@
+# docker compose up -d   then   docker compose logs localdeck   for the login token.
+# Linux hosts. Remove the deploy block if there is no NVIDIA GPU (or no NVIDIA Container Toolkit).
+services:
+  localdeck:
+    image: ghcr.io/mintguesss/localdeck:latest
+    build: .
+    container_name: localdeck
+    restart: unless-stopped
+    network_mode: host        # see the host's listening ports; dashboard on :8800
+    pid: host                 # see the host's processes (which service holds which VRAM)
+    environment:
+      LOCALDECK_PORT: "8800"
+      # LOCALDECK_TOKEN: change-me     # otherwise one is generated into /data/config.json
+    volumes:
+      - localdeck:/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # optional: Docker containers as services
+      # - /home/you/projects:/projects:ro              # optional: projects and model folders to scan
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+volumes:
+  localdeck:

@@ -133,3 +133,33 @@ Object.assign(STRINGS.en, {
   calls_note: 'The call log only covers calls that pass through LocalDeck (the assistant, the Ollama proxy, apps that report in): which program, which model, and whether it worked. No content is kept.',
   call_ok: 'OK', call_log: 'Call log', calls_none: 'No calls through LocalDeck yet', duration: 'Time', called_recently: 'Called recently',
 });
+
+// 0.3: themes, model library, read-only connections, llama-swap, idle unloading
+Object.assign(STRINGS['zh-TW'], {
+  models: '模型', model_library: '模型庫', appearance: '外觀', connect: '連到其他工具與手機', model_proxies: '模型顯存代理',
+  idle_unload_min: '閒置幾分鐘後釋放顯存', off: '關閉', idle_unload_hint: '沒人用（顯存沒變化、GPU 幾乎沒在算）超過這個時間，就用上面的方式釋放顯存；程式本身不會關。正在出圖的 ComfyUI 不會被打斷。',
+  upstream: '上游位址', default_mb: '預設模型大小（MB）',
+  llamaswap_note: '程式改連 {port} 埠（OpenAI 相容 API）。llama-swap 換模型之前會先向排程器要顯存，顯卡被保留時會等待或回 503。上游是 {up}。改完要重新啟動 LocalDeck。',
+  theme_violet: '紫羅蘭', theme_graphite: '石墨', theme_note: '每台裝置各自記住，也會存成預設值。',
+  connect_note: '唯讀 token 只能看狀態（顯存、服務、警報），不能操作。給 Homepage、Homarr、Prometheus、Uptime Kuma、系統匣圖示和手機小工具用。',
+  read_token: '唯讀 token', show: '顯示', phone_widget: '手機或其他儀表板用的狀態卡', kuma_note: '監控類型選 HTTP(s) - Json Query：',
+  tray: 'Windows 系統匣圖示', tray_note: '在時鐘旁顯示顯存和服務狀態，服務掛掉時跳出通知。',
+  scanned: '掃描於', model_disk: '佔用空間', model_count: '模型數', model_loaded: '目前載入', model_stale: '90 天沒用到', model_stale_n: ' · {n} 個',
+  model_files: '模型檔', all: '全部', last_used: '最近使用', model_in_vram: '在顯存', model_unused: '久未使用', called: '呼叫於', added: '加入於',
+  unload_first: '先卸載才能刪除', models_note: '「最近使用」來自經過 LocalDeck 的呼叫紀錄；沒有紀錄的顯示檔案時間。刪除只會動到這次掃描列出的項目。',
+  confirm_model_delete: '刪除 {x}？', model_delete_hint: '會釋放 {size}。來源：{src}。刪除後無法復原，需要時得重新下載。',
+});
+Object.assign(STRINGS.en, {
+  models: 'Models', model_library: 'Model library', appearance: 'Appearance', connect: 'Other tools and phones', model_proxies: 'Model VRAM proxies',
+  idle_unload_min: 'Free VRAM after idle (minutes)', off: 'Off', idle_unload_hint: 'When nothing uses it for this long (its VRAM doesn\'t move, the GPU is quiet), its memory is freed the way chosen above; the program keeps running. A ComfyUI that is rendering is left alone.',
+  upstream: 'Upstream', default_mb: 'Default model size (MB)',
+  llamaswap_note: 'Point programs at port {port} (OpenAI-compatible). Before llama-swap swaps in a model it asks the scheduler for VRAM, and waits or answers 503 while the GPU is taken. Upstream is {up}. Restart LocalDeck after changing this.',
+  theme_violet: 'Violet', theme_graphite: 'Graphite', theme_note: 'Each device remembers its own choice; it is also saved as the default.',
+  connect_note: 'The read-only token can see status (VRAM, services, alerts) and change nothing. Use it for Homepage, Homarr, Prometheus, Uptime Kuma, the tray icon and phone widgets.',
+  read_token: 'Read-only token', show: 'Show', phone_widget: 'Status card for phones and other dashboards', kuma_note: 'Monitor type HTTP(s) - Json Query:',
+  tray: 'Windows tray icon', tray_note: 'Shows VRAM and services next to the clock and pops up a notification when a service goes down.',
+  scanned: 'Scanned', model_disk: 'Disk used', model_count: 'Models', model_loaded: 'Loaded now', model_stale: 'Unused for 90 days', model_stale_n: ' · {n}',
+  model_files: 'Model files', all: 'All', last_used: 'Last used', model_in_vram: 'In VRAM', model_unused: 'Unused', called: 'Called', added: 'Added',
+  unload_first: 'Unload it before deleting', models_note: '"Last used" comes from calls that went through LocalDeck; without one, the file date is shown. Deleting only touches entries this scan listed.',
+  confirm_model_delete: 'Delete {x}?', model_delete_hint: 'Frees {size}. Source: {src}. This cannot be undone; you would have to download it again.',
+});

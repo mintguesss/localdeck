@@ -1,0 +1,10 @@
+node_modules
+.git
+.github
+.state
+config.local.json
+docs
+test
+*.log
+Dockerfile
+docker-compose.yml

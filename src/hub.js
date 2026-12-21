@@ -12,7 +12,8 @@ import { resolveStatus, startService, stopService, setAutostart } from './servic
 import { GpuScheduler } from './gpu/scheduler.js';
 import { activeWindows, inferWindows } from './gpu/schedule.js';
 import * as ollama from './gpu/ollama.js';
-import { unloadService } from './gpu/unload.js';
+import { unloadService, isBusy } from './gpu/unload.js';
+import { scanModels, deleteModel } from './models.js';
 import { evaluate, AlertBook } from './alerts.js';
 import { createNotifier } from './notify/index.js';
 import { readServersMd, checkExposure, registryDrift, suggestPort } from './rules.js';
@@ -47,6 +48,7 @@ export class Hub extends EventEmitter {
         stopService: (svc) => stopService(svc, this.snap),
         startService: (svc) => startService(svc),
         unload: (svc) => unloadService(svc, { unloadOllama: (x) => ollama.unloadAll(x.ollamaUrl) }),
+        isBusy: (svc) => isBusy(svc),
       },
     });
     this.tsExe = findTailscale(config.tailscale.exe);
@@ -58,6 +60,7 @@ export class Hub extends EventEmitter {
     this.userStopped = new Set();
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
+    this.models = this.loadJson('models.json', null);
     this.assistant = null; // set by the server once created
     this.worker = null;
   }
@@ -89,11 +92,13 @@ export class Hub extends EventEmitter {
     setTimeout(() => this.refreshRepofolio().catch(() => {}), 15000); this.repoTimer = setInterval(() => this.refreshRepofolio().catch(() => {}), 10 * 60000);
     this.peerTimer = setInterval(() => this.pollPeers().catch(() => {}), 15000); setTimeout(() => this.pollPeers().catch(() => {}), 3000);
     this.digestTimer = setInterval(() => this.maybeDigest().catch((e) => this.logger.warn(`digest: ${e.message}`)), 60000);
+    setTimeout(() => this.refreshModels().catch(() => {}), 45000);
+    this.modelTimer = setInterval(() => this.refreshModels().catch(() => {}), (this.config.models?.scanHours || 12) * 3600000);
   }
 
   stop() {
     this.stopped = true;
-    clearTimeout(this.timer); for (const t of ['slowTimer', 'sizeTimer', 'inferTimer', 'saveTimer', 'aiTimer', 'repoTimer', 'peerTimer', 'digestTimer']) clearInterval(this[t]);
+    clearTimeout(this.timer); for (const t of ['slowTimer', 'sizeTimer', 'inferTimer', 'saveTimer', 'aiTimer', 'repoTimer', 'peerTimer', 'digestTimer', 'modelTimer']) clearInterval(this[t]);
     try { this.calls.save(); this.saveJson('uptime.json', this.uptime); } catch { /* best effort */ }
     this.worker?.stop();
   }
@@ -360,6 +365,20 @@ export class Hub extends EventEmitter {
     const [title, ...rest] = dg.text.split('\n');
     await this.notify({ level: 'warn', key: 'digest', state: now.toDateString(), force: true, title, body: rest.join('\n') });
     return this.digest;
+  }
+
+  // ---- model library ----
+  async refreshModels() {
+    if (this.modelScan) return this.modelScan;
+    this.modelScan = scanModels({ config: this.config, calls: this.calls.calls }).then((m) => { this.models = m; this.saveJson('models.json', m); return m; }).finally(() => { this.modelScan = null; });
+    return this.modelScan;
+  }
+
+  async deleteModel(id, actor = 'ui') {
+    const r = await deleteModel(this.models, id, { config: this.config });
+    this.audit({ actor, action: 'model-delete', model: id.replace(/^[a-z]+:/, '').slice(-120), ok: r.ok, message: r.message });
+    if (r.ok) { this.models.items = this.models.items.filter((m) => m.id !== id); this.refreshModels().catch(() => {}); }
+    return r;
   }
 
   tailLog(id, lines = 200) {

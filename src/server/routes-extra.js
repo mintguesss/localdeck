@@ -34,6 +34,7 @@ const cleanService = (b) => {
   if (b.health?.url) s.health = { url: String(b.health.url) };
   if (b.log) s.log = String(b.log);
   if (b.url) s.url = String(b.url);
+  if (/^https?:\/\//.test(b.ollamaUrl || '')) s.ollamaUrl = String(b.ollamaUrl);
   if (b.notes) s.notes = String(b.notes).slice(0, 300);
   if (b.optional) s.optional = true;
   if (b.startup?.type) {
@@ -46,6 +47,10 @@ const cleanService = (b) => {
     s.gpu = { priority: Number(b.gpu.priority), peakMB: Number(b.gpu.peakMB) || 0, preempt: String(b.gpu.preempt || 'none') };
     if (b.gpu.unload) s.gpu.unload = typeof b.gpu.unload === 'string' ? b.gpu.unload : b.gpu.unload;
     if (b.gpu.busy) s.gpu.busy = b.gpu.busy;
+    if (b.gpu.activeProbe) s.gpu.activeProbe = b.gpu.activeProbe;
+    if (Number(b.gpu.idleMB) > 0) s.gpu.idleMB = Number(b.gpu.idleMB);
+    if (Number(b.gpu.idleUnloadMin) >= 1) s.gpu.idleUnloadMin = Math.min(24 * 60, Math.round(Number(b.gpu.idleUnloadMin)));
+    if (b.gpu.idleAction === 'stop') s.gpu.idleAction = 'stop';
   }
   if (b.restart?.onCrash) s.restart = { onCrash: true, maxPerHour: Math.min(20, Number(b.restart.maxPerHour) || 3), delaySec: Math.min(600, Number(b.restart.delaySec) || 5) };
   if (b.deploy && (b.deploy.steps?.length || b.deploy.cwd)) s.deploy = { ...(b.deploy.cwd ? { cwd: String(b.deploy.cwd) } : {}), steps: (b.deploy.steps || []).filter((x) => Array.isArray(x) && x.length).map((x) => x.map(String)).slice(0, 10) };
@@ -100,6 +105,18 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/export/localdeck.json') return send(res, 200, exportForRepofolio(hub, { machine: config.export?.machine })), true;
   if (p === '/api/peers') return send(res, 200, Object.values(hub.peers)), true;
 
+  // ---- model library ----
+  if (p === '/api/models' && req.method === 'GET') {
+    if (!hub.models) await hub.refreshModels();
+    return send(res, 200, hub.models), true;
+  }
+  if (p === '/api/models/rescan' && req.method === 'POST') return send(res, 200, await hub.refreshModels()), true;
+  if (p === '/api/models/delete' && req.method === 'POST') {
+    const b = await body(req);
+    const r = await hub.deleteModel(String(b.id || ''), actor);
+    return send(res, r.ok ? 200 : 400, r), true;
+  }
+
   // ---- digest ----
   if (p === '/api/digest' && req.method === 'GET') return send(res, 200, hub.digest || null), true;
   if (p === '/api/digest/send' && req.method === 'POST') { try { return send(res, 200, await hub.sendDigest()), true; } catch (e) { return send(res, 500, { error: e.message }), true; } }
@@ -112,6 +129,9 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
       ai: { provider: config.ai.provider, anthropic: { model: config.ai.anthropic?.model, effort: config.ai.anthropic?.effort }, openai: { model: config.ai.openai?.model, baseUrl: config.ai.openai?.baseUrl }, ollama: { model: config.ai.ollama?.model, vramMB: config.ai.ollama?.vramMB } },
       peers: (config.peers || []).map((x) => ({ name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '' })),
       proxy: config.proxy, demo: Boolean(config.demo),
+      ui: { theme: config.ui?.theme || 'violet' },
+      // read-only token for widgets, /metrics, the tray and phones (not the login token)
+      read: { token: config.auth.readToken || '', port: config.server.port },
     }), true;
   }
   if (p === '/api/settings' && req.method === 'POST') {
@@ -125,7 +145,15 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
       if (b.ai.ollama) patch.ai.ollama = { model: String(b.ai.ollama.model || ''), vramMB: Number(b.ai.ollama.vramMB) || 4000 };
     }
     if (Array.isArray(b.peers)) patch.peers = b.peers.slice(0, 20).filter((x) => x.name && /^https?:\/\//.test(x.url)).map((x, i) => { const old = (config.peers || []).find((o) => o.name === x.name) || {}; return { name: String(x.name).slice(0, 40), url: String(x.url), ...(x.tokenEnv ? { tokenEnv: String(x.tokenEnv) } : x.token ? { token: String(x.token).startsWith('••••') ? old.token : String(x.token) } : {}) }; });
-    if (b.proxy?.ollama) patch.proxy = { ollama: { ...config.proxy.ollama, enabled: Boolean(b.proxy.ollama.enabled), port: Number(b.proxy.ollama.port) || 11435 } };
+    if (b.proxy?.ollama || b.proxy?.llamaswap) {
+      patch.proxy = {};
+      if (b.proxy.ollama) patch.proxy.ollama = { ...config.proxy.ollama, enabled: Boolean(b.proxy.ollama.enabled), port: Number(b.proxy.ollama.port) || 11435 };
+      if (b.proxy.llamaswap) {
+        const l = b.proxy.llamaswap;
+        patch.proxy.llamaswap = { ...config.proxy.llamaswap, enabled: Boolean(l.enabled), port: Number(l.port) || 8091, upstream: /^https?:\/\//.test(l.upstream || '') ? String(l.upstream).replace(/\/$/, '') : config.proxy.llamaswap.upstream, defaultMB: Number(l.defaultMB) || config.proxy.llamaswap.defaultMB };
+      }
+    }
+    if (b.ui?.theme && ['violet', 'graphite'].includes(b.ui.theme)) patch.ui = { ...(config.demo ? config.ui : {}), theme: b.ui.theme };
     const errors = validate({ ...config, ...patch });
     if (errors.length) return send(res, 400, { error: errors.join('; ') }), true;
     if (config.demo) Object.assign(config, patch); else saveConfig(config, patch);

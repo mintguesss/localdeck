@@ -12,8 +12,11 @@
 LocalDeck 會盯著這些：
 
 - **顯存按優先順序分配**：每個服務設定優先度、峰值用量，以及騰出空間的方式：卸載模型、停掉服務，或永遠不動它。重要的服務要用顯存時，先卸 Ollama，再處理低優先的工作；用完再自動放回去。
-- **卸載而不是關掉**：內建預設可以只釋放顯存、不關程式：ComfyUI、Stable Diffusion WebUI（A1111／Forge）、text-generation-webui、vLLM（睡眠模式）、LM Studio、Ollama。
-- **會先問的 Ollama 代理**：程式改連 11435 埠而不是 11434。載入模型前，代理會先向排程器要顯存。顯卡被保留時，它會等待或回 503。
+- **卸載而不是關掉**：內建預設可以只釋放顯存、不關程式：ComfyUI、Stable Diffusion WebUI（A1111／Forge）、text-generation-webui、vLLM（睡眠模式）、LM Studio、llama-swap、Ollama。
+- **等工作做完再動手**：ComfyUI、SD WebUI 佇列裡還有圖在算時不會被中途卸載，排程器最多等 5 分鐘，期間租約會回「等待」。
+- **閒置自動釋放**：例如「ComfyUI 20 分鐘沒人用就釋放顯存」，程式照跑，只是模型退出顯存。
+- **會先問的模型代理**：程式改連 11435 埠（取代 Ollama 的 11434），或 8091 埠（取代 llama-swap／llama.cpp 的 8080）。載入模型前，代理會先向排程器要顯存。顯卡被保留時，它會等待或回 503。
+- **模型庫**：硬碟上所有模型一張表：Ollama、Hugging Face 快取、ComfyUI／SD WebUI 模型資料夾、LM Studio。看得到大小、是否在顯存、最近一次被呼叫的時間，半年沒碰的 60 GB 可以直接刪。
 - **時段保留**：例如「週一、三 09:00–12:00 上課」，會提前 10 分鐘清出顯存。也可以直接打一句話，例如「週三下午兩點到五點 nobook」，就會變成一個時段。
 - **各專案用哪些 AI**：從 SDK、環境變數名稱、模型 id 和 import 看出來，旁邊列出最近實際呼叫過的模型。
 - **AI 呼叫紀錄**：經過 LocalDeck 的呼叫（助理、Ollama 代理、自行回報的程式）會記下哪個程式、哪個模型、成功與否。不存提示詞和回答。
@@ -35,29 +38,38 @@ LocalDeck 會盯著這些：
   - repofolio 若在公開 repo 的 GitHub Actions 跑，用 `scripts/sync-repofolio-secret.ps1 -Repo 你/hub -Install` 把它放進 Actions secret，每 3 小時更新，不必 commit 檔案。
 - **專案空間**：按類別算大小（venv、node_modules、模型、資料、.git）、git 狀態，以及可以清的舊快取。
 - **自家規則**：把埠的登記表、Tailscale `serve`／`funnel` 設定拿來和實際監聽的埠比對，不該公開的東西公開了就警告。
-- **手機好用**：液態玻璃介面，英文與繁體中文，手機版有底部導覽列。透過 tailnet 連線，不對外公開。
+- **手機好用**：液態玻璃介面（紫羅蘭或石墨主題），英文與繁體中文，手機版有底部導覽列，可以加到主畫面當 App。透過 tailnet 連線，不對外公開。
+- **和其他 homelab 工具接得起來**：給 Prometheus／Grafana 的 `/metrics`，給 Homepage、Homarr、Uptime Kuma 和手機小工具的 JSON 與可嵌入狀態卡，全部用獨立的唯讀 token。Windows 上還有系統匣圖示，在時鐘旁顯示顯存。
 - **AI 助理**：可接 Claude、任何 OpenAI 相容 API，或本機 Ollama（會先申請顯存租約）。助理看得到同一份狀態，但只會*提議*動作，按鈕由你決定按不按。
 - **MCP 伺服器**：`localdeck mcp` 讓 Claude Code、Claude Desktop 或任何 MCP 客戶端用同一組工具，包含 `localdeck_request_vram`。
 - **通知**：可發到 ntfy、Telegram、Discord 或任何 webhook。
 
 不用資料庫，不用建置。只有一個選用依賴（助理接 Claude 時才用到的 Anthropic SDK）。需要 Node 20+。支援 Windows、Linux、macOS，以及 NVIDIA、AMD（ROCm）、Apple silicon。
 
-![AI 與 API](docs/screenshots/ai.zh-TW.jpg)
+| AI 與 API | 模型庫 |
+|---|---|
+| ![AI 與 API](docs/screenshots/ai.zh-TW.jpg) | ![模型庫](docs/screenshots/models.zh-TW.jpg) |
 
 ## 10 秒試玩
 
 ```bash
-node bin/localdeck.js demo
+npx github:mintguesss/localdeck demo
 ```
 
-示範模式在 http://127.0.0.1:8899 用假資料開出完整儀表板，不會讀取或動到你的電腦。
+或在 clone 下來的資料夾跑 `node bin/localdeck.js demo`。示範模式在 http://127.0.0.1:8899 用假資料開出完整儀表板，不會讀取或動到你的電腦。
 
 ## 快速開始
 
 ```bash
+npx github:mintguesss/localdeck serve   # 第一次會寫好 ~/.localdeck/config.json 並印出登入 token
+```
+
+打開 http://127.0.0.1:8800 登入，再到「服務 → 偵測服務」。想長期用的話改成 clone：
+
+```bash
+git clone https://github.com/mintguesss/localdeck && cd localdeck
 npm install                      # 選用：只有助理接 Claude 時需要
-node bin/localdeck.js init       # 產生 config.local.json 並印出登入 token
-node bin/localdeck.js serve      # http://127.0.0.1:8800，接著到「服務 → 偵測服務」
+node bin/localdeck.js serve      # 第一次一樣自動產生設定
 ```
 
 開機自動啟動：
@@ -67,7 +79,20 @@ node bin/localdeck.js serve      # http://127.0.0.1:8800，接著到「服務 �
 
 加上 `-Tailscale`／`--tailscale` 只會發布到自己的 tailnet（`tailscale serve`，絕不用 Funnel）。
 
-設定欄位、排程邏輯、租約 API、Ollama 代理、AI 呼叫紀錄、多台電腦與 MCP 的完整說明，請見 [README.md](README.md) 和 [docs/architecture.md](docs/architecture.md)。
+Docker（Linux）：`docker compose up -d`，登入 token 在 `docker compose logs localdeck` 裡。映像檔每次發版會推到 `ghcr.io/mintguesss/localdeck`。
+
+## 接到其他工具與手機
+
+先拿唯讀 token：`localdeck token --read`，或到「設定 → 連到其他工具與手機」。它只能讀狀態，不能操作。
+
+- **Prometheus／Grafana**：抓 `http://主機:8800/metrics`，`bearer_token` 填唯讀 token。
+- **Homepage**：`customapi` 小工具接 `/api/widget?key=<唯讀 token>`，欄位用 `vram`、`services`、`alerts`。
+- **Homarr、Dashy 或任何能放 iframe 的地方**：`/widget?key=<唯讀 token>`（加 `&bg=1` 有背景）。
+- **Uptime Kuma**：HTTP(s) - Json Query，運算式 `status`，期望值 `ok`。
+- **手機**：打開 `/widget?key=…` 加到主畫面，或用小工具 App（iOS 的 Scriptable、Android 的 KWGT／HTTP Shortcuts）讀 `/api/widget`。
+- **Windows 系統匣**：`node bin/localdeck.js tray`；開機自動啟動用 `scripts\tray-windows.ps1 -Install`。
+
+設定欄位（含 `gpu.idleUnloadMin` 閒置釋放）、排程邏輯、租約 API、Ollama／llama-swap 代理、模型庫、AI 呼叫紀錄、多台電腦與 MCP 的完整說明，請見 [README.md](README.md) 和 [docs/architecture.md](docs/architecture.md)。
 
 ## 授權
 
