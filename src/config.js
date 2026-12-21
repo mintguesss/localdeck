@@ -10,9 +10,16 @@ export const DEFAULTS = {
   ui: { lang: 'auto', title: 'LocalDeck', theme: 'violet' },
   tickSeconds: 8,
   stateDir: '',
-  projectRoots: [],
-  projects: [],
-  ignoreProjects: [],
+  projectRoots: [],               // folders to scan: "D:/code" or { path, depth, enabled }
+  projectDepth: 3,                // how many folder levels to look down for projects
+  projects: [],                   // projects added by hand: [{ path, name? }]
+  ignoreProjects: [],             // hidden project folders
+  // other places projects come from; autoRoots: with no roots set, scan suggested folders
+  projectSources: { editors: true, services: true, autoRoots: true },
+  // how often each part refreshes (unset = default; older keys tickSeconds,
+  // maintenance.sizeScanHours and models.scanHours still work)
+  refresh: {},
+  discover: { ignoreProcesses: [], runtimes: [] }, // extra process names to skip / treat as services
   services: [],
   gpu: {
     enforce: true,
@@ -20,7 +27,9 @@ export const DEFAULTS = {
     restoreAfterSec: 180,
     highWatermark: 0.92,
     windows: [],
-    inferFromNobook: '',
+    inferFromNobook: '',          // older name of inferFrom.url
+    inferFrom: { url: '', service: '' }, // sessions endpoint whose history suggests reservation windows
+    device: 0,                    // which GPU the scheduler manages on multi-GPU machines
     defaultLeasePriority: 30,
     idleUtilPct: 10,              // GPU busier than this counts as activity for idle unloading
     busyMaxWaitSec: 300,          // how long a busy service (e.g. ComfyUI rendering) may delay an unload
@@ -73,8 +82,38 @@ export function resolveConfigPath(argPath) {
   return path.join(os.homedir(), '.localdeck', 'config.json');
 }
 
+// Refresh intervals with their defaults, in the units the keys name.
+export const REFRESH = {
+  tickSec: { def: 8, min: 2, max: 300 },          // processes, ports, GPU, health checks, scheduler
+  gpuSampleMs: { def: 1000, min: 250, max: 10000 }, // GPU utilization sampling (averaged per tick)
+  tailscaleSec: { def: 64, min: 15, max: 3600 },
+  peersSec: { def: 15, min: 5, max: 3600 },
+  projectsMin: { def: 5, min: 1, max: 1440 },     // project list and git state
+  repofolioMin: { def: 10, min: 1, max: 1440 },
+  inferMin: { def: 60, min: 5, max: 1440 },
+  aiScanHours: { def: 12, min: 1, max: 168 },
+  modelsHours: { def: 12, min: 1, max: 168 },
+  sizesHours: { def: 24, min: 1, max: 720 },
+};
+export function refreshOf(cfg) {
+  const r = cfg.refresh || {};
+  const legacy = { tickSec: cfg.tickSeconds, sizesHours: cfg.maintenance?.sizeScanHours, modelsHours: cfg.models?.scanHours };
+  const out = {};
+  for (const [k, spec] of Object.entries(REFRESH)) {
+    const v = Number(r[k] ?? legacy[k]);
+    out[k] = Number.isFinite(v) && v > 0 ? Math.min(spec.max, Math.max(spec.min, v)) : spec.def;
+  }
+  return out;
+}
+
 export function validate(cfg) {
   const errors = [];
+  for (const r of cfg.projectRoots || []) {
+    const p = typeof r === 'string' ? r : r?.path;
+    if (!p || typeof p !== 'string') errors.push('projectRoots entries must be a folder path or { path, depth }');
+    else if (typeof r === 'object' && r.depth != null && !(Number(r.depth) >= 1 && Number(r.depth) <= 6)) errors.push(`projectRoots ${p}: depth must be 1 to 6`);
+  }
+  for (const [k, v] of Object.entries(cfg.refresh || {})) if (REFRESH[k] && !(Number(v) > 0)) errors.push(`refresh.${k} must be a positive number`);
   const ids = new Set();
   for (const s of cfg.services) {
     if (!s.id || !/^[a-z0-9][a-z0-9-]*$/.test(s.id)) errors.push(`service id "${s.id}" must be lowercase letters, digits and dashes`);

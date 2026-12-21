@@ -163,3 +163,35 @@ Object.assign(STRINGS.en, {
   unload_first: 'Unload it before deleting', models_note: '"Last used" comes from calls that went through LocalDeck; without one, the file date is shown. Deleting only touches entries this scan listed.',
   confirm_model_delete: 'Delete {x}?', model_delete_hint: 'Frees {size}. Source: {src}. This cannot be undone; you would have to download it again.',
 });
+
+// ---- 0.4: project sources, refresh rates, model folders ----
+Object.assign(STRINGS['zh-TW'], {
+  project_sources: '專案來源', scan_folders: '掃描的資料夾', depth: '往下幾層', found_n: '找到 {n} 個', add_folder_ph: '資料夾路徑，例如 D:\\code 或 ~/code',
+  auto_scanning: '還沒設定資料夾，目前自動掃描這些位置：', suggested_folders: '建議的資料夾', no_suggestions: '沒有其他建議', n_projects: '{n} 個專案',
+  why_common: '常見的程式碼資料夾', why_recent: '你最近開過的專案在這裡', other_sources: '其他來源',
+  src_editors: '編輯器與 AI 工具最近開啟的專案', src_services: '服務所在的資料夾', src_autoRoots: '沒設定資料夾時，自動掃描建議的位置',
+  manual_projects: '手動加入的專案', hidden_projects: '已隱藏的專案', restore: '恢復', hide: '隱藏', add_project_ph: '專案資料夾路徑',
+  sources_note: '資料夾裡有 .git、package.json、pyproject.toml、Cargo.toml、go.mod、pom.xml、.sln、Dockerfile 等檔案就算一個專案；只有 README 的資料夾如果裡面還有專案，就當成群組。編輯器來源會讀 VS Code、Cursor、Windsurf、JetBrains、Claude Code、Codex 最近開過的資料夾，只讀不改。',
+  manage_sources: '管理來源', src_folder: '資料夾', src_manual: '手動', src_service: '服務', monorepo: 'monorepo', confirm_hide: '隱藏「{x}」？', hide_hint: '之後可以在 設定 → 專案來源 恢復。',
+  refresh_rates: '更新頻率', rf_tickSec: '程式、埠、GPU、健康檢查、顯存排程', rf_gpuSampleMs: 'GPU 使用率取樣（每次更新取平均）', rf_tailscaleSec: 'Tailscale 狀態',
+  rf_peersSec: '其他電腦', rf_projectsMin: '專案清單與 git 狀態', rf_repofolioMin: 'repofolio', rf_inferMin: '顯存預約建議', rf_aiScanHours: '專案用了哪些 AI',
+  rf_modelsHours: '模型庫', rf_sizesHours: '專案磁碟用量', unit_sec: '秒', unit_min: '分鐘', unit_hours: '小時', unit_ms: '毫秒', last_run: '上次', run_now: '立即更新',
+  tick_took: '實際每次花 {s} 秒', sampler_off: '讀不到 nvidia-smi，使用率是單次讀數', refresh_note: '數字越小越即時，但越耗資源。留空就用預設值。', gpu_device: '顯存排程管理哪張顯卡',
+  model_dirs: '模型資料夾', model_dirs_auto: '自動找到', model_dirs_mine: '自己加的', model_project_dirs: '包含專案裡的 models 資料夾', model_dirs_note: 'Ollama 和 Hugging Face 快取會另外讀，不用加。存檔後會重新掃描。',
+  path: '路徑', missing: '不存在', default_v: '預設 {v}', util_peak: '尖峰', not_yet: '還沒跑過',
+});
+Object.assign(STRINGS.en, {
+  project_sources: 'Project sources', scan_folders: 'Folders to scan', depth: 'Levels deep', found_n: '{n} found', add_folder_ph: 'Folder path, e.g. ~/code or D:\\code',
+  auto_scanning: 'No folders set yet; scanning these automatically:', suggested_folders: 'Suggested folders', no_suggestions: 'No other suggestions', n_projects: '{n} projects',
+  why_common: 'A common place for code', why_recent: 'Where your recent projects live', other_sources: 'Other sources',
+  src_editors: 'Projects recently opened in editors and AI tools', src_services: 'Folders of your services', src_autoRoots: 'With no folders set, scan the suggested ones',
+  manual_projects: 'Projects added by hand', hidden_projects: 'Hidden projects', restore: 'Restore', hide: 'Hide', add_project_ph: 'Project folder path',
+  sources_note: 'A folder with .git, package.json, pyproject.toml, Cargo.toml, go.mod, pom.xml, .sln, a Dockerfile and similar is a project; a folder with only a README that holds projects becomes a group. Editor sources read the recent folders of VS Code, Cursor, Windsurf, JetBrains IDEs, Claude Code and Codex, read-only.',
+  manage_sources: 'Manage sources', src_folder: 'Folder', src_manual: 'Manual', src_service: 'Service', monorepo: 'monorepo', confirm_hide: 'Hide "{x}"?', hide_hint: 'You can bring it back in Settings → Project sources.',
+  refresh_rates: 'Refresh rates', rf_tickSec: 'Processes, ports, GPU, health checks, VRAM scheduler', rf_gpuSampleMs: 'GPU utilization sampling (averaged per update)', rf_tailscaleSec: 'Tailscale status',
+  rf_peersSec: 'Other machines', rf_projectsMin: 'Project list and git state', rf_repofolioMin: 'repofolio', rf_inferMin: 'Reservation suggestions', rf_aiScanHours: 'AI used per project',
+  rf_modelsHours: 'Model library', rf_sizesHours: 'Project disk usage', unit_sec: 's', unit_min: 'min', unit_hours: 'h', unit_ms: 'ms', last_run: 'Last', run_now: 'Run now',
+  tick_took: 'each run takes {s} s', sampler_off: 'nvidia-smi not available; utilization is a single reading', refresh_note: 'Smaller is fresher but costs more. Leave empty for the default.', gpu_device: 'GPU the scheduler manages',
+  model_dirs: 'Model folders', model_dirs_auto: 'Found automatically', model_dirs_mine: 'Added by you', model_project_dirs: 'Include "models" folders inside projects', model_dirs_note: 'Ollama and the Hugging Face cache are read separately. Saving rescans.',
+  path: 'Path', missing: 'missing', default_v: 'default {v}', util_peak: 'peak', not_yet: 'not yet',
+});

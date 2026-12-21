@@ -197,7 +197,7 @@ const SKELETON = {
       <section class="glass card"><h2>${t('leases')}</h2><div id="leaseBox"></div></section>
       <section class="glass card"><h2>${t('sched_log')}</h2><div class="list" id="logBox"></div></section>
     </div></div>`,
-  projects: () => html`<section class="glass card"><h2>${t('projects')}<span class="spacer"></span><span id="projTotal" class="muted"></span></h2><div id="projLegend"></div><div class="scroll-x mt" id="projTable"></div></section>`,
+  projects: () => html`<section class="glass card"><h2>${t('projects')}<span class="spacer"></span><span id="projTotal" class="muted"></span><a class="btn sm" href="#settings" style="text-decoration:none;color:inherit">${t('manage_sources')}</a></h2><div id="projLegend"></div><div class="scroll-x mt" id="projTable"></div></section>`,
   maint: () => html`<div class="stack">
     <div class="grid g-2">
       <section class="glass card"><h2>${t('rules')}</h2><div class="list" id="rulesBox"></div></section>
@@ -216,10 +216,12 @@ const SKELETON = {
     <section class="glass card"><h2>${t('model_library')}<span class="spacer"></span><span class="seg" id="modelFilter"></span><button class="btn sm" id="modelRescan">${t('rescan')}</button></h2><div class="scroll-x" id="modelTable"></div></section></div>`,
   settings: () => html`<div class="stack">
     <div class="grid g-2"><section class="glass card"><h2>${t('appearance')}</h2><div id="setLook"></div></section><section class="glass card"><h2>${t('connect')}</h2><div id="setConnect"></div></section></div>
+    <section class="glass card" id="sources"><h2>${t('project_sources')}</h2><div id="setSources"></div></section>
+    <section class="glass card"><h2>${t('refresh_rates')}</h2><div id="setRefresh"></div></section>
     <div class="grid g-2"><section class="glass card"><h2>${t('assistant')}</h2><div id="setAi"></div></section><section class="glass card"><h2>${t('notifications')}</h2><div id="setNotify"></div></section></div>
     <div class="grid g-2"><section class="glass card"><h2>${t('digest')}</h2><div id="setDigest"></div></section><section class="glass card"><h2>${t('model_proxies')}</h2><div id="setProxy"></div></section></div>
     <section class="glass card"><h2>${t('machines')}</h2><div id="setPeers"></div></section>
-    <section class="glass card"><h2>repofolio</h2><div id="setExport"></div></section></div>`,
+    <div class="grid g-2"><section class="glass card"><h2>${t('model_dirs')}</h2><div id="setModelDirs"></div></section><section class="glass card"><h2>repofolio</h2><div id="setExport"></div></section></div></div>`,
   assistant: () => html`<section class="glass card"><h2>${t('assistant')}<span class="spacer"></span><span id="aiInfo" class="faint"></span></h2>
     <div class="chat" id="chatBox"></div>
     <form class="composer mt" id="chatForm"><textarea id="chatIn" rows="2" placeholder="${t('ask_placeholder')}"></textarea><button class="btn primary" type="submit">${t('send')}</button></form></section>`,
@@ -278,7 +280,7 @@ function vramHero() {
   if (sys > 64) segs.push(html`<i style="width:${pct(sys)};background:var(--s-other);opacity:.5" title="system: ${gb(sys)}"></i>`);
   set(el, html`<div class="row"><div class="hero-label">${t('vram')} · ${g.name}</div></div>
     <div class="hero-num num">${(g.usedMB / 1024).toFixed(1)}<small>/ ${(g.totalMB / 1024).toFixed(1)} GB</small></div>
-    <div class="muted small num">${t('free')} ${gb(g.totalMB - g.usedMB)} · ${t('gpu_util')} ${g.utilPct ?? '–'}% · ${t('temp')} ${g.tempC ?? '–'}°C · ${t('power')} ${g.powerW != null ? Math.round(g.powerW) : '–'} W</div>
+    <div class="muted small num">${t('free')} ${gb(g.totalMB - g.usedMB)} · ${t('gpu_util')} ${g.utilPct ?? '–'}%${g.utilPeakPct != null && g.utilPeakPct !== g.utilPct ? ` (${t('util_peak')} ${g.utilPeakPct}%)` : ''} · ${t('temp')} ${g.tempC ?? '–'}°C · ${t('power')} ${g.powerW != null ? Math.round(g.powerW) : '–'} W</div>
     <div class="segbar mt" role="img" aria-label="${t('vram')}">${segs}</div>
     <div class="legend">${parts.map((x) => html`<span><i class="sw" style="background:${seriesColor(x.id === '_other' ? '' : x.id)}"></i>${svcName(x.id)} <b class="num">${gb(x.mb)}</b></span>`)}${sys > 64 ? html`<span><i class="sw" style="background:var(--s-other);opacity:.5"></i>system <b class="num">${gb(sys)}</b></span>` : ''}</div>`);
 }
@@ -557,15 +559,22 @@ function projects() {
     if (!bits.length) bits.push(pill('good', t('clean')));
     return html`<span class="row" style="gap:4px">${bits}</span>`;
   };
-  set(el, html`<table><thead><tr><th>${t('projects')}</th><th style="min-width:220px">${t('size')}</th><th class="r"></th><th>${t('status')}</th><th>${t('last_commit')}</th><th>AI</th><th>repofolio</th></tr></thead><tbody>
+  set(el, html`<table><thead><tr><th style="min-width:260px">${t('projects')}</th><th style="min-width:220px">${t('size')}</th><th class="r"></th><th>${t('status')}</th><th>${t('last_commit')}</th><th>AI</th><th>repofolio</th><th></th></tr></thead><tbody>
     ${list.map((p) => { const s = p.size; return html`<tr>
-      <td><div class="name">${p.name}</div><div class="faint small">${p.group ? `${p.group} / ` : ''}${p.path}</div></td>
+      <td><div class="name">${p.name}</div><div class="faint small">${p.group ? `${p.group} / ` : ''}${p.path}</div>${projMeta(p)}</td>
       <td>${s ? html`<div class="segbar thin" style="width:${Math.max(4, s.total / max * 100)}%">${CATS.filter((c) => s.totals[c] > 0).map((c) => html`<i style="flex:${s.totals[c]};background:${CAT_COLOR[c]}" title="${t(`cat_${c}`)}: ${bytes(s.totals[c])}"></i>`)}</div>` : html`<span class="faint small">${t('scanning')}</span>`}</td>
       <td class="r num">${s ? bytes(s.total) : ''}</td>
       <td>${gitCell(p.git)}</td>
       <td class="small"><div class="ellipsis" style="max-width:260px">${p.git?.lastCommitSubject || ''}</div><div class="faint">${p.git?.lastCommitAt ? ago(p.git.lastCommitAt) : ''}</div></td>
       <td>${aiChips(S.aiProjects?.find((x) => x.id === p.id)?.providers)}</td>
-      <td>${repoCell(S.repo?.byProject?.[p.id])}<div class="small faint ellipsis" style="max-width:200px">${(p.git?.remote || '').replace(/^https:\/\/github.com\//, '')}</div></td></tr>`; })}</tbody></table>`);
+      <td>${repoCell(S.repo?.byProject?.[p.id])}<div class="small faint ellipsis" style="max-width:200px">${(p.git?.remote || '').replace(/^https:\/\/github.com\//, '')}</div></td><td class="r"><button class="btn sm" data-phide="${p.id}" title="${t('hide')}">${t('hide')}</button></td></tr>`; })}</tbody></table>`);
+  el.querySelectorAll('[data-phide]').forEach((b) => { b.onclick = async () => {
+    const p = S.projects.find((x) => x.id === b.dataset.phide); if (!p) return;
+    const ok = await dialog(html`<h3>${t('confirm_hide', { x: p.name })}</h3><p class="muted small">${t('hide_hint')}</p>`, [{ label: t('cancel'), value: false }, { label: t('hide'), value: true }]);
+    if (!ok) return;
+    const r = await api('/api/projects/hide', { method: 'POST', body: { path: p.path } });
+    if (r.ok) { S.projects = S.projects.filter((x) => x.id !== p.id); projects(); toast(t('saved')); } else toast(`✕ ${r.data.error}`, 5000);
+  }; });
 }
 
 // ---------- maintenance ----------
@@ -851,7 +860,114 @@ function modelsView() {
 }
 
 // ================= settings view =================
-async function loadSettings() { const r = await api('/api/settings'); if (r.ok) S.settings = r.data; settingsView(); }
+async function loadSettings() {
+  const [r, src, rf, m] = await Promise.all([api('/api/settings'), api('/api/projects/sources'), api('/api/refresh'), S.models ? null : api('/api/models')]);
+  if (r.ok) S.settings = r.data; if (src.ok) S.sources = src.data; if (rf.ok) S.refresh = rf.data; if (m?.ok) S.models = m.data;
+  settingsView(); sourcesView(); refreshView(); modelDirsView();
+}
+
+// ---------- settings: project sources ----------
+const projMeta = (p) => {
+  const src = p.source?.startsWith('editor:') ? p.source.slice(7) : t(`src_${p.source || 'folder'}`);
+  return html`<div class="row mt-xs" style="gap:4px;flex-wrap:wrap">${(p.stack || []).map((x) => html`<span class="chip">${x}</span>`)}${p.monorepo ? html`<span class="chip">${t('monorepo')}</span>` : ''}<span class="faint small">· ${src}</span></div>`;
+};
+async function saveSources(patch) {
+  const cur = S.sources;
+  const body = { roots: cur.roots.map((r) => ({ path: r.path, depth: r.depth, enabled: r.enabled })), sources: cur.sources, manual: cur.manual, hidden: cur.hidden, ...patch };
+  const r = await api('/api/projects/sources', { method: 'POST', body });
+  if (!r.ok) return toast(`✕ ${r.data.error}`, 6000);
+  S.sources = r.data; sourcesView(); toast(t('saved'));
+  const pr = await api('/api/projects'); if (pr.ok) S.projects = pr.data;
+}
+function sourcesView() {
+  const el = $('#setSources'); const s = S.sources; if (!el || !s) return;
+  const why = (w) => t(`why_${w}`);
+  const depthSel = (i, v) => html`<select data-rdepth="${i}" aria-label="${t('depth')}">${[1, 2, 3, 4, 5, 6].map((d) => html`<option value="${d}" ${d === v ? raw('selected') : ''}>${d}</option>`)}</select>`;
+  const tools = Object.entries(s.tools || {});
+  set(el, html`<div class="form">
+    <h4>${t('scan_folders')}</h4>
+    ${s.roots.length ? html`<table><thead><tr><th>${t('path')}</th><th>${t('depth')}</th><th class="r"></th><th>${t('enabled')}</th><th></th></tr></thead><tbody>${s.roots.map((r, i) => html`<tr>
+      <td class="small">${r.path}${r.exists ? '' : html` ${pill('serious', t('missing'))}`}</td><td>${depthSel(i, r.depth)}</td>
+      <td class="r small faint">${t('found_n', { n: r.count })}</td>
+      <td><span class="switch"><input type="checkbox" data-ren="${i}" ${r.enabled !== false ? raw('checked') : ''} aria-label="${t('enabled')}"><i></i></span></td>
+      <td class="r"><button class="btn sm" data-rdel="${i}">✕</button></td></tr>`)}</tbody></table>`
+      : html`<div class="faint small">${s.auto.length ? html`${t('auto_scanning')} <b>${s.auto.join('、')}</b>` : t('nothing')}</div>`}
+    <div class="row mt"><input id="rootIn" class="grow" placeholder="${t('add_folder_ph')}" aria-label="${t('add_folder_ph')}"><button class="btn sm" id="rootAdd">＋ ${t('add')}</button></div>
+    <h4>${t('suggested_folders')}</h4>
+    ${s.suggested.length ? html`<div class="list">${s.suggested.map((x, i) => html`<div class="it"><div class="grow small"><b>${x.path}</b> <span class="faint">· ${t('n_projects', { n: x.count })} · ${why(x.why)}</span></div><button class="btn sm" data-sugg="${i}">＋ ${t('add')}</button></div>`)}</div>` : html`<div class="faint small">${t('no_suggestions')}</div>`}
+    <h4>${t('other_sources')}</h4>
+    <div class="list">
+      <div class="it"><span class="switch"><input type="checkbox" data-src="editors" ${s.sources.editors ? raw('checked') : ''}><i></i></span><div class="grow small">${t('src_editors')} <span class="faint">· ${t('found_n', { n: s.found.editor })}</span><div class="row mt-xs" style="gap:4px;flex-wrap:wrap">${tools.map(([k, n]) => html`<span class="chip">${k} ${n}</span>`)}</div></div></div>
+      <div class="it"><span class="switch"><input type="checkbox" data-src="services" ${s.sources.services ? raw('checked') : ''}><i></i></span><div class="grow small">${t('src_services')} <span class="faint">· ${t('found_n', { n: s.found.service })}</span></div></div>
+      <div class="it"><span class="switch"><input type="checkbox" data-src="autoRoots" ${s.sources.autoRoots ? raw('checked') : ''}><i></i></span><div class="grow small">${t('src_autoRoots')}</div></div>
+    </div>
+    <h4>${t('manual_projects')}</h4>
+    ${s.manual.length ? html`<div class="list">${s.manual.map((x, i) => html`<div class="it"><div class="grow small">${x}</div><button class="btn sm" data-mdel2="${i}">✕</button></div>`)}</div>` : ''}
+    <div class="row mt"><input id="projIn" class="grow" placeholder="${t('add_project_ph')}" aria-label="${t('add_project_ph')}"><button class="btn sm" id="projAdd">＋ ${t('add')}</button></div>
+    <h4>${t('hidden_projects')}</h4>
+    ${s.hidden.length ? html`<div class="list">${s.hidden.map((x, i) => html`<div class="it"><div class="grow small">${x}</div><button class="btn sm" data-unhide="${i}">${t('restore')}</button></div>`)}</div>` : html`<div class="faint small">${t('none')}</div>`}
+    <div class="faint small mt">${t('sources_note')}</div></div>`);
+  const roots = () => s.roots.map((r) => ({ path: r.path, depth: r.depth, enabled: r.enabled }));
+  el.querySelectorAll('[data-rdepth]').forEach((x) => { x.onchange = () => { const rs = roots(); rs[+x.dataset.rdepth].depth = Number(x.value); saveSources({ roots: rs }); }; });
+  el.querySelectorAll('[data-ren]').forEach((x) => { x.onchange = () => { const rs = roots(); rs[+x.dataset.ren].enabled = x.checked; saveSources({ roots: rs }); }; });
+  el.querySelectorAll('[data-rdel]').forEach((x) => { x.onclick = () => { const rs = roots(); rs.splice(+x.dataset.rdel, 1); saveSources({ roots: rs }); }; });
+  el.querySelectorAll('[data-sugg]').forEach((x) => { x.onclick = () => saveSources({ roots: [...roots(), { path: s.suggested[+x.dataset.sugg].path, depth: s.depth }] }); });
+  el.querySelectorAll('[data-src]').forEach((x) => { x.onchange = () => saveSources({ sources: { ...s.sources, [x.dataset.src]: x.checked } }); });
+  el.querySelectorAll('[data-mdel2]').forEach((x) => { x.onclick = () => saveSources({ manual: s.manual.filter((_, i) => i !== +x.dataset.mdel2) }); });
+  el.querySelectorAll('[data-unhide]').forEach((x) => { x.onclick = () => saveSources({ hidden: s.hidden.filter((_, i) => i !== +x.dataset.unhide) }); });
+  $('#rootAdd').onclick = () => { const v = $('#rootIn').value.trim(); if (v) saveSources({ roots: [...roots(), { path: v, depth: s.depth }] }); };
+  $('#projAdd').onclick = () => { const v = $('#projIn').value.trim(); if (v) saveSources({ manual: [...s.manual, v] }); };
+}
+
+// ---------- settings: refresh rates ----------
+const RF_KEYS = ['tickSec', 'gpuSampleMs', 'tailscaleSec', 'peersSec', 'projectsMin', 'repofolioMin', 'inferMin', 'aiScanHours', 'modelsHours', 'sizesHours'];
+const RF_JOB = { projectsMin: 'projects', repofolioMin: 'repofolio', inferMin: 'infer', aiScanHours: 'aiScan', modelsHours: 'models', sizesHours: 'sizes', peersSec: 'peers' };
+const RF_LAST = { tickSec: 'tick', tailscaleSec: 'tailscale', ...RF_JOB };
+const RF_DEF = { tickSec: 8, gpuSampleMs: 1000, tailscaleSec: 64, peersSec: 15, projectsMin: 5, repofolioMin: 10, inferMin: 60, aiScanHours: 12, modelsHours: 12, sizesHours: 24 };
+const unitOf = (k) => t(k.endsWith('Ms') ? 'unit_ms' : k.endsWith('Sec') ? 'unit_sec' : k.endsWith('Min') ? 'unit_min' : 'unit_hours');
+function refreshView() {
+  const el = $('#setRefresh'); const r = S.refresh; if (!el || !r) return;
+  const gpus = S.st?.gpus || [];
+  set(el, html`<form id="fRf" class="form"><table><tbody>${RF_KEYS.map((k) => { const last = r.lastRun?.[RF_LAST[k]]; return html`<tr>
+      <td class="small">${t(`rf_${k}`)}${k === 'tickSec' && r.tickMs >= 100 ? html`<div class="faint">${t('tick_took', { s: (r.tickMs / 1000).toFixed(1) })}</div>` : ''}${k === 'gpuSampleMs' && r.gpuSampler === 'off' ? html`<div class="faint">${t('sampler_off')}</div>` : ''}</td>
+      <td style="white-space:nowrap"><input type="number" min="0" step="any" name="${k}" value="${r.configured?.[k] ?? ''}" placeholder="${r.values[k]}" style="width:80px" aria-label="${t(`rf_${k}`)}"> <span class="faint small">${unitOf(k)}</span></td>
+      <td class="faint small">${RF_LAST[k] && k !== 'gpuSampleMs' ? (last ? `${t('last_run')} ${ago(last)}` : t('not_yet')) : ''}</td>
+      <td class="r">${RF_JOB[k] ? html`<button type="button" class="btn sm" style="white-space:nowrap" data-run="${RF_JOB[k]}">${t('run_now')}</button>` : ''}</td></tr>`; })}</tbody></table>
+    ${gpus.length > 1 ? html`<label class="fld mt"><span>${t('gpu_device')}</span><select name="dev">${gpus.map((g) => html`<option value="${g.index}" ${g.index === S.st?.gpu?.index ? raw('selected') : ''}>${g.index}: ${g.name}</option>`)}</select></label>` : ''}
+    <div class="row mt"><span class="grow faint small">${t('refresh_note')}</span><button class="btn primary sm">${t('save')}</button></div></form>`);
+  el.querySelectorAll('[data-run]').forEach((b) => { b.onclick = async () => { b.disabled = true; const x = await api('/api/refresh/run', { method: 'POST', body: { job: b.dataset.run } }); if (x.ok) { S.refresh = x.data; refreshView(); toast(t('done')); } else { b.disabled = false; toast(`✕ ${x.data.error}`); } }; });
+  $('#fRf').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target.elements; const values = {};
+    for (const k of RF_KEYS) values[k] = f[k].value;
+    const x = await api('/api/refresh', { method: 'POST', body: { values, ...(f.dev ? { gpuDevice: Number(f.dev.value) } : {}) } });
+    if (x.ok) { S.refresh = x.data; refreshView(); toast(t('saved')); } else toast(`✕ ${x.data.error}`, 5000);
+  };
+}
+
+// ---------- settings: model folders ----------
+function modelDirsView() {
+  const el = $('#setModelDirs'); if (!el) return;
+  const roots = S.models?.sources?.roots || [];
+  const mine = (S.settings?.models?.dirs || roots.filter((r) => r.auto === false).map((r) => r.dir)).map((d) => (typeof d === 'string' ? d : d.dir));
+  const auto = roots.filter((r) => r.auto !== false);
+  const projDirs = S.settings?.models?.projectDirs !== false;
+  set(el, html`<div class="form">
+    <h4>${t('model_dirs_mine')}</h4>
+    ${mine.length ? html`<div class="list">${mine.map((d, i) => html`<div class="it"><div class="grow small">${d}</div><button class="btn sm" data-ddel="${i}">✕</button></div>`)}</div>` : html`<div class="faint small">${t('none')}</div>`}
+    <div class="row mt"><input id="dirIn" class="grow" placeholder="${t('add_folder_ph')}" aria-label="${t('add_folder_ph')}"><button class="btn sm" id="dirAdd">＋ ${t('add')}</button></div>
+    <h4>${t('model_dirs_auto')}</h4>
+    ${auto.length ? html`<div class="list">${auto.map((r) => html`<div class="it small"><span class="chip">${r.label}</span><div class="grow ellipsis faint" title="${r.dir}">${r.dir}</div></div>`)}</div>` : html`<div class="faint small">${t('none')}</div>`}
+    <div class="it mt"><span class="switch"><input type="checkbox" id="projDirs" ${projDirs ? raw('checked') : ''}><i></i></span><div class="grow small">${t('model_project_dirs')}</div></div>
+    <div class="faint small mt">${t('model_dirs_note')}</div></div>`);
+  const save = async (dirs, extra = {}) => {
+    const x = await api('/api/models/dirs', { method: 'POST', body: { dirs, ...extra } });
+    if (!x.ok) return toast(`✕ ${x.data.error}`, 6000);
+    toast(t('saved')); const [s2, m] = await Promise.all([api('/api/settings'), api('/api/models')]); if (s2.ok) S.settings = s2.data; if (m.ok) S.models = m.data; modelDirsView();
+  };
+  el.querySelectorAll('[data-ddel]').forEach((b) => { b.onclick = () => save(mine.filter((_, i) => i !== +b.dataset.ddel)); });
+  $('#dirAdd').onclick = () => { const v = $('#dirIn').value.trim(); if (v) save([...mine, v]); };
+  $('#projDirs').onchange = (e) => save(mine, { projectDirs: e.target.checked });
+}
 const CH_FIELDS = { ntfy: ['url', 'topic', 'token'], telegram: ['botToken', 'chatId'], discord: ['url'], webhook: ['url'] };
 function settingsView() {
   const s = S.settings; if (!s || !$('#setAi')) return;

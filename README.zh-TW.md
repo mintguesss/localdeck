@@ -81,6 +81,14 @@ node bin/localdeck.js serve      # 第一次一樣自動產生設定
 
 Docker（Linux）：`docker compose up -d`，登入 token 在 `docker compose logs localdeck` 裡。映像檔每次發版會推到 `ghcr.io/mintguesss/localdeck`。
 
+## 專案從哪裡來、多久更新一次
+
+**設定 → 專案來源**：可以自己選要掃描的資料夾（可設往下幾層，`~/code/github.com/org/repo` 這種深層結構也找得到）。另外會建議常見位置（`~/code`、`~/source/repos`、`D:\projects` 等），也會讀 VS Code、Cursor、Windsurf、JetBrains、Claude Code、Codex 最近開過的資料夾（只讀），以及服務所在的資料夾。可以手動加入專案、隱藏不想看到的專案，每個來源都能關掉。認得 20 多種技術（Node、Python、Rust、Go、Java、.NET、Godot、Unreal、Docker 等），也認得 monorepo。
+
+**設定 → 更新頻率**：列出每一項多久更新一次、上次什麼時候跑、實際花多久，可以改，也可以立即更新。預設：程式、埠、GPU、健康檢查每 8 秒；GPU 使用率每秒取樣並在每次更新時取平均，同時記錄尖峰；其他電腦每 15 秒；Tailscale 每 64 秒；專案清單每 5 分鐘；repofolio 每 10 分鐘；顯存預約建議每小時；AI 使用與模型庫每 12 小時；專案磁碟用量每 24 小時。
+
+**顯示卡**：NVIDIA 用 `nvidia-smi`；Windows 上的 AMD、Intel 改用 Windows 效能計數器；Linux AMD 用 `rocm-smi`；Apple 晶片用 `ioreg`。多張顯卡都會顯示，`gpu.device` 指定顯存排程要管哪一張。
+
 ## 接到其他工具與手機
 
 先拿唯讀 token：`localdeck token --read`，或到「設定 → 連到其他工具與手機」。它只能讀狀態，不能操作。

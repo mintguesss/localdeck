@@ -1,7 +1,55 @@
 // GPU totals from nvidia-smi, rocm-smi (AMD on Linux) or ioreg (Apple silicon,
 // unified memory). Per-process numbers come from the platform snapshot
 // (Windows performance counters) or, on Linux, from nvidia-smi itself.
+import { spawn } from 'node:child_process';
 import { run } from '../util/exec.js';
+
+// nvidia-smi reports utilization at one instant, so a tick every few seconds
+// misses short bursts. This keeps one nvidia-smi running in loop mode and
+// averages its samples over each tick.
+export class UtilSampler {
+  constructor({ everyMs = 1000, keepMs = 120000 } = {}) { this.everyMs = everyMs; this.keepMs = keepMs; this.samples = new Map(); this.child = null; this.failed = false; this.buf = ''; }
+  start() {
+    if (this.child || this.failed) return;
+    try {
+      this.child = spawn('nvidia-smi', ['--query-gpu=index,utilization.gpu', '--format=csv,noheader,nounits', `--loop-ms=${Math.round(this.everyMs)}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch { this.failed = true; return; }
+    this.child.on('error', () => { this.failed = true; this.child = null; });
+    this.child.on('exit', () => { this.child = null; });
+    this.child.stdout.on('data', (d) => { this.buf += d; const lines = this.buf.split(/\r?\n/); this.buf = lines.pop(); for (const l of lines) this.add(l); });
+  }
+  add(line, at = Date.now()) {
+    const [i, u] = line.split(',').map((x) => Number(x.trim()));
+    if (!Number.isFinite(i) || !Number.isFinite(u)) return;
+    const list = this.samples.get(i) || []; list.push([at, u]);
+    while (list.length && list[0][0] < at - this.keepMs) list.shift();
+    this.samples.set(i, list);
+  }
+  // { avg, peak, n } over the last windowMs, or null without samples
+  stats(index, windowMs, now = Date.now()) {
+    const list = (this.samples.get(index) || []).filter(([t]) => t >= now - windowMs);
+    if (!list.length) return null;
+    const v = list.map((x) => x[1]);
+    return { avg: Math.round(v.reduce((a, b) => a + b, 0) / v.length), peak: Math.max(...v), n: v.length };
+  }
+  setEvery(ms) { if (ms !== this.everyMs) { this.everyMs = ms; this.stop(); this.failed = false; this.start(); } }
+  stop() { try { this.child?.kill(); } catch { /* gone */ } this.child = null; }
+}
+
+// Windows without nvidia-smi (AMD, Intel, or NVIDIA without the tool): the
+// snapshot reads adapters from the registry and usage from performance
+// counters. Counters are keyed by adapter LUID, the registry by driver slot, so
+// adapters are paired by size: the one using the most dedicated memory is the
+// one with the most memory. Good enough for one discrete GPU plus an iGPU.
+export function gpusFromWindowsCounters({ adapters = [], usage = [] } = {}) {
+  const real = adapters.filter((a) => a.name && !/basic render|basic display|remote display|virtual/i.test(a.name)).sort((a, b) => (b.memMB || 0) - (a.memMB || 0));
+  const used = [...usage].sort((a, b) => (b.dedicatedMB || 0) - (a.dedicatedMB || 0) || (b.utilPct || 0) - (a.utilPct || 0));
+  return real.map((a, index) => {
+    const u = used[index] || {};
+    const vendor = /nvidia/i.test(a.name) ? 'nvidia' : /amd|radeon/i.test(a.name) ? 'amd' : /intel/i.test(a.name) ? 'intel' : 'other';
+    return { index, vendor, name: a.name, totalMB: a.memMB || null, usedMB: u.dedicatedMB ?? null, utilPct: u.utilPct ?? null, tempC: null, powerW: null, powerLimitW: null, source: 'counters' };
+  });
+}
 
 const FIELDS = ['name', 'memory.total', 'memory.used', 'utilization.gpu', 'temperature.gpu', 'power.draw', 'power.limit'];
 

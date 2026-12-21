@@ -21,6 +21,7 @@ export function demoConfig(stateDir) {
     demo: true, stateDir, auth: { token: newToken(), readToken: newToken() },
     ui: { lang: 'auto', title: 'LocalDeck demo' },
     tickSeconds: 4,
+    projectRoots: [DEMO_ROOT], projects: [{ path: path.join(DEMO_ROOT, 'dotfiles') }],
     services: [
       { id: 'transcriber', name: 'Lecture transcriber', ports: [8000], startup: { type: 'scheduled-task', task: 'Transcriber' }, gpu: { priority: 100, peakMB: 7800, preempt: 'none' }, restart: { onCrash: true, maxPerHour: 3 }, deploy: { steps: [['npm', 'ci']] }, log: 'demo' },
       { id: 'comfyui', name: 'ComfyUI', ports: [8188], startup: { type: 'startup-folder', file: 'ComfyUI.lnk' }, gpu: { priority: 50, peakMB: 9000, preempt: 'unload', unload: 'comfyui', idleUnloadMin: 20 }, url: 'http://127.0.0.1:8188', log: 'demo' },
@@ -104,6 +105,12 @@ export class DemoHub extends Hub {
       P('old-experiment', 'archive', 6.8 * GB, { venv: 4.2 * GB, data: 2.4 * GB, other: 0.2 * GB }, G('wip', 140, { repo: 'old-experiment' }), [{ id: 'google', kinds: ['sdk', 'model'], models: ['gemini-2.5-flash'] }]),
       P('dotfiles', null, 0.01 * GB, { git: 0.005 * GB, other: 0.005 * GB }, G('zsh prompt', 30, { repo: 'dotfiles' }), []),
     ];
+    const META = { 'lecture-transcriber': ['folder', ['python', 'docker']], ComfyUI: ['service', ['python']], 'side-webapp': ['folder', ['node'], true], 'notes-api': ['editor:VS Code', ['go', 'docker']], 'old-experiment': ['folder', ['python', 'notebook']], dotfiles: ['manual', ['nix']] };
+    for (const p of this.projects) { const [source, stack, monorepo] = META[p.name] || ['folder', []]; Object.assign(p, { source, stack, monorepo: Boolean(monorepo) }); }
+    const home = process.platform === 'win32' ? 'C:\\Users\\demo' : '/home/demo';
+    this.recents = [{ path: path.join(DEMO_ROOT, 'notes-api'), tool: 'VS Code' }, { path: path.join(DEMO_ROOT, 'side-webapp'), tool: 'Cursor' }, { path: path.join(DEMO_ROOT, 'lecture-transcriber'), tool: 'Claude Code' }];
+    this.suggested = [{ path: path.join(home, 'source', 'repos'), count: 4, why: 'common' }, { path: path.join(home, 'Documents', 'GitHub'), count: 2, why: 'recent' }];
+    this.autoRoots = [];
     for (const p of this.projects) { this.aiScan[p.path] = { at: new Date().toISOString(), files: 40, providers: p.__ai }; delete p.__ai; }
     this.repofolio = { source: 'projects/out/inventory.json', generatedAt: new Date().toISOString(), repos: [] };
     this.repofolioByProject = {

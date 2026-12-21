@@ -17,7 +17,7 @@ LocalDeck watches all of it:
 - **Waits for the job to finish.** A ComfyUI or SD WebUI with images in its queue is not unloaded mid-render; the scheduler waits (up to 5 minutes) and a lease answers "wait" meanwhile.
 - **Idle unloading.** "Free ComfyUI's VRAM after 20 minutes of nobody using it": the program keeps running, its models go.
 - **Model proxies that ask first.** Point an app at port 11435 instead of Ollama's 11434, or at 8091 instead of llama-swap / llama.cpp's 8080. Before a model loads, the proxy asks the scheduler for VRAM. While the GPU is reserved it waits or answers 503.
-- **Model library.** Every model on disk in one list: Ollama, the Hugging Face cache, ComfyUI / SD WebUI model folders, LM Studio. Size, whether it is in VRAM, when something last called it, and a delete button for the 60 GB you haven't touched since spring.
+- **Model library.** Every model on disk in one list: Ollama, the Hugging Face cache, ComfyUI / SD WebUI model folders, LM Studio, GPT4All, Jan, llama.cpp's cache, and `models` folders inside your projects. Size, whether it is in VRAM, when something last called it, and a delete button for the 60 GB you haven't touched since spring.
 - **Reserved time windows.** "Lectures Mon/Wed 09:00–12:00": memory is cleared 10 minutes early. Type it as a sentence ("weekdays 9-11am transcriber") and it becomes a window.
 - **Which AI each project uses.** Found from its SDKs, env var names, model ids and imports, next to the models it actually called recently.
 - **An AI call log.** Calls that pass through LocalDeck (the assistant, the Ollama proxy, apps that report in): which program, which model, whether it worked. No prompts or answers are kept.
@@ -25,6 +25,7 @@ LocalDeck watches all of it:
 - **Every service in one place.** Up/down, ports, health, per-process VRAM (it works on Windows, where `nvidia-smi` shows N/A),
   start/stop/restart, a start-at-boot toggle, logs, and **24 h / 7 day uptime**.
   It supports Task Scheduler, the Startup folder, pm2, Docker, systemd `--user`, launchd, or a plain command.
+- **Finds your projects wherever you keep them.** Folders you choose (any depth: `~/code/github.com/org/repo` works), the folders you recently opened in VS Code, Cursor, Windsurf, JetBrains IDEs, Claude Code or Codex, and your services' folders. It knows 20-odd stacks (Node, Python, Rust, Go, Java, .NET, Godot, Unreal, Docker…) and monorepos. Suggested folders, hand-added and hidden projects are all in Settings.
 - **Discover and add.** It finds programs that are listening but not listed yet: pm2 apps, Docker containers, scheduled tasks, shortcuts and `.project.yml` files. One click opens them in a prefilled form.
 - **Restart on crash and one-click deploy.** Each service can opt in to restart on crash, capped per hour. A deploy runs `git pull`, your build steps and a restart.
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
@@ -169,9 +170,39 @@ For [llama-swap](https://github.com/mostlygeek/llama-swap) (which wraps llama.cp
 
 Point OpenAI-compatible clients at `http://127.0.0.1:8091/v1`. A request for a model that isn't loaded takes a lease first, sized from `models` (or `defaultMB`). To let the scheduler free llama-swap's VRAM, give its service `"gpu": { "preempt": "unload", "unload": "llama-swap" }`.
 
+## Where projects come from
+
+Settings → **Project sources** shows each source and what it found; every one can be turned off.
+
+| source | what it reads |
+|---|---|
+| folders you choose | `projectRoots`: `"D:/code"` or `{ "path": "~/src", "depth": 4 }`; default depth `projectDepth` (3) |
+| suggested folders | `~/code`, `~/src`, `~/source/repos`, `~/Documents/GitHub`, `D:\projects`… and wherever your recent projects live. Offered, not added; with no folders set at all they are scanned until you choose (`projectSources.autoRoots`) |
+| editors and AI tools | recent folders of VS Code, Cursor, Windsurf, VSCodium, Trae, Kiro, Positron, JetBrains IDEs, Claude Code and Codex (read-only) |
+| services | the folder of each configured service |
+| by hand | `projects: [{ "path": "…" }]`; a folder inside a hand-added project is not listed separately |
+
+A folder is a project when it has `.git`, `package.json`, `pyproject.toml`, `requirements.txt`, `Cargo.toml`, `go.mod`, `pom.xml`, `build.gradle`, a `.sln`/`.csproj`, `composer.json`, `Gemfile`, `mix.exs`, `pubspec.yaml`, `deno.json`, `CMakeLists.txt`, `Makefile`, `project.godot`, a `.uproject`, `flake.nix`, a Dockerfile or compose file, notebooks, or `.project.yml`. A folder with only a README or `index.html` is a project unless it holds projects, in which case it becomes a group. The walk stops at a project, so a monorepo's packages stay part of it, and it never enters `node_modules`, virtualenvs, build output or system folders. Hide a project from its row; bring it back in Settings.
+
+## Refresh rates
+
+Settings → **Refresh rates** shows how often each part updates, when it last ran, how long a full update actually takes, and a "run now" button. Defaults:
+
+| what | every | key in `refresh` |
+|---|---|---|
+| processes, ports, GPU, health checks, VRAM scheduler | 8 s | `tickSec` |
+| GPU utilization samples (averaged over each update, with the peak) | 1 s | `gpuSampleMs` |
+| other machines | 15 s | `peersSec` |
+| Tailscale | 64 s | `tailscaleSec` |
+| project list and git state | 5 min | `projectsMin` |
+| repofolio | 10 min | `repofolioMin` |
+| reservation suggestions | 1 h | `inferMin` |
+| AI used per project, model library | 12 h | `aiScanHours`, `modelsHours` |
+| project disk usage | 24 h | `sizesHours` |
+
 ## Model library
 
-The **Models** page lists what is on disk: Ollama models (from its API), the Hugging Face cache (`HF_HOME` or `~/.cache/huggingface/hub`), weight files (`.safetensors`, `.gguf`, `.ckpt` and similar, over 50 MB) in the `models` folder of each ComfyUI or SD WebUI service, LM Studio's folder, and any `models.dirs` you add.
+The **Models** page lists what is on disk: Ollama models (from its API), the Hugging Face cache (`HF_HOME` or `~/.cache/huggingface/hub`), and weight files (`.safetensors`, `.gguf`, `.ckpt` and similar, over 50 MB) in: the `models` folder of each ComfyUI or SD WebUI service, LM Studio, GPT4All, Jan, llama.cpp's cache (`LLAMA_CACHE`), Whisper and PyTorch hub caches, `models` folders the disk scan finds inside projects, and any folder you add in Settings → **Model folders** (`models.dirs`).
 It is rescanned every 12 hours. Delete only removes something this scan listed, inside those folders; an Ollama model that is loaded must be unloaded first.
 
 ## Homepage, Homarr, Grafana, Uptime Kuma and phones
@@ -247,11 +278,11 @@ The model can read state and logs and propose actions. Every action is a button 
 
 | | processes & ports | per-process VRAM | GPU totals | autostart |
 |---|---|---|---|---|
-| Windows 10/11 | PowerShell (CIM, netstat) | performance counters | `nvidia-smi` | Task Scheduler, Startup folder, pm2, Docker |
+| Windows 10/11 | PowerShell (CIM, netstat) | performance counters | `nvidia-smi`; AMD, Intel and others through performance counters | Task Scheduler, Startup folder, pm2, Docker |
 | Linux | `ps`, `ss` | `nvidia-smi` | `nvidia-smi`, `rocm-smi` | systemd `--user`, pm2, Docker |
 | macOS | `ps`, `lsof` | – | `ioreg` (Apple silicon, unified memory) | launchd, pm2, Docker |
 
-Windows is the primary, daily-tested target. The Linux and macOS parsers are tested against captured command output; reports and fixes are welcome.
+Windows with NVIDIA is the primary, daily-tested target. The Linux, macOS, AMD and Apple parsers are tested against sample output written from the tools' documentation, not yet on real hardware; reports and fixes are welcome. On multi-GPU machines all cards are shown and `gpu.device` picks the one the scheduler manages. Service discovery can be taught extra process names with `discover.runtimes` and `discover.ignoreProcesses` (names or `/regex/`).
 
 ## License
 

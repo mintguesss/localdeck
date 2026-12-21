@@ -47,18 +47,33 @@ export function scanHf(dir) {
   }).filter((m) => m.bytes > 0);
 }
 
-export function modelRoots(config, env = process.env) {
+// Where desktop apps keep downloaded models, per platform.
+export function appModelDirs(env = process.env, platform = process.platform, home = os.homedir()) {
+  const local = platform === 'win32' ? (env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')) : platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : (env.XDG_DATA_HOME || path.join(home, '.local', 'share'));
+  const roaming = platform === 'win32' ? (env.APPDATA || path.join(home, 'AppData', 'Roaming')) : local;
+  const caches = platform === 'darwin' ? path.join(home, 'Library', 'Caches') : platform === 'win32' ? local : path.join(home, '.cache');
+  return [
+    [path.join(home, '.lmstudio', 'models'), 'LM Studio'], [path.join(home, '.cache', 'lm-studio', 'models'), 'LM Studio'],
+    [path.join(local, 'nomic.ai', 'GPT4All'), 'GPT4All'], [path.join(home, '.cache', 'gpt4all'), 'GPT4All'],
+    [path.join(roaming, 'Jan', 'data', 'models'), 'Jan'], [path.join(roaming, 'Jan', 'data', 'llamacpp', 'models'), 'Jan'], [path.join(home, 'jan', 'models'), 'Jan'],
+    [env.LLAMA_CACHE || path.join(caches, 'llama.cpp'), 'llama.cpp'],
+    [path.join(home, '.cache', 'whisper'), 'Whisper'], [path.join(home, '.cache', 'torch', 'hub', 'checkpoints'), 'PyTorch hub'],
+    [path.join(home, '.cache', 'huggingface', 'diffusers'), 'Diffusers'],
+  ];
+}
+
+// extra: [{ dir, label }] found elsewhere, e.g. "models" folders inside projects.
+export function modelRoots(config, env = process.env, extra = []) {
   const roots = [];
-  const add = (dir, label) => { if (dir && !roots.some((r) => path.resolve(r.dir) === path.resolve(dir))) roots.push({ dir, label }); };
+  const add = (dir, label, auto = true) => { if (dir && !roots.some((r) => path.resolve(r.dir).toLowerCase() === path.resolve(dir).toLowerCase())) roots.push({ dir, label, auto }); };
   for (const s of config.services || []) {
     const preset = typeof s.gpu?.unload === 'string' ? s.gpu.unload : s.gpu?.unload?.preset;
     const base = s.project || s.cwd || s.startup?.cwd;
     if (base && ['comfyui', 'sd-webui'].includes(preset)) add(path.join(base, 'models'), s.name || s.id);
   }
-  const home = os.homedir();
-  add(path.join(home, '.lmstudio', 'models'), 'LM Studio');
-  add(path.join(home, '.cache', 'lm-studio', 'models'), 'LM Studio');
-  for (const d of config.models?.dirs || []) add(typeof d === 'string' ? d : d.dir, typeof d === 'string' ? path.basename(d) : d.label || path.basename(d.dir));
+  for (const d of config.models?.dirs || []) add(typeof d === 'string' ? d : d.dir, typeof d === 'string' ? path.basename(d) : d.label || path.basename(d.dir), false);
+  for (const [dir, label] of appModelDirs(env)) add(dir, label);
+  if (config.models?.projectDirs !== false) for (const x of extra) add(x.dir, x.label);
   if (env.LOCALDECK_EXTRA_MODEL_DIR) add(env.LOCALDECK_EXTRA_MODEL_DIR, 'extra');
   return roots.filter((r) => { try { return fs.statSync(r.dir).isDirectory(); } catch { return false; } });
 }
@@ -106,9 +121,9 @@ export function ollamaUrl(config) {
   return s?.ollamaUrl || config.ai?.ollama?.baseUrl || 'http://127.0.0.1:11434';
 }
 
-export async function scanModels({ config, calls = [], fetchImpl = fetch, env = process.env } = {}) {
+export async function scanModels({ config, calls = [], fetchImpl = fetch, env = process.env, extraDirs = [] } = {}) {
   const hfDir = hfCacheDir(config, env);
-  const roots = modelRoots(config, env);
+  const roots = modelRoots(config, env, extraDirs);
   const [ollama, hf, files] = await Promise.all([scanOllama(ollamaUrl(config), { fetchImpl }), Promise.resolve(scanHf(hfDir)), Promise.resolve(scanFiles(roots))]);
   const last = lastCalls(calls);
   const withLast = (m) => ({ ...m, lastCalledAt: last.get(String(m.name).replace(/:latest$/, '')) || null });

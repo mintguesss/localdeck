@@ -24,10 +24,43 @@ try {
 $gpuList = @($gpu.GetEnumerator() | Where-Object { $_.Value.dedicatedMB -gt 0 -or $_.Value.sharedMB -gt 64 } | ForEach-Object {
   [pscustomobject]@{ pid=[int]$_.Key; dedicatedMB=$_.Value.dedicatedMB; sharedMB=$_.Value.sharedMB }
 })
+$gpuAdapters = @(); $gpuUsage = @()
+if ($env:LD_ARG_gpuGeneric -eq 'true') {
+  $cls = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+  $gpuAdapters = @(Get-ChildItem $cls -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' } | ForEach-Object {
+    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+    $mem = $p.'HardwareInformation.qwMemorySize'
+    if (-not $mem) { $m = $p.'HardwareInformation.MemorySize'; if ($m -is [byte[]]) { $mem = [BitConverter]::ToUInt32($m, 0) } else { $mem = $m } }
+    if ($p.DriverDesc) { [pscustomobject]@{ name=[string]$p.DriverDesc; memMB=[math]::Round([double]$mem/1MB) } }
+  })
+  try {
+    $cs = (Get-Counter -Counter '\GPU Adapter Memory(*)\Dedicated Usage','\GPU Engine(*)\Utilization Percentage' -ErrorAction Stop).CounterSamples
+    $by = @{}
+    foreach ($c in $cs) {
+      $m = [regex]::Match($c.InstanceName, '(luid_0x[0-9a-f]+_0x[0-9a-f]+)'); if (-not $m.Success) { continue }
+      $l = $m.Groups[1].Value; if (-not $by.ContainsKey($l)) { $by[$l] = @{ ded = 0; eng = @{} } }
+      if ($c.Path -like '*dedicated usage') { $by[$l].ded += $c.CookedValue }
+      else { $e = [regex]::Match($c.InstanceName, 'engtype_(.+)$').Groups[1].Value; $by[$l].eng[$e] = [double]$by[$l].eng[$e] + $c.CookedValue }
+    }
+    $gpuUsage = @($by.GetEnumerator() | ForEach-Object { $mx = 0; foreach ($v in $_.Value.eng.Values) { if ($v -gt $mx) { $mx = $v } }; [pscustomobject]@{ luid=$_.Key; dedicatedMB=[math]::Round($_.Value.ded/1MB); utilPct=[math]::Min(100,[math]::Round($mx)) } })
+  } catch { }
+}
 $disks = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used -ne $null -and ($_.Used + $_.Free) -gt 0 } | ForEach-Object {
   [pscustomobject]@{ name=$_.Name; usedGB=[math]::Round($_.Used/1GB,1); freeGB=[math]::Round($_.Free/1GB,1) }
 })
+# The Task Scheduler COM API answers in milliseconds; Get-ScheduledTask takes
+# about a second per task. The cmdlet stays as the fallback (tasks in subfolders).
+$ts = $null; try { $ts = New-Object -ComObject Schedule.Service; $ts.Connect(); $tsRoot = $ts.GetFolder('\') } catch { $ts = $null }
+$stateNames = @{ 0='Unknown'; 1='Disabled'; 2='Queued'; 3='Ready'; 4='Running' }
 $tasks = @(foreach ($n in $taskNames) {
+  $c = $null; if ($ts) { try { $c = $tsRoot.GetTask($n) } catch { $c = $null } }
+  if ($c) {
+    # same shapes as the cmdlet: unsigned result code, local time with its offset
+    $lr = $c.LastRunTime; $lrs = $(if ($lr -and $lr.Year -ge 2000) { ([DateTimeOffset]$lr).ToString('o') } else { $null })
+    $res = [uint32]([int64]$c.LastTaskResult -band 0xFFFFFFFFL)
+    [pscustomobject]@{ name=$n; exists=$true; state=$stateNames[[int]$c.State]; enabled=($c.Enabled -eq $true); lastResult=$res; lastRun=$lrs }
+    continue
+  }
   $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
   if (-not $t) { [pscustomobject]@{ name=$n; exists=$false }; continue }
   $i = $t | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
@@ -39,7 +72,7 @@ function Lnk($f, $enabled) { $l = $sh.CreateShortcut($f.FullName); [pscustomobje
 $startup = @()
 $startup += @(Get-ChildItem $startupDir -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $true })
 $startup += @(Get-ChildItem (Join-Path $startupDir 'LocalDeck-disabled') -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $false })
-[pscustomobject]@{ at=(Get-Date).ToString('o'); processes=$procs; listen=$listen; gpuProcesses=$gpuList; disks=$disks; tasks=$tasks; startup=$startup; startupDir=$startupDir } | ConvertTo-Json -Depth 4 -Compress
+[pscustomobject]@{ at=(Get-Date).ToString('o'); processes=$procs; listen=$listen; gpuProcesses=$gpuList; gpuAdapters=$gpuAdapters; gpuUsage=$gpuUsage; disks=$disks; tasks=$tasks; startup=$startup; startupDir=$startupDir } | ConvertTo-Json -Depth 4 -Compress
 `;
 
 export async function snapshot({ taskNames = [] } = {}) {
@@ -49,7 +82,7 @@ export async function snapshot({ taskNames = [] } = {}) {
 }
 
 function normalize(d) {
-  for (const k of ['processes', 'listen', 'gpuProcesses', 'disks', 'tasks', 'startup']) d[k] = d[k] ? [].concat(d[k]) : [];
+  for (const k of ['processes', 'listen', 'gpuProcesses', 'gpuAdapters', 'gpuUsage', 'disks', 'tasks', 'startup']) d[k] = d[k] ? [].concat(d[k]) : [];
   return { ok: true, ...d };
 }
 
@@ -64,7 +97,7 @@ while ($true) {
   $line = [Console]::In.ReadLine(); if ($line -eq $null) { break }
   $req = $line | ConvertFrom-Json
   try {
-    $env:LD_ARG_tasks = ($req.tasks | ConvertTo-Json -Compress)
+    $env:LD_ARG_tasks = ($req.tasks | ConvertTo-Json -Compress); $env:LD_ARG_gpuGeneric = [string]$req.gpuGeneric
     $data = & $snapshotScript
     [Console]::Out.WriteLine('{"id":' + $req.id + ',"ok":true,"data":' + $data + '}')
   } catch {
@@ -97,13 +130,13 @@ export class SnapshotWorker {
     });
     this.child.on('exit', () => { for (const p of this.pending.values()) { clearTimeout(p.timer); p.resolve({ ok: false, error: 'worker exited' }); } this.pending.clear(); });
   }
-  async snapshot({ taskNames = [] } = {}) {
+  async snapshot({ taskNames = [], gpuGeneric = false } = {}) {
     await this.ensure();
     const id = ++this.seq;
     return new Promise((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(id); resolve({ ok: false, error: 'snapshot timed out' }); this.stop(); }, 60000);
       this.pending.set(id, { resolve, timer });
-      this.child.stdin.write(JSON.stringify({ id, tasks: taskNames }) + '\n');
+      this.child.stdin.write(JSON.stringify({ id, tasks: taskNames, gpuGeneric: gpuGeneric ? 'true' : 'false' }) + '\n');
     });
   }
   stop() { try { this.child?.kill(); } catch { /* already gone */ } this.child = null; }

@@ -15,7 +15,17 @@ const SYSTEM = /^(system|idle|svchost|lsass|wininit|services|spoolsv|smss|csrss|
 const RUNTIMES = /^(node|python|pythonw|py|uvicorn|gunicorn|java|javaw|dotnet|deno|bun|ruby|php|php-cgi|go|nginx|caddy|ollama|ollama app|lms|llama-server|koboldcpp|text-generation-launcher|streamlit|jupyter.*|code-server|redis-server|postgres|mysqld|mongod)(\.exe)?$/i;
 const SHELLS = /^(cmd|powershell|pwsh|conhost|windowsterminal|wt|bash|sh|zsh|fish|wscript|cscript|explorer|taskeng|taskhostw|svchost|services|wininit|launchd|systemd|init)(\.exe)?$/i;
 
-export function candidatesFromSnapshot({ snap, services, projects, startupLinks = [], tasks = [], pm2 = [], docker = [] }) {
+const esc = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Extra process names from config.discover: plain names or /regex/.
+export function nameMatcher(list = []) {
+  const parts = list.filter(Boolean).map((x) => { const m = String(x).match(/^\/(.+)\/$/); return m ? m[1] : esc(String(x).replace(/\.exe$/i, '')); });
+  return parts.length ? new RegExp(`^(${parts.join('|')})(\\.exe)?$`, 'i') : null;
+}
+
+export function candidatesFromSnapshot({ snap, services, projects, startupLinks = [], tasks = [], pm2 = [], docker = [], discover = {} }) {
+  const extraSkip = nameMatcher(discover.ignoreProcesses); const extraRun = nameMatcher(discover.runtimes);
+  const SYSTEM_ = { test: (n) => SYSTEM.test(n) || Boolean(extraSkip?.test(n)) };
+  const RUNTIMES_ = { test: (n) => RUNTIMES.test(n) || Boolean(extraRun?.test(n)) };
   const { owner, tree } = attribute(services, snap);
   const configuredPorts = new Set(services.flatMap((s) => s.ports || []));
   const projectDirs = projects.map((p) => ({ ...p, key: p.path.toLowerCase().replace(/\//g, '\\') })).sort((a, b) => b.key.length - a.key.length);
@@ -25,12 +35,12 @@ export function candidatesFromSnapshot({ snap, services, projects, startupLinks 
 
   for (const l of snap.listen || []) {
     if (l.port >= 49152 || configuredPorts.has(l.port) || owner.has(l.pid)) continue;
-    const p = tree.byPid.get(l.pid); if (!p || SYSTEM.test(p.name || '')) continue;
+    const p = tree.byPid.get(l.pid); if (!p || SYSTEM_.test(p.name || '')) continue;
     // climb to the outermost ancestor that is still part of the app (not a shell or the session)
     let root = p; let up = tree.byPid.get(p.ppid); let hops = 0;
-    while (up && !SHELLS.test(up.name || '') && !SYSTEM.test(up.name || '') && hops++ < 6) { root = up; up = tree.byPid.get(up.ppid); }
+    while (up && !SHELLS.test(up.name || '') && !SYSTEM_.test(up.name || '') && hops++ < 6) { root = up; up = tree.byPid.get(up.ppid); }
     const proj = projectOf(`${p.exe || ''} ${p.cmd || ''}`) || projectOf(`${root.exe || ''} ${root.cmd || ''}`);
-    if (!proj && !RUNTIMES.test(p.name || '')) continue;
+    if (!proj && !RUNTIMES_.test(p.name || '')) continue;
     const key = proj ? `p:${proj.id}` : `r:${root.pid}`;
     if (!byRoot.has(key)) byRoot.set(key, { proj, root, procs: new Set(), ports: new Set() });
     const c = byRoot.get(key); c.ports.add(l.port); c.procs.add(l.pid);
@@ -155,7 +165,7 @@ export async function discover({ hub }) {
   const projects = hub.projects || [];
   const list = [
     ...candidatesFromProjectFiles(projects, hub.services),
-    ...candidatesFromSnapshot({ snap: hub.snap, services: hub.services, projects, startupLinks: hub.snap.startup || [], tasks, pm2, docker }),
+    ...candidatesFromSnapshot({ snap: hub.snap, services: hub.services, projects, startupLinks: hub.snap.startup || [], tasks, pm2, docker, discover: hub.config.discover || {} }),
   ];
   // one candidate per project
   const seen = new Set();

@@ -2,7 +2,10 @@
 // per-project AI, repofolio, peers, the daily digest and settings.
 // Called by http.js after authentication; returns true when it answered.
 import { discover } from '../discover.js';
-import { saveConfig, validate } from '../config.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { saveConfig, validate, REFRESH } from '../config.js';
 import { explainLog, parseWindow } from '../ai/helpers.js';
 import { exportForRepofolio } from '../repofolio.js';
 import { PRESETS } from '../gpu/unload.js';
@@ -121,6 +124,71 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/digest' && req.method === 'GET') return send(res, 200, hub.digest || null), true;
   if (p === '/api/digest/send' && req.method === 'POST') { try { return send(res, 200, await hub.sendDigest()), true; } catch (e) { return send(res, 500, { error: e.message }), true; } }
 
+  // ---- project sources: scanned folders, editors, services, hand-added, hidden ----
+  const isDirPath = (x) => { try { return fs.statSync(x).isDirectory(); } catch { return false; } };
+  const cleanPath = (x) => { const v = String(x || '').trim().replace(/^"|"$/g, ''); return path.resolve(/^~([\\/]|$)/.test(v) ? path.join(os.homedir(), v.slice(1)) : v); };
+  const apply = async (patch, after) => {
+    const errors = validate({ ...config, ...patch });
+    if (errors.length) return { status: 400, data: { error: errors.join('; ') } };
+    if (config.demo) Object.assign(config, patch); else saveConfig(config, patch);
+    hub.audit({ actor, action: 'settings', keys: Object.keys(patch) });
+    if (after && !config.demo) await after();
+    return { status: 200, data: { ok: true } };
+  };
+  if (p === '/api/projects/sources' && req.method === 'GET') return send(res, 200, hub.projectSourcesInfo()), true;
+  if (p === '/api/projects/sources' && req.method === 'POST') {
+    const b = await body(req); const patch = {}; const bad = [];
+    const checkDir = (x) => { const d = cleanPath(x); if (!config.demo && !isDirPath(d)) bad.push(d); return d; };
+    if (Array.isArray(b.roots)) patch.projectRoots = b.roots.slice(0, 50).map((r) => ({ path: checkDir(r.path), depth: Math.min(6, Math.max(1, Number(r.depth) || config.projectDepth || 3)), ...(r.enabled === false ? { enabled: false } : {}) }));
+    if (b.depth != null) patch.projectDepth = Math.min(6, Math.max(1, Number(b.depth) || 3));
+    if (b.sources && typeof b.sources === 'object') patch.projectSources = { editors: b.sources.editors !== false, services: b.sources.services !== false, autoRoots: b.sources.autoRoots !== false };
+    if (Array.isArray(b.manual)) patch.projects = b.manual.slice(0, 200).map((x) => { const d = checkDir(typeof x === 'string' ? x : x.path); const old = (config.projects || []).find((o) => path.resolve(o.path).toLowerCase() === d.toLowerCase()); return old || { path: d }; });
+    if (Array.isArray(b.hidden)) patch.ignoreProjects = [...new Set(b.hidden.slice(0, 500).map(cleanPath))];
+    if (bad.length) return send(res, 400, { error: `not a folder: ${bad.join(', ')}` }), true;
+    const r = await apply(patch, () => hub.runJob('projects'));
+    return send(res, r.status, r.status === 200 ? hub.projectSourcesInfo() : r.data), true;
+  }
+  // hide or show one project from the projects page
+  if (p === '/api/projects/hide' && req.method === 'POST') {
+    const b = await body(req); const d = cleanPath(b.path);
+    const cur = new Set((config.ignoreProjects || []).map((x) => path.resolve(x)));
+    if (b.hidden === false) { for (const x of cur) if (x.toLowerCase() === d.toLowerCase()) cur.delete(x); } else cur.add(d);
+    const r = await apply({ ignoreProjects: [...cur] }, () => hub.runJob('projects'));
+    if (config.demo && r.status === 200) hub.projects = hub.projects.filter((x) => !cur.has(path.resolve(x.path)));
+    return send(res, r.status, r.data), true;
+  }
+
+  // ---- refresh intervals ----
+  if (p === '/api/refresh' && req.method === 'GET') return send(res, 200, hub.refreshInfo()), true;
+  if (p === '/api/refresh' && req.method === 'POST') {
+    const b = await body(req); const next = {};
+    for (const [k, spec] of Object.entries(REFRESH)) {
+      if (b.values?.[k] == null || b.values[k] === '') continue;
+      const v = Number(b.values[k]); if (!(v > 0)) return send(res, 400, { error: `${k} must be a positive number` }), true;
+      next[k] = Math.min(spec.max, Math.max(spec.min, v));
+    }
+    const patch = { refresh: next };
+    if (b.gpuDevice != null) patch.gpu = { ...config.gpu, device: Math.max(0, Number(b.gpuDevice) || 0) };
+    const r = await apply(patch);
+    if (r.status === 200) hub.startTimers();
+    return send(res, r.status, r.status === 200 ? hub.refreshInfo() : r.data), true;
+  }
+  if (p === '/api/refresh/run' && req.method === 'POST') {
+    const b = await body(req);
+    if (!hub.jobs()[b.job]) return send(res, 400, { error: 'unknown job' }), true;
+    await hub.runJob(b.job);
+    return send(res, 200, hub.refreshInfo()), true;
+  }
+
+  // ---- model folders added by hand ----
+  if (p === '/api/models/dirs' && req.method === 'POST') {
+    const b = await body(req); if (!Array.isArray(b.dirs)) return send(res, 400, { error: 'dirs must be a list' }), true;
+    const dirs = b.dirs.slice(0, 50).map(cleanPath); const bad = dirs.filter((d) => !config.demo && !isDirPath(d));
+    if (bad.length) return send(res, 400, { error: `not a folder: ${bad.join(', ')}` }), true;
+    const r = await apply({ models: { ...config.models, dirs, ...(b.projectDirs != null ? { projectDirs: Boolean(b.projectDirs) } : {}) } }, () => hub.refreshModels());
+    return send(res, r.status, r.data), true;
+  }
+
   // ---- settings (notifications, digest, assistant, peers, proxy) ----
   if (p === '/api/settings' && req.method === 'GET') {
     return send(res, 200, {
@@ -130,6 +198,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
       peers: (config.peers || []).map((x) => ({ name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '' })),
       proxy: config.proxy, demo: Boolean(config.demo),
       ui: { theme: config.ui?.theme || 'violet' },
+      models: { dirs: (config.models?.dirs || []).map((d) => (typeof d === 'string' ? d : d.dir)), projectDirs: config.models?.projectDirs !== false },
       // read-only token for widgets, /metrics, the tray and phones (not the login token)
       read: { token: config.auth.readToken || '', port: config.server.port },
     }), true;

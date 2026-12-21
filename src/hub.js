@@ -4,10 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { isWindows } from './util/exec.js';
-import { readGpus } from './collectors/gpu.js';
+import { readGpus, UtilSampler, gpusFromWindowsCounters } from './collectors/gpu.js';
 import { probe } from './collectors/health.js';
 import { readServe, readSelf, findTailscale } from './collectors/tailscale.js';
-import { discoverProjects, gitInfo, measure } from './collectors/projects.js';
+import { discoverProjects, gitInfo, measure, normRoot, scanRoot } from './collectors/projects.js';
+import { editorRecents, suggestRoots } from './collectors/sources.js';
 import { resolveStatus, startService, stopService, setAutostart } from './services.js';
 import { GpuScheduler } from './gpu/scheduler.js';
 import { activeWindows, inferWindows } from './gpu/schedule.js';
@@ -18,7 +19,7 @@ import { evaluate, AlertBook } from './alerts.js';
 import { createNotifier } from './notify/index.js';
 import { readServersMd, checkExposure, registryDrift, suggestPort } from './rules.js';
 import { projectFindings, cleanupCandidates } from './maintenance.js';
-import { saveConfig, validate } from './config.js';
+import { saveConfig, validate, refreshOf } from './config.js';
 import { run } from './util/exec.js';
 import { CallLog } from './ai/calls.js';
 import { KeyStore } from './ai/keys.js';
@@ -63,6 +64,8 @@ export class Hub extends EventEmitter {
     this.models = this.loadJson('models.json', null);
     this.assistant = null; // set by the server once created
     this.worker = null;
+    this.lastRun = {}; this.recents = []; this.autoRoots = null; this.suggested = null;
+    this.sampler = null; this.hasNvidia = null;
   }
 
   get services() { return this.config.services; }
@@ -79,26 +82,52 @@ export class Hub extends EventEmitter {
     if (!this.config.demo) {
       if (isWindows) { const { SnapshotWorker } = await import('./platform/windows.js'); this.worker = new SnapshotWorker(); }
       else { const { PosixSnapshot } = await import('./platform/posix.js'); this.worker = new PosixSnapshot(); }
+      this.sampler = new UtilSampler({ everyMs: refreshOf(this.config).gpuSampleMs });
     }
-    this.refreshProjects().catch((e) => this.logger.warn(`projects: ${e.message}`));
+    this.runJob('projects');
     this.loop();
-    this.slowTimer = setInterval(() => this.refreshProjects().catch(() => {}), 5 * 60000);
-    setTimeout(() => this.scanSizes().catch((e) => this.logger.warn(`size scan: ${e.message}`)), 30000);
-    this.sizeTimer = setInterval(() => this.scanSizes().catch(() => {}), (this.config.maintenance.sizeScanHours || 24) * 3600000);
-    this.inferTimer = setInterval(() => this.inferSchedule().catch(() => {}), 3600000);
-    setTimeout(() => this.inferSchedule().catch(() => {}), 5000);
+    const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000 };
+    for (const [name, ms] of Object.entries(first)) setTimeout(() => this.runJob(name), ms);
     this.saveTimer = setInterval(() => { this.calls.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
-    setTimeout(() => this.scanAi().catch(() => {}), 60000); this.aiTimer = setInterval(() => this.scanAi().catch(() => {}), 12 * 3600000);
-    setTimeout(() => this.refreshRepofolio().catch(() => {}), 15000); this.repoTimer = setInterval(() => this.refreshRepofolio().catch(() => {}), 10 * 60000);
-    this.peerTimer = setInterval(() => this.pollPeers().catch(() => {}), 15000); setTimeout(() => this.pollPeers().catch(() => {}), 3000);
     this.digestTimer = setInterval(() => this.maybeDigest().catch((e) => this.logger.warn(`digest: ${e.message}`)), 60000);
-    setTimeout(() => this.refreshModels().catch(() => {}), 45000);
-    this.modelTimer = setInterval(() => this.refreshModels().catch(() => {}), (this.config.models?.scanHours || 12) * 3600000);
+    this.startTimers();
+  }
+
+  // Background jobs and how often each runs (see REFRESH in config.js).
+  jobs() {
+    const r = refreshOf(this.config);
+    return {
+      projects: { every: r.projectsMin * 60000, run: () => this.refreshProjects() },
+      sizes: { every: r.sizesHours * 3600000, run: () => this.scanSizes() },
+      infer: { every: r.inferMin * 60000, run: () => this.inferSchedule() },
+      aiScan: { every: r.aiScanHours * 3600000, run: () => this.scanAi() },
+      repofolio: { every: r.repofolioMin * 60000, run: () => this.refreshRepofolio() },
+      peers: { every: r.peersSec * 1000, run: () => this.pollPeers() },
+      models: { every: r.modelsHours * 3600000, run: () => this.refreshModels() },
+    };
+  }
+  startTimers() {
+    for (const t of Object.values(this.jobTimers || {})) clearInterval(t);
+    this.jobTimers = {};
+    for (const [name, j] of Object.entries(this.jobs())) {
+      this.jobTimers[name] = setInterval(() => this.runJob(name), j.every);
+    }
+    this.sampler?.setEvery(refreshOf(this.config).gpuSampleMs);
+  }
+  runJob(name) {
+    const j = this.jobs()[name]; if (!j) return Promise.resolve();
+    return j.run().then(() => { this.lastRun[name] = new Date().toISOString(); }).catch((e) => this.logger.warn(`${name}: ${e.message}`));
+  }
+  // What the settings page shows: each job's interval and when it last ran.
+  refreshInfo() {
+    const r = refreshOf(this.config);
+    return { values: r, configured: this.config.refresh || {}, lastRun: { tick: this.state.at || null, tailscale: this.lastServeAt ? new Date(this.lastServeAt).toISOString() : this.config.demo ? this.state.at : null, ...this.lastRun }, tickMs: this.lastTickMs || null, gpuSampler: this.config.demo || (this.sampler && !this.sampler.failed && this.hasNvidia) ? 'on' : 'off' };
   }
 
   stop() {
     this.stopped = true;
-    clearTimeout(this.timer); for (const t of ['slowTimer', 'sizeTimer', 'inferTimer', 'saveTimer', 'aiTimer', 'repoTimer', 'peerTimer', 'digestTimer', 'modelTimer']) clearInterval(this[t]);
+    clearTimeout(this.timer); for (const t of ['saveTimer', 'digestTimer']) clearInterval(this[t]); for (const t of Object.values(this.jobTimers || {})) clearInterval(t);
+    this.sampler?.stop();
     try { this.calls.save(); this.saveJson('uptime.json', this.uptime); } catch { /* best effort */ }
     this.worker?.stop();
   }
@@ -107,7 +136,8 @@ export class Hub extends EventEmitter {
     if (this.stopped) return;
     const started = Date.now();
     try { await this.tick(); } catch (e) { this.logger.error(`tick failed: ${e.stack || e}`); }
-    const wait = Math.max(1000, this.config.tickSeconds * 1000 - (Date.now() - started));
+    this.lastTickMs = Date.now() - started;
+    const wait = Math.max(1000, refreshOf(this.config).tickSec * 1000 - (Date.now() - started));
     this.timer = setTimeout(() => this.loop(), wait);
   }
 
@@ -124,18 +154,32 @@ export class Hub extends EventEmitter {
     const units = this.services.filter((s) => s.startup?.type === 'systemd-user').map((s) => s.startup.unit);
     const labels = this.services.filter((s) => s.startup?.type === 'launchd').map((s) => s.startup.label);
     const win = isWindows ? await import('./platform/windows.js') : null;
-    const [snap, listen, gpu] = await Promise.all([
-      this.worker ? this.worker.snapshot({ taskNames, units, labels }) : Promise.resolve({ ok: false }),
+    const [snap, listen, gpuRaw] = await Promise.all([
+      this.worker ? this.worker.snapshot({ taskNames, units, labels, gpuGeneric: this.hasNvidia === false }) : Promise.resolve({ ok: false }),
       win ? win.listeningPorts() : Promise.resolve(null),
       readGpus(),
     ]);
+    let gpu = gpuRaw;
+    if (this.worker) {
+      this.hasNvidia = gpuRaw.ok && !gpuRaw.gpus.some((g) => g.vendor);
+      if (this.hasNvidia) {
+        this.sampler?.start();
+        const win = refreshOf(this.config).tickSec * 1000 + 500;
+        gpu = { ...gpuRaw, gpus: gpuRaw.gpus.map((g) => { const st = this.sampler?.stats(g.index, win); return st ? { ...g, utilPct: st.avg, utilPeakPct: st.peak, utilSamples: st.n } : g; }) };
+      } else if (!gpuRaw.ok && snap.gpuAdapters?.length) {
+        const gpus = gpusFromWindowsCounters({ adapters: snap.gpuAdapters, usage: snap.gpuUsage });
+        if (gpus.length) gpu = { ok: true, gpus, apps: [] };
+      }
+    }
     const ports = listen || snap.listen || [];
     if (snap.ok) this.snap = { ...snap, listen: ports };
     else this.snap = { ...this.snap, listen: ports };
     if (!isWindows && gpu.apps?.length) this.snap.gpuProcesses = gpu.apps;
-    if (n === 1 || n % 8 === 0) {
+    const tsEvery = refreshOf(this.config).tailscaleSec * 1000;
+    if (n === 1 || Date.now() - (this.lastServeAt || 0) >= tsEvery) {
       this.serve = await readServe(this.tsExe);
-      if (!this.tsSelf || n % 64 === 0) this.tsSelf = await readSelf(this.tsExe);
+      if (!this.tsSelf || Date.now() - (this.lastSelfAt || 0) >= tsEvery * 8) { this.tsSelf = await readSelf(this.tsExe); this.lastSelfAt = Date.now(); }
+      this.lastServeAt = Date.now();
     }
     const probes = {};
     await Promise.all(this.services.filter((s) => s.health).map(async (s) => { probes[s.id] = await probe(s.health, { timeoutMs: 2500 }); }));
@@ -143,7 +187,8 @@ export class Hub extends EventEmitter {
     const ollamaModels = ollamaSvc ? await ollama.loaded(ollamaSvc.ollamaUrl || this.config.ai.ollama.baseUrl) : null;
 
     const resolved = resolveStatus(this.services, this.snap, probes);
-    const g0 = gpu.gpus?.[0] || null;
+    const dev = Number(this.config.gpu.device) || 0;
+    const g0 = gpu.gpus?.find((g) => g.index === dev) || gpu.gpus?.[0] || null;
     const gpuInfo = g0 ? { ...g0 } : null;
     const now = new Date();
     const windows = activeWindows(this.config.gpu.windows, now);
@@ -179,8 +224,34 @@ export class Hub extends EventEmitter {
     this.emit('state', this.state);
   }
 
+  async projectInputs() {
+    this.recents = await editorRecents().catch(() => []);
+    const roots = (this.config.projectRoots || []).map((r) => normRoot(r).path);
+    // drive letters from the last snapshot; before the first one, the usual fixed drives
+    let drives = isWindows ? (this.snap?.disks || []).map((d) => d.name) : [];
+    if (isWindows && !drives.length) drives = ['C', 'D', 'E', 'F'].filter((d) => fs.existsSync(`${d}:\\`));
+    this.suggested = suggestRoots({ drives, recents: this.recents, configured: roots });
+    this.autoRoots = !roots.length && this.config.projectSources?.autoRoots !== false ? this.suggested : [];
+    return { recents: this.recents, autoRoots: this.autoRoots };
+  }
+
+  // For the settings page: every place projects come from and what each found.
+  projectSourcesInfo() {
+    const depth = this.config.projectDepth || 3;
+    const by = (src) => this.projects.filter((p) => p.source === src || p.source?.startsWith(src + ':')).length;
+    const roots = (this.config.projectRoots || []).map((r) => normRoot(r, depth)).map((r) => ({ ...r, exists: Boolean(this.config.demo) || fs.existsSync(r.path), count: this.projects.filter((p) => p.source === 'folder' && (p.path.toLowerCase() + path.sep).startsWith(path.resolve(r.path).toLowerCase() + path.sep)).length }));
+    const tools = {}; for (const r of this.recents || []) tools[r.tool] = (tools[r.tool] || 0) + 1;
+    return {
+      depth, roots, auto: (this.autoRoots || []).map((r) => r.path),
+      suggested: (this.suggested || []).filter((s) => !roots.some((r) => path.resolve(r.path).toLowerCase() === s.path.toLowerCase())),
+      sources: { ...{ editors: true, services: true, autoRoots: true }, ...(this.config.projectSources || {}) },
+      found: { folder: by('folder'), manual: by('manual'), service: by('service'), editor: by('editor') },
+      tools, manual: (this.config.projects || []).map((p) => p.path), hidden: this.config.ignoreProjects || [],
+    };
+  }
+
   async refreshProjects() {
-    const list = discoverProjects(this.config);
+    const list = discoverProjects(this.config, await this.projectInputs());
     const out = [];
     for (const p of list) out.push({ ...p, git: await gitInfo(p.path).catch(() => ({ isRepo: false })), size: this.sizes[p.path] || null });
     this.projects = out;
@@ -188,7 +259,7 @@ export class Hub extends EventEmitter {
   }
 
   async scanSizes() {
-    for (const p of discoverProjects(this.config)) {
+    for (const p of [...this.projects]) {
       const m = await measure(p.path, { bigFileMB: this.config.maintenance.bigLogMB });
       this.sizes[p.path] = { ...m, at: new Date().toISOString() };
       const cur = this.projects.find((x) => x.path === p.path); if (cur) cur.size = this.sizes[p.path];
@@ -198,10 +269,10 @@ export class Hub extends EventEmitter {
   }
 
   async inferSchedule() {
-    const url = this.config.gpu.inferFromNobook; if (!url) return;
+    const url = this.config.gpu.inferFrom?.url || this.config.gpu.inferFromNobook; if (!url) return;
     const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
     const sessions = await r.json();
-    const svc = this.config.gpu.inferFor || 'nobook';
+    const svc = this.config.gpu.inferFrom?.service || this.config.gpu.inferFor || 'nobook';
     this.suggestedWindows = inferWindows(Array.isArray(sessions) ? sessions : sessions.sessions || [], { forService: svc });
   }
 
@@ -370,7 +441,9 @@ export class Hub extends EventEmitter {
   // ---- model library ----
   async refreshModels() {
     if (this.modelScan) return this.modelScan;
-    this.modelScan = scanModels({ config: this.config, calls: this.calls.calls }).then((m) => { this.models = m; this.saveJson('models.json', m); return m; }).finally(() => { this.modelScan = null; });
+    // "models" folders the size scan found inside projects count as model folders too
+    const extraDirs = this.projects.flatMap((p) => (this.sizes[p.path]?.buckets || []).filter((b) => b.kind === 'models').map((b) => ({ dir: b.path, label: p.name })));
+    this.modelScan = scanModels({ config: this.config, calls: this.calls.calls, extraDirs }).then((m) => { this.models = m; this.saveJson('models.json', m); return m; }).finally(() => { this.modelScan = null; });
     return this.modelScan;
   }
 
