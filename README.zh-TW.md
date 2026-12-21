@@ -29,9 +29,10 @@ LocalDeck 會盯著這些：
 - **AI 解釋錯誤**：日誌視窗有 AI 按鈕，會讀最後幾行，告訴你哪裡壞了、可以試什麼。
 - **每日摘要**：每天早上一則通知，內容是誰掛過、當機次數、顯存高峰、AI 呼叫、磁碟空間。
 - **多台電腦**：填另一台 LocalDeck 的網址和 token，總覽就會顯示它。
-- **repofolio 串接**：
+- **[repofolio](https://github.com/mintguesss/repofolio) 串接**：
   - LocalDeck 讀 repofolio 的 `inventory.json`，在專案頁顯示星數、版本、部署和健康狀態。
   - LocalDeck 也會輸出 `localdeck.json`（這台跑了哪些 repo、上線率、用哪些 AI），讓 repofolio 顯示。
+  - repofolio 若在公開 repo 的 GitHub Actions 跑，用 `scripts/sync-repofolio-secret.ps1 -Repo 你/hub -Install` 把它放進 Actions secret，每 3 小時更新，不必 commit 檔案。
 - **專案空間**：按類別算大小（venv、node_modules、模型、資料、.git）、git 狀態，以及可以清的舊快取。
 - **自家規則**：把埠的登記表、Tailscale `serve`／`funnel` 設定拿來和實際監聽的埠比對，不該公開的東西公開了就警告。
 - **手機好用**：液態玻璃介面，英文與繁體中文，手機版有底部導覽列。透過 tailnet 連線，不對外公開。

@@ -165,7 +165,15 @@ Each peer is another LocalDeck. The overview shows its services, GPU and alerts.
 LocalDeck looks for a project that has `repofolio.config.yml` and reads its `out/inventory.json`. To point at one directly, set `"repofolio": { "inventory": "/path/to/inventory.json" }`.
 The Projects page then shows each repo's stars, latest release, deployments and health issues.
 The other way, `GET /api/export/localdeck.json` (or `localdeck export`) lists which repos run here, their uptime and the AI they use.
-It contains no paths, ports or hostnames, so repofolio can show it on its private admin page.
+It contains no paths, ports or hostnames, so [repofolio](https://github.com/mintguesss/repofolio) can show it on its private admin page.
+
+If repofolio runs in GitHub Actions from a public repo, don't commit the file. Keep it in an Actions secret instead, refreshed from this machine every 3 hours (needs the GitHub CLI, signed in):
+
+```powershell
+scripts\sync-repofolio-secret.ps1 -Repo you/your-hub -Install
+```
+
+Then pass `REPOFOLIO_LOCALDECK: ${{ secrets.REPOFOLIO_LOCALDECK }}` to the repofolio step's `env`. On Linux or macOS, a cron line does the same: `localdeck export | gh secret set REPOFOLIO_LOCALDECK --repo you/your-hub`.
 
 ## MCP
 
