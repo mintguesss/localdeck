@@ -23,11 +23,12 @@ test('reservation windows honour days, lead time and midnight', () => {
 });
 
 test('windows are inferred from repeated sessions only', () => {
+  // local wall-clock times: windows are about the hours on this machine's clock
   const s = [];
-  for (const d of ['2026-11-24', '2026-12-01', '2026-12-08', '2026-12-15']) s.push({ course_id: 'ml', started_at: `${d}T09:10:00+08:00`, duration_s: 2.5 * 3600 });
-  s.push({ course_id: 'once', started_at: '2026-12-10T14:00:00+08:00', duration_s: 3600 });
-  s.push({ course_id: 'ml', started_at: '2026-12-16T09:10:00+08:00', duration_s: 60 }); // short test
-  const w = inferWindows(s, { now: new Date('2026-12-20T00:00:00+08:00') });
+  for (const d of ['2026-11-24', '2026-12-01', '2026-12-08', '2026-12-15']) s.push({ course_id: 'ml', started_at: `${d}T09:10:00`, duration_s: 2.5 * 3600 });
+  s.push({ course_id: 'once', started_at: '2026-12-10T14:00:00', duration_s: 3600 });
+  s.push({ course_id: 'ml', started_at: '2026-12-16T09:10:00', duration_s: 60 }); // short test
+  const w = inferWindows(s, { now: new Date('2026-12-20T00:00:00') });
   assert.equal(w.length, 1);
   assert.equal(w[0].start, '09:00');
   assert.equal(w[0].end, '12:00');
