@@ -38,8 +38,11 @@ LocalDeck 會盯著這些：
 - **AI 解釋錯誤**：日誌視窗有 AI 按鈕，會讀最後幾行，告訴你哪裡壞了、可以試什麼。
 - **每日摘要**：每天早上一則通知，內容是誰掛過、當機次數、顯存高峰、AI 呼叫、磁碟空間。
 - **多台電腦**：填另一台 LocalDeck 的網址和 token，總覽就會顯示它。
+- **誰在用什麼**：總覽直接標出記憶體、CPU 和每顆硬碟是誰在用。模型頁把檔案整理成一個個模型，說明用途、是哪個專案的哪個檔案在用。
+- **能拿來做事的專案頁**：每個專案有待辦、最近的 commit、還沒提交的檔案和 GitHub 檢查結果，可以直接推上 GitHub、更新、打開資料夾、終端機或 VS Code。第一頁把所有待辦和需要處理的事集中在一起。推送前會先列出要送出的 commit；更新只做快轉，不會替你提交、合併或重設。
 - **[repofolio](https://github.com/mintguesss/repofolio) 串接**：
   - LocalDeck 讀 repofolio 的 `inventory.json`，在專案頁顯示星數、版本、部署和健康狀態。
+  - 作品集網站有發布的話，把網址填進 `"repofolio": { "site": "https://你.github.io/hub/" }`，公開 repo 的狀態和星數就會跟著網站更新。
   - LocalDeck 也會輸出 `localdeck.json`（這台跑了哪些 repo、上線率、用哪些 AI），讓 repofolio 顯示。
   - repofolio 若在公開 repo 的 GitHub Actions 跑，用 `scripts/sync-repofolio-secret.ps1 -Repo 你/hub -Install` 把它放進 Actions secret，每 3 小時更新，不必 commit 檔案。
 - **專案空間**：按類別算大小（venv、node_modules、模型、資料、.git）、git 狀態，以及可以清的舊快取。
@@ -55,9 +58,11 @@ LocalDeck 會盯著這些：
 
 不用資料庫，不用建置。只有一個選用依賴（助理接 Claude 時才用到的 Anthropic SDK）。需要 Node 20+。支援 Windows、Linux、macOS，以及 NVIDIA、AMD（ROCm）、Apple silicon。
 
-| 用量報告 | 模型庫 | AI 與 API |
-|---|---|---|
-| ![用量報告](docs/screenshots/report.zh-TW.jpg) | ![模型庫](docs/screenshots/models.zh-TW.jpg) | ![AI 與 API](docs/screenshots/ai.zh-TW.jpg) |
+| 專案 | 模型 |
+|---|---|
+| ![專案：待辦、commit 與同步狀態](docs/screenshots/projects.zh-TW.jpg) | ![模型：用在哪、跑不跑得動](docs/screenshots/models.zh-TW.jpg) |
+| **顯存用量報告** | **每家 AI 是誰在用** |
+| ![用量報告](docs/screenshots/report.zh-TW.jpg) | ![AI 對照表](docs/screenshots/ai.zh-TW.jpg) |
 
 ## 10 秒試玩
 
@@ -87,6 +92,9 @@ node bin/localdeck.js serve      # 第一次一樣自動產生設定
 - Linux／macOS：`sh scripts/install-unix.sh`（systemd 使用者服務或 launchd）。
 
 加上 `-Tailscale`／`--tailscale` 只會發布到自己的 tailnet（`tailscale serve`，絕不用 Funnel）。
+
+**在其他裝置登入**：在已經登入的裝置打開「設定 → 登入其他裝置」。手機掃 QR code，另一台電腦打開同一個網址、輸入 8 碼配對碼。每組只能登入一台，三分鐘後失效。
+如果在別台電腦貼 token 被拒絕，先按「顯示」看看：密碼管理工具只看主機名稱、不看埠，可能填成同一台機器上其他服務的密碼。
 
 Docker（Linux）：`docker compose up -d`，登入 token 在 `docker compose logs localdeck` 裡。映像檔每次發版會推到 `ghcr.io/mintguesss/localdeck`。
 

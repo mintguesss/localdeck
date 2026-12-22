@@ -26,6 +26,9 @@ src/repofolio.js         read repofolio inventory.json, publish localdeck.json
 src/demo.js              demo hub with made-up data (localdeck demo)
 src/rules.js             SERVERS.md tables, exposure rules, registry drift, free-port suggestions
 src/alerts.js            alert rules + debounce; src/notify/* channel plugins
+src/workbench.js         to-dos, commits, push / fast-forward pull and openers for the Projects page
+src/ai/model-use.js      groups weight files into models and finds which project uses each
+src/server/pair.js       one-time codes and QR links that sign in another device
 src/server/http.js       JSON API, SSE, auth, static UI; routes-extra.js adds services CRUD, discovery,
                          AI calls/keys/projects, settings, peers, digest, export
 src/ai/assistant.js      chat with read-only tools + action proposals

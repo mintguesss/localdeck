@@ -11,6 +11,8 @@ import { validate } from '../config.js';
 import { extraRoutes } from './routes-extra.js';
 import { computerRoutes } from './routes-computer.js';
 import { widgetData, metricsText } from './widgets.js';
+import { PairBook, isDirectLocal, reachableUrl } from './pair.js';
+export { isDirectLocal };
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -47,15 +49,6 @@ export function isReadAuthed(req, url, config) {
   return Boolean(k) && safeEqual(k, rt);
 }
 
-// Direct loopback only: tailscale serve also connects from 127.0.0.1, but it
-// adds forwarding / Tailscale-User headers, so those requests don't count.
-export function isDirectLocal(req) {
-  const a = req.socket.remoteAddress || '';
-  const loop = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
-  const forwarded = Object.keys(req.headers).some((k) => k === 'x-forwarded-for' || k === 'forwarded' || k.startsWith('tailscale-'));
-  return loop && !forwarded;
-}
-
 async function body(req, limit = 256 * 1024) {
   let size = 0; const chunks = [];
   for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 }); chunks.push(c); }
@@ -81,12 +74,25 @@ export function publicConfig(cfg) {
 
 export function createServer({ hub, config, assistant, logger = console, rebuildAssistant = async () => {} }) {
   if (assistant !== undefined && !hub.assistant) hub.assistant = assistant;
-  const failed = new Map();
+  const failed = new Map(); const pairs = new PairBook();
+  // Signing in, by token or by pairing code: five wrong tries from one address lock it for a minute.
+  const from = (req) => req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const isSecure = (req) => req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
+  const locked = (req) => (failed.get(from(req))?.until || 0) > Date.now();
+  const missed = (req, why) => {
+    const f = failed.get(from(req)) || { n: 0, until: 0 }; f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(from(req), f);
+    hub.audit?.({ actor: 'login', action: 'login', ok: false, message: `${why}, from ${from(req)}` });
+  };
+  const signIn = (req, res, how) => {
+    failed.delete(from(req)); if (how) hub.audit?.({ actor: 'login', action: 'login', ok: true, message: `${how}, from ${from(req)}` });
+    return send(res, 200, { ok: true }, config.auth.token ? { 'set-cookie': `ld_session=${sessionValue(config.auth.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure(req) ? '; Secure' : ''}` } : {});
+  };
   const clients = new Set();
   const push = (event, data) => { const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(msg); };
   hub.on('state', (s) => push('state', s));
   hub.on('projects', (p) => push('projects', p));
   setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
+  setInterval(() => { if (clients.size && hub.pulse) push('pulse', hub.pulse()); }, 1500).unref();
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -103,17 +109,20 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if (p === '/api/health') return send(res, 200, { ok: true, name: 'localdeck', tick: hub.state.tick, demo: Boolean(config.demo) });
 
       if (p === '/api/login' && req.method === 'POST') {
-        const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-        const f = failed.get(ip) || { n: 0, until: 0 };
-        if (f.until > Date.now()) return send(res, 429, { error: 'too many attempts, wait a minute' });
-        const b = await body(req);
-        if (!config.auth.token || !safeEqual(b.token || '', config.auth.token)) {
-          f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(ip, f);
-          return send(res, 401, { error: 'wrong token' });
+        if (locked(req)) return send(res, 429, { error: 'too many attempts, wait a minute', code: 'login_locked' });
+        const tok = String((await body(req)).token || '');
+        if (!config.auth.token || !safeEqual(tok, config.auth.token)) {
+          const read = Boolean(config.auth.readToken) && safeEqual(tok, config.auth.readToken);
+          missed(req, read ? 'read-only token' : `wrong token (${tok.length} characters)`);
+          return send(res, 401, read ? { error: 'this is the read-only token', code: 'login_read_token' } : { error: 'wrong token', code: 'login_wrong' });
         }
-        failed.delete(ip);
-        const secure = req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
-        return send(res, 200, { ok: true }, { 'set-cookie': `ld_session=${sessionValue(config.auth.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure ? '; Secure' : ''}` });
+        return signIn(req, res);
+      }
+      if (p === '/api/pair/claim' && req.method === 'POST') {
+        if (locked(req)) return send(res, 429, { error: 'too many attempts, wait a minute', code: 'login_locked' });
+        const b = await body(req);
+        if (!pairs.claim({ code: b.code, key: b.key })) { missed(req, 'wrong or expired pairing code'); return send(res, 401, { error: 'wrong or expired code', code: 'pair_wrong' }); }
+        return signIn(req, res, 'pairing code');
       }
       if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'set-cookie': 'ld_session=; Path=/; Max-Age=0' });
 
@@ -157,9 +166,19 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       }
       if (leaseRoute && !authed) return send(res, 404, { error: 'not found' });
 
+      if (p === '/api/pair' && req.method === 'POST') {
+        const url = reachableUrl({ host: req.headers.host, secure: isSecure(req), serve: hub.state.tailscale?.serve || [], port: config.server.port });
+        hub.audit?.({ actor: 'ui', action: 'pair', ok: true, message: 'made a pairing code' });
+        return send(res, 200, { ...pairs.create(), url });
+      }
+      if ((m = p.match(/^\/api\/pair\/([a-f0-9]+)$/))) {
+        if (req.method === 'DELETE') { pairs.cancel(m[1]); return send(res, 200, { ok: true }); }
+        if (req.method === 'GET') return send(res, 200, pairs.status(m[1]));
+      }
       if (p === '/api/state') return send(res, 200, hub.state);
       if (p === '/api/config') return send(res, 200, publicConfig(config));
       if (p === '/api/projects') return send(res, 200, hub.projects);
+      if (p === '/api/projects/groups') return send(res, 200, config.projectGroups || {});
       if (p === '/api/maintenance') return send(res, 200, hub.maintenance());
       if (p === '/api/gpu') {
         return send(res, 200, {

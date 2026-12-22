@@ -2,13 +2,14 @@
 // power and automation for the whole machine. Reading is free; everything that
 // changes something goes through prepare() (shows exactly what would happen)
 // and run() (carries out that plan, once). See confirm.js.
+import os from 'node:os';
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConfirmBook } from './confirm.js';
 import { guard, within } from './guard.js';
-import { biggest, byKind, folder, growth, forget, duplicates, index, explain } from './disk.js';
+import { diskParts, biggest, byKind, folder, growth, forget, duplicates, index, explain } from './disk.js';
 import { targets, survey, remove, sizeOf } from './cleanup.js';
 import { assess, diagnose } from './health.js';
 import { groupApps, canEnd, label, baseName } from './apps.js';
@@ -28,10 +29,11 @@ async function fingerprint(p, bytes) {
   return h.digest('hex');
 }
 
+const CORES = Math.max(1, os.cpus().length);
 export class Computer {
   constructor(hub, { sys = realSys, now = () => new Date() } = {}) {
     this.hub = hub; this.sys = sys; this.now = now; this.plans = new ConfirmBook({ now: () => now().getTime() });
-    this.jobs = []; this.scans = {}; this.apps = []; this.ports = []; this.portBook = hub.loadJson('ports.json', {}); this.fresh = [];
+    this.jobs = []; this.scans = {}; this.apps = []; this.ports = []; this.portBook = hub.loadJson('ports.json', {});
     const h = hub.loadJson('health.json', null); this.health = h; this.updates = hub.loadJson('updates.json', null); this.copyLog = hub.loadJson('copies.json', {});
     this.usage = new UsageLog({ stateDir: hub.config.stateDir, keepDays: hub.config.history?.keepDays || 30, name: 'ram' }); this.memHistory = [];
     this.auto = new Automation({ run: (r) => this.runRule(r), now }); this.lowMem = 0; this.pendingPower = null; this.awake = null; this.sleptOn = null; this.slow = null;
@@ -46,7 +48,7 @@ export class Computer {
     if (!this.on) { this.setAwake(false); return; }
     const procs = this.hub.snap?.processes || []; const owner = new Map();
     for (const s of this.hub.services) for (const pid of statuses[s.id]?.pids || []) owner.set(pid, { id: s.id, name: s.name || s.id });
-    this.owner = owner; this.apps = groupApps(procs, owner);
+    this.owner = owner; this.apps = groupApps(procs, owner); this.busy = this.cpuBy(procs, owner, now.getTime());
     const m = this.mem; if (m) {
       const owners = Object.fromEntries(this.apps.slice(0, 8).map((a) => [a.name, a.mb])); const used = m.totalMB - m.freeMB;
       const sample = { t: now.getTime(), used, total: m.totalMB, util: this.hub.state.cpuPct ?? null, owners };
@@ -54,11 +56,26 @@ export class Computer {
       this.lowMem = m.freeMB / m.totalMB < 0.06 ? this.lowMem + 1 : 0;
     }
     this.ports = openPorts(this.hub.snap?.listen, procs, { services: this.hub.services });
-    if (procs.length) { const t = track(this.ports, this.portBook, now); if (t.changed) this.hub.saveJson('ports.json', this.portBook); for (const p of t.fresh) this.fresh.push({ ...p, at: now.toISOString() }); }
+    if (procs.length) { const t = track(this.ports, this.portBook, now); if (t.changed) this.hub.saveJson('ports.json', this.portBook); }
     const busy = this.busyWith(); this.setAwake(this.cfg.power?.keepAwake === 'always' || (this.cfg.power?.keepAwake === 'busy' && busy.length > 0));
     this.sleepOnTime(now, busy);
     const running = new Set(procs.map((p) => baseName(p.name).toLowerCase()));
     this.auto.tick(this.cfg.automations, { running, disks: disks || [], memFreeMB: m?.freeMB, gpu, statuses, now }).catch((e) => this.hub.logger.warn(`automation: ${e.message}`));
+  }
+  // Processor share per app since the last look, from each process's CPU time.
+  cpuBy(procs, owner, at) {
+    const prev = this.cpuSeen; const cur = new Map(procs.filter((p) => Number.isFinite(p.cpu)).map((p) => [p.pid, p.cpu])); if (!cur.size) return this.busy || [];
+    this.cpuSeen = { at, cur }; const sec = prev ? (at - prev.at) / 1000 : 0; if (sec < 1) return this.busy || [];
+    const m = new Map();
+    for (const p of procs) { const a = prev.cur.get(p.pid); if (a == null || !(p.cpu > a) || p.pid === 0) continue; const l = label(p, owner); const g = m.get(l.key) || { name: l.name, service: l.service, pct: 0 }; g.pct += (p.cpu - a) / sec / CORES * 100; m.set(l.key, g); }
+    return [...m.values()].map((g) => ({ ...g, pct: Math.min(100, Math.round(g.pct * 10) / 10) })).filter((g) => g.pct >= 0.5).sort((a, b) => b.pct - a.pct).slice(0, 5);
+  }
+  partsOf(s) { const c = (this.partCache ||= new WeakMap()); if (!c.has(s)) c.set(s, diskParts(s)); return c.get(s); }
+  // Who uses the processor, the memory and the drives, for the overview.
+  brief() {
+    if (!this.on) return { cpuBy: [], memBy: [], diskBy: {} };
+    const diskBy = {}; for (const d of this.drives()) { const s = this.getScan(d); if (s) diskBy[/^[a-z]:/i.test(d) ? d[0].toUpperCase() : d] = { at: s.at, parts: this.partsOf(s) }; }
+    return { cpuBy: this.busy || [], memBy: this.apps.slice(0, 6).filter((a) => a.mb >= 200).map((a) => ({ name: a.name, mb: a.mb, service: a.service })), diskBy };
   }
   // set by the hub from os or /proc
   setMem(mem) { this.mem = mem; }
@@ -77,11 +94,12 @@ export class Computer {
   }
   alerts(now = this.now()) {
     if (!this.on) return []; const out = [];
-    if (this.lowMem >= 3) out.push({ key: 'ram-low', level: 'warn', title: 'Memory almost full', body: `${Math.round(this.mem.freeMB / 102.4) / 10} GB free; ${this.apps.slice(0, 3).map((a) => `${a.name} ${(a.mb / 1024).toFixed(1)} GB`).join(', ')}` });
-    this.fresh = this.fresh.filter((p) => !this.portBook[p.key]?.ok && now - Date.parse(p.at) < 24 * 3600000);
-    for (const p of this.fresh.slice(0, 5)) out.push({ key: `port-${p.key}`, once: true, level: p.risky ? 'error' : 'warn', title: `${p.name} opened port ${p.port}`, body: p.scope === 'all' ? 'Reachable from every network this computer is on.' : 'Reachable from your local network.' });
-    for (const f of assess(this.health?.raw)) if (f.level === 'error') out.push({ key: `health-${f.code}`, level: 'error', title: `Computer: ${f.code.replace(/-/g, ' ')}`, body: f.x || (f.list || []).join(', ') || (f.n != null ? String(f.n) : '') });
-    for (const b of this.copies()) if (b.overdue) out.push({ key: `copy-${b.id}`, level: 'warn', title: `Backup overdue: ${b.name}`, body: b.last ? `last on ${b.last.slice(0, 10)}` : 'never run' });
+    if (this.lowMem >= 3) out.push({ key: 'ram-low', level: 'warn', title: 'Memory almost full', body: `${Math.round(this.mem.freeMB / 102.4) / 10} GB free; ${this.apps.slice(0, 3).map((a) => `${a.name} ${(a.mb / 1024).toFixed(1)} GB`).join(', ')}`, tk: 'al_ram' });
+    // new, not marked as known, and still open: one that closed again is no longer worth a look
+    const fresh = this.ports.filter((p) => { const b = this.portBook[p.key]; return b && !b.ok && now - Date.parse(b.at) < 24 * 3600000; });
+    for (const p of fresh.slice(0, 5)) out.push({ key: `port-${p.key}`, once: true, after: 2, level: p.risky ? 'error' : 'warn', title: `${p.name} opened port ${p.port}`, body: p.scope === 'all' ? 'Reachable from every network this computer is on.' : 'Reachable from your local network.', tk: 'al_port', bk: p.scope === 'all' ? 'al_port_all' : 'al_port_lan', v: { x: p.name, n: p.port } });
+    for (const f of assess(this.health?.raw)) if (f.level === 'error') out.push({ key: `health-${f.code}`, level: 'error', title: `Computer: ${f.code.replace(/-/g, ' ')}`, body: f.x || (f.list || []).join(', ') || (f.n != null ? String(f.n) : ''), tk: `hl_${f.code.replace(/-/g, '_')}`, bk: `hf_${f.code.replace(/-/g, '_')}`, v: { x: f.x, n: f.n, v: f.v } });
+    for (const b of this.copies()) if (b.overdue) out.push({ key: `copy-${b.id}`, level: 'warn', title: `Backup overdue: ${b.name}`, body: b.last ? `last on ${b.last.slice(0, 10)}` : 'never run', tk: 'al_copy', bk: b.last ? 'al_copy_last' : 'al_copy_never', v: { x: b.name, d: b.last?.slice(0, 10) } });
     return out;
   }
   async runRule(r) {

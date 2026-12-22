@@ -112,6 +112,20 @@ export function folder(scan, p = scan.root) {
   return { path: p, parent: p === scan.root ? null : P(scan).dirname(p), bytes: n[1], files: n[2], newest: n[3], about: explain(p), children: list, restBytes: Math.max(0, n[1] - shown) };
 }
 
+// A handful of parts that say what fills the drive. The top folders, except
+// that one holding most of the space is opened, since "Users" explains little.
+export function diskParts(scan, { max = 5, share = 0.4 } = {}) {
+  const { node, kids } = index(scan); const root = node.get(scan.root); if (!root || !root[1]) return [];
+  const px = P(scan); let list = (kids.get(scan.root) || []).slice();
+  for (let i = 0; i < 4; i++) {
+    const big = list.find((x) => x.dir && !x.rest && x.bytes > root[1] * share && !explain(x.path)?.stop); const ch = big && (kids.get(big.path) || []).filter((c) => c.bytes >= big.bytes * 0.1);
+    if (!ch?.length) break;
+    const rest = big.bytes - ch.reduce((a, c) => a + c.bytes, 0);
+    list = [...list.filter((x) => x !== big), ...ch, ...(rest > 0 ? [{ ...big, bytes: rest, rest: true }] : [])].sort((a, b) => b.bytes - a.bytes);
+  }
+  return list.sort((a, b) => b.bytes - a.bytes).slice(0, max).map((x) => ({ path: x.path, name: nameOf(x.path, px), gb: Math.round(x.bytes / 1073741824 * 10) / 10 }));
+}
+
 // The things that hold the space, not the folders on the way to them: keep
 // opening the largest entry until it is something known, a file, or a folder
 // whose size is spread over many small parts.

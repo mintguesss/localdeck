@@ -8,7 +8,7 @@ const SNAPSHOT = String.raw`
 $taskNames = @(); if ($env:LD_ARG_tasks) { $taskNames = $env:LD_ARG_tasks | ConvertFrom-Json }
 $procs = @(Get-CimInstance Win32_Process | ForEach-Object {
   $cl = $_.CommandLine; if ($cl -and $cl.Length -gt 600) { $cl = $cl.Substring(0,600) }
-  [pscustomobject]@{ pid=[int]$_.ProcessId; ppid=[int]$_.ParentProcessId; name=$_.Name; exe=$_.ExecutablePath; cmd=$cl; wsMB=[math]::Round($_.WorkingSetSize/1MB) }
+  [pscustomobject]@{ pid=[int]$_.ProcessId; ppid=[int]$_.ParentProcessId; name=$_.Name; exe=$_.ExecutablePath; cmd=$cl; wsMB=[math]::Round($_.WorkingSetSize/1MB); cpu=[math]::Round(([double]$_.KernelModeTime+[double]$_.UserModeTime)/1e7,2) }
 })
 $listen = @()
 $gpu = @{}

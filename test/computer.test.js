@@ -186,6 +186,12 @@ function rig(over = {}) {
   return { dir, home, hub, c, sys, did, config, finish: async () => { for (const j of c.jobs) await j.done; } };
 }
 
+test('a new open port is an alert only while it stays open', () => {
+  const { c, hub } = rig(); const look = (...ports) => { hub.snap = { ...hub.snap, listen: ports.map((port) => ({ addr: '0.0.0.0', port, pid: PROCS[0].pid })) }; c.observe({ statuses: {}, disks: [], gpu: null, now: new Date() }); return c.alerts(new Date()).filter((a) => a.tk === 'al_port').map((a) => a.v.n); };
+  assert.deepEqual(look(4000), [], 'the first look is the baseline'); assert.deepEqual(look(4000, 4001), [4001]); assert.deepEqual(look(4000), [], 'closed again'); assert.deepEqual(look(4000, 4001), [4001]);
+  c.knowPort(c.ports.find((p) => p.port === 4001).key); assert.deepEqual(look(4000, 4001), []);
+});
+
 test('deleting: planned, checked twice, to the recycle bin, and only what was shown', async () => {
   const { home, c, did, sys, finish: done, config } = rig(); const f = put(path.join(home, 'stuff', 'big.iso'), 1000); const keep = put(path.join(home, 'stuff', 'keep.txt'), 5);
   const p = await c.prepare('trash', { paths: [f, path.join(home, 'none'), home, config.__file] }); assert.equal(p.preview.bytes, 1000); assert.deepEqual(p.preview.blocked.map((b) => b.code), ['missing', 'home', 'other-user']); assert.equal(did.length, 0, 'planning changes nothing');

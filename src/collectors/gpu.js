@@ -25,6 +25,7 @@ export class UtilSampler {
     while (list.length && list[0][0] < at - this.keepMs) list.shift();
     this.samples.set(i, list);
   }
+  latest(index, now = Date.now()) { const x = this.samples.get(index)?.at(-1); return x && now - x[0] < 10000 ? x[1] : null; }
   // { avg, peak, n } over the last windowMs, or null without samples
   stats(index, windowMs, now = Date.now()) {
     const list = (this.samples.get(index) || []).filter(([t]) => t >= now - windowMs);

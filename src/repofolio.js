@@ -29,6 +29,24 @@ export async function loadInventory(src) {
   return { source: /^https?:/.test(src) ? src : path.basename(path.dirname(path.dirname(src))) + '/out/inventory.json', generatedAt: j.generatedAt, repos: (j.repos || []).map(slim) };
 }
 
+// A repofolio site publishes projects.json (public repos only) every time it is
+// rebuilt, so it is usually fresher than a scan done by hand on this machine.
+export async function loadSite(url) {
+  if (!url) return null;
+  const j = await (await fetch(new URL('projects.json', url.endsWith('/') || url.endsWith('.json') ? url : `${url}/`), { signal: AbortSignal.timeout(10000) })).json();
+  return { generatedAt: j.generatedAt, repos: (j.projects || []).filter((r) => r.repo).map((r) => ({ fullName: r.repo, name: r.name, status: r.status, stars: r.stars, archived: r.status === 'archived', category: r.category || null, summary: r.summary || '' })) };
+}
+// The newer one wins for what both know. Findings and uptime from an old scan
+// are dropped after a week: they are more likely wrong than useful.
+export function mergeSite(inv, site, { now = Date.now(), maxAgeMs = 7 * 86400000 } = {}) {
+  const old = inv && now - Date.parse(inv.generatedAt) > maxAgeMs;
+  const base = inv ? { ...inv, repos: inv.repos.map((r) => (old ? { ...r, deployments: [], health: [], release: null } : r)) } : null;
+  if (!site || (inv && Date.parse(inv.generatedAt) >= Date.parse(site.generatedAt))) return base;
+  const m = new Map((base?.repos || []).map((r) => [String(r.fullName).toLowerCase(), r]));
+  for (const r of site.repos) { const k = r.fullName.toLowerCase(); m.set(k, { deployments: [], health: [], release: null, ...m.get(k), ...r }); }
+  return { source: 'projects.json', generatedAt: site.generatedAt, repos: [...m.values()] };
+}
+
 function slim(r) {
   return {
     fullName: r.fullName, name: r.name, url: r.url, private: r.private, archived: r.archived, status: r.status, stars: r.stars, stale: r.stale,

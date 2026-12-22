@@ -10,6 +10,7 @@ import { Hub } from './hub.js';
 import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
 import { DemoComputer } from './demo-computer.js';
+import { groupModels } from './ai/model-use.js';
 
 const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -136,15 +137,24 @@ export class DemoHub extends Hub {
     this.suggested = [{ path: path.join(home, 'source', 'repos'), count: 4, why: 'common' }, { path: path.join(home, 'Documents', 'GitHub'), count: 2, why: 'recent' }];
     this.autoRoots = [];
     for (const p of this.projects) { this.aiScan[p.path] = { at: new Date().toISOString(), files: 40, providers: p.__ai }; delete p.__ai; }
+    const W = { 'lecture-transcriber': [2, 5, 3, 0, 4, 7, 6, 9, 3, 5, 8, 11], ComfyUI: [0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0], 'side-webapp': [0, 0, 0, 3, 8, 12, 9, 4, 6, 10, 7, 13], 'notes-api': [1, 0, 2, 0, 0, 1, 4, 2, 0, 0, 3, 2], dotfiles: [0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0] };
+    for (const p of this.projects) p.weeks = W[p.name] || new Array(12).fill(0);
+    if (!Object.keys(this.todos.data).length) { this.todos.change(this.projects[0].path, { op: 'add', text: 'Export speaker labels to SRT' }); this.todos.change(this.projects[0].path, { op: 'add', text: 'Try the smaller model on battery' }); this.todos.change(this.projects[2].path, { op: 'add', text: 'Yearly plan toggle on the pricing page' }); }
     this.repofolio = { source: 'projects/out/inventory.json', generatedAt: new Date().toISOString(), repos: [] };
     this.repofolioByProject = {
-      'side-webapp': { fullName: 'example/side-webapp', status: 'active', stars: 128, release: 'v1.4.0', deployments: [{ name: 'production', url: 'https://example.com', ok: true }], health: [] },
-      'lecture-transcriber': { fullName: 'example/lecture-transcriber', status: 'active', stars: 41, release: 'v0.9.2', deployments: [], health: [{ level: 'warn', message: 'No LICENSE' }] },
-      'old-experiment': { fullName: 'example/old-experiment', status: 'paused', stars: 3, deployments: [{ name: 'demo', url: 'https://old.example.com', ok: false }], health: [] },
+      'side-webapp': { fullName: 'example/side-webapp', category: 'web', summary: 'Landing page and billing for a side project', status: 'active', stars: 128, release: 'v1.4.0', deployments: [{ name: 'production', url: 'https://example.com', ok: true }], health: [] },
+      'lecture-transcriber': { fullName: 'example/lecture-transcriber', category: 'ai', summary: 'Live transcripts and notes for lectures, all on this machine', status: 'active', stars: 41, release: 'v0.9.2', deployments: [], health: [{ level: 'warn', message: 'No LICENSE' }] },
+      'old-experiment': { fullName: 'example/old-experiment', category: 'ai', summary: 'Trying retrieval on old notes', status: 'paused', stars: 3, deployments: [{ name: 'demo', url: 'https://old.example.com', ok: false }], health: [] },
     };
     this.emit('projects', this.projects);
   }
   async scanSizes() {}
+  demoDetail(p) {
+    const now = Date.now(); const at = (d) => new Date(now - d * 86400000).toISOString(); const g = p.git || {};
+    const L = { 'side-webapp': ['Pricing page', 'Fix the footer on phones', 'Stripe webhook retries', 'Dark mode colours'], 'lecture-transcriber': ['Speaker labels in the export', 'Faster start with a warm model', 'Notes keep their timestamps', 'Handle silence at the start'] }[p.name] || [g.lastCommitSubject || 'First version'];
+    return { isRepo: Boolean(g.isRepo), files: g.changed ? [{ path: 'server/export.py', kind: 'changed' }, { path: 'web/labels.css', kind: 'new' }].slice(0, g.changed) : [], more: 0, commits: L.map((s, i) => ({ hash: `a1b2c${i}d`, at: at((g.lastCommitAt ? (now - Date.parse(g.lastCommitAt)) / 86400000 : 0) + i * 1.7), subject: s, waiting: i < (g.ahead || 0) })), github: g.remote ? { issues: p.name.length % 5, prs: p.name.length % 2, checks: p.name === 'notes-api' ? 'failure' : 'success' } : null };
+  }
+  demoDid(p, what) { if (what === 'push') p.git.ahead = 0; else p.git.behind = 0; this.emit('projects', this.projects); }
   async inferSchedule() {}
   async scanAi() {}
   async refreshRepofolio() {}
@@ -182,7 +192,7 @@ export class DemoHub extends Hub {
     this.trackUptime(statuses, now);
     this.state = {
       ...this.state, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus, mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length, unclaimedByGpu, cpuPct: 18 + Math.round(r() * 20),
-      mem, computer: { on: true, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
+      mem, ...this.computer.brief(), computer: { on: true, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
       statuses, otherGpuProcesses: [{ pid: 4120, name: 'dwm.exe', dedicatedMB: 410 }, { pid: 9900, name: 'chrome.exe', dedicatedMB: other - 410 }], unclaimedVramMB: other,
       ollama: { ok: true, models: s.up.ollama && s.ollamaModel ? [{ name: s.ollamaModel, vramMB: 5200, sizeMB: 5200 }] : [] }, scheduler: sched, activeWindows: windows,
       tailscale: { ok: true, serve: [{ port: 8899 }, { port: 8188 }], self: { dnsName: 'demo-box.example.ts.net' } },
@@ -211,6 +221,11 @@ export class DemoHub extends Hub {
     return { ok: true, message: `${action} (demo: nothing real was touched)` };
   }
 
+  pulse() {
+    const w = (a, b, k) => Math.round(a + b * Math.sin(Date.now() / k) + Math.random() * 4); const g = this.state.gpus || [];
+    return { cpuPct: w(27, 9, 5200), usedMB: 41000 + w(0, 500, 9000), gpus: g.map((x) => ({ index: x.index, utilPct: Math.max(0, Math.min(100, w(x.utilPct, 5, 3100))) })), gpuPct: g[0] ? Math.max(0, Math.min(100, w(g[0].utilPct, 5, 3100))) : null };
+  }
+
   async refreshModels() {
     const GB = 1e9; const now = Date.now(); const ago = (d) => new Date(now - d * 86400000).toISOString();
     const call = (m) => this.calls.calls.find((c) => c.model === m)?.at || null;
@@ -230,6 +245,8 @@ export class DemoHub extends Hub {
     ].map((m) => ({ ...m, bytes: Math.round(m.bytes), lastCalledAt: call(m.name) })).filter((m) => !(this.deletedModels || new Set()).has(m.id)).sort((a, b) => b.bytes - a.bytes);
     const bySource = {}; for (const m of items) { const b = bySource[m.source] ||= { count: 0, bytes: 0 }; b.count++; b.bytes += m.bytes; }
     this.models = { at: new Date().toISOString(), items, bySource, totalBytes: items.reduce((a, m) => a + m.bytes, 0), sources: { ollama: { ok: true, url: 'http://127.0.0.1:11434' }, hf: { dir: '~/.cache/huggingface/hub' }, roots: [{ dir: 'D:\\projects\\ComfyUI\\models', label: 'ComfyUI' }, { dir: '~/.lmstudio/models', label: 'LM Studio' }] } };
+    const U = { 'qwen3:8b': [['notes-api', 'calls', []], ['lecture-transcriber', 'code', ['server/summary.py', 'config.yaml']]], 'nomic-embed-text': [['notes-api', 'code', ['search/embed.go']]], 'openai/whisper-large-v3': [['lecture-transcriber', 'code', ['server/transcribe.py']]], 'BAAI/bge-m3': [['old-experiment', 'scripts', ['scripts/try-rag.py']]], 'gemma3:12b': [], 'llama3.3:70b': [] };
+    this.models.groups = groupModels(items, this.models.sources.roots).map((g) => ({ ...g, uses: (U[g.name] || (g.root === 'ComfyUI' ? [['ComfyUI', 'folder', []]] : [])).map(([project, how, files]) => ({ project, how, files, more: 0, at: how === 'calls' ? call(g.name) : undefined })) }));
     return this.models;
   }
 

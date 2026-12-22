@@ -24,6 +24,8 @@ import { freeMB } from './computer/sys.js';
 import { splitCmd } from './discover.js';
 import net from 'node:net';
 import { scanModels, deleteModel } from './models.js';
+import { groupModels, traceUse } from './ai/model-use.js';
+import { TodoBook, weekly } from './workbench.js';
 import { evaluate, AlertBook } from './alerts.js';
 import { createNotifier } from './notify/index.js';
 import { readServersMd, checkExposure, registryDrift, suggestPort } from './rules.js';
@@ -35,7 +37,13 @@ import { KeyStore } from './ai/keys.js';
 import { scanProject } from './ai/scan.js';
 import { buildDigest } from './ai/helpers.js';
 import { pollPeer } from './peers.js';
-import { findInventory, loadInventory, joinProjects } from './repofolio.js';
+import { findInventory, loadInventory, loadSite, mergeSite, joinProjects } from './repofolio.js';
+
+// Older versions took one failed reading for a crash of everything at once.
+export function dropMisreads(crashes) {
+  const n = {}; for (const l of Object.values(crashes)) for (const c of l) n[c.at] = (n[c.at] || 0) + 1;
+  return Object.fromEntries(Object.entries(crashes).map(([id, l]) => [id, l.filter((c) => n[c.at] < 4)]));
+}
 
 export class Hub extends EventEmitter {
   constructor(config, { logger = console } = {}) {
@@ -72,7 +80,8 @@ export class Hub extends EventEmitter {
     this.keys = new KeyStore({ stateDir: config.stateDir });
     this.aiScan = this.loadJson('ai-scan.json', {});
     this.uptime = this.loadJson('uptime.json', {}); // id -> { hourKey: [upTicks, ticks] }
-    this.crashes = this.loadJson('crashes.json', {}); // id -> [{ at, restarted, message }]
+    this.todos = new TodoBook({ load: () => this.loadJson('todos.json', {}), save: (d) => this.saveJson('todos.json', d) }); this.weeks = {};
+    this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.userStopped = new Set();
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
@@ -167,10 +176,18 @@ export class Hub extends EventEmitter {
     this.timer = setTimeout(() => this.loop(), wait);
   }
 
-  cpuPct() {
+  // The few numbers that change all the time, for the live rings (every 1.5 s
+  // while a page is open). Costs next to nothing: no program is started for it.
+  pulse() {
+    const g = this.state.gpu; const mem = this.state.mem;
+    return { cpuPct: this.cpuPct('cpuPulse'), usedMB: isWindows && mem ? mem.totalMB - Math.round(os.freemem() / 1048576) : null, gpus: (this.state.gpus || []).map((x) => ({ index: x.index, utilPct: this.sampler?.latest(x.index) ?? x.utilPct ?? null })), gpuPct: g ? this.sampler?.latest(g.index) ?? g.utilPct ?? null : null };
+  }
+
+  cpuPct(key = 'cpuPrev') {
+    this[key] ||= this.cpuPrev; const prev = this[key];
     const now = os.cpus(); let idle = 0; let total = 0;
-    now.forEach((c, i) => { const p = this.cpuPrev[i]?.times || c.times; for (const k of Object.keys(c.times)) total += c.times[k] - p[k]; idle += c.times.idle - p.idle; });
-    this.cpuPrev = now;
+    now.forEach((c, i) => { const p = prev[i]?.times || c.times; for (const k of Object.keys(c.times)) total += c.times[k] - p[k]; idle += c.times.idle - p.idle; });
+    this[key] = now;
     return total ? Math.round((1 - idle / total) * 100) : 0;
   }
 
@@ -197,7 +214,8 @@ export class Hub extends EventEmitter {
         if (gpus.length) gpu = { ok: true, gpus, apps: [] };
       }
     }
-    const ports = listen || snap.listen || [];
+    // no listening port at all means the reading failed, not that every service stopped
+    const ports = listen?.length ? listen : snap.listen?.length ? snap.listen : this.snap?.listen || [];
     if (snap.ok) this.snap = { ...snap, listen: ports };
     else this.snap = { ...this.snap, listen: ports };
     if (!isWindows && gpu.apps?.length) this.snap.gpuProcesses = gpu.apps;
@@ -237,7 +255,7 @@ export class Hub extends EventEmitter {
     this.watchdog(resolved.services, now);
     this.state = {
       ...this.state, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
-      gpu: gpuInfo, gpus: gpu.gpus || [], cpuPct: this.cpuPct(), mem, disks: this.snap.disks,
+      gpu: gpuInfo, gpus: gpu.gpus || [], cpuPct: this.cpuPct(), mem, disks: this.snap.disks, ...this.computer.brief(),
       statuses: resolved.services, otherGpuProcesses: resolved.otherGpuProcesses, unclaimedVramMB: resolved.unclaimedVramMB, unclaimedByGpu: resolved.unclaimedByGpu,
       mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length,
       ollama: ollamaModels, scheduler: sched, activeWindows: windows,
@@ -311,7 +329,7 @@ export class Hub extends EventEmitter {
   oomAlerts(now) {
     const seen = new Set();
     return this.ooms.filter((o) => now - Date.parse(o.last || o.at) < 30 * 60000 && !o.dismissed && !seen.has(o.service || o.client) && seen.add(o.service || o.client))
-      .map((o) => ({ key: `oom-${o.service || o.client}`, once: true, level: 'error', title: `${this.service(o.service)?.name || o.service || o.client} ran out of VRAM`, body: `${o.triedMB ? `tried to allocate ${o.triedMB} MB; ` : ''}${o.usedMB ?? '?'} / ${o.totalMB ?? '?'} MB in use` }));
+      .map((o) => ({ key: `oom-${o.service || o.client}`, once: true, level: 'error', title: `${this.service(o.service)?.name || o.service || o.client} ran out of VRAM`, tk: 'al_oom', v: { x: this.service(o.service)?.name || o.service || o.client }, body: `${o.triedMB ? `tried to allocate ${o.triedMB} MB; ` : ''}${o.usedMB ?? '?'} / ${o.totalMB ?? '?'} MB in use` }));
   }
   // The one fix LocalDeck can make itself: a peak that was set too low.
   applyOomFix(id, actor = 'ui') {
@@ -334,7 +352,9 @@ export class Hub extends EventEmitter {
       const owner = m.source === 'ollama' ? ollamaId : this.services.find((s) => s.gpu && (s.name === m.root || s.id === m.root))?.id || null;
       return { ...x, fit: fitModel(x, { scheduler: this.scheduler, ctx, measured: this.measured, factor, owner }) };
     });
-    return { ...this.models, items, fit: { factor: Math.round(factor * 100) / 100, measured: Object.keys(this.measured.data).length } };
+    // a model deleted since the scan leaves its group; one scanned by an older version has no groups yet
+    const have = new Map(items.map((x) => [x.id, x])); const groups = (this.models.groups || groupModels(items, this.models.sources?.roots).map((g) => ({ ...g, uses: [] }))).map((g) => { const ids = g.ids.filter((i) => have.has(i)); return { ...g, ids, bytes: ids.reduce((a, i) => a + have.get(i).bytes, 0) }; }).filter((g) => g.ids.length);
+    return { ...this.models, items, groups, fit: { factor: Math.round(factor * 100) / 100, measured: Object.keys(this.measured.data).length } };
   }
 
   async projectInputs() {
@@ -368,6 +388,8 @@ export class Hub extends EventEmitter {
     const out = [];
     for (const p of list) out.push({ ...p, git: await gitInfo(p.path).catch(() => ({ isRepo: false })), size: this.sizes[p.path] || null });
     this.projects = out;
+    // commits per week only change when there is a new commit (or the week turns)
+    for (const p of out) { const k = `${p.git?.lastCommitAt}|${Math.floor(Date.now() / 86400000)}`; if (this.weeks[p.path]?.k !== k) this.weeks[p.path] = { k, n: await weekly(p.path).catch(() => []) }; p.weeks = this.weeks[p.path].n; }
     this.emit('projects', out);
   }
 
@@ -402,7 +424,8 @@ export class Hub extends EventEmitter {
     return {
       findings: projectFindings(this.projects, { idleDays: this.config.maintenance.idleDays }),
       cleanup: cleanupCandidates(this.projects, { idleDays: this.config.maintenance.idleDays, inUse: this.projectsInUse() }),
-      exposure: this.state.exposure || [], drift: this.state.drift || [], freePorts: this.state.freePorts || [],
+      exposure: this.state.exposure || [], drift: this.state.drift || [], freePorts: this.state.freePorts || [], registry: Boolean(this.config.rules.serversMd),
+      crashes: this.services.map((s) => { const l = (this.crashes[s.id] || []).filter((c) => Date.now() - Date.parse(c.at) < 7 * 86400000); return { id: s.id, n: l.length, last: l.map((c) => c.at).sort().pop() || null }; }).filter((c) => c.n),
     };
   }
 
@@ -577,7 +600,9 @@ export class Hub extends EventEmitter {
     if (!this.prevStatuses) return;
     for (const s of this.services) {
       const was = this.prevStatuses[s.id]?.up; const is = statuses[s.id]?.up;
-      if (!was || is || this.userStopped.has(s.id) || this.scheduler.preempted.has(s.id) || s.self) continue;
+      if (is || this.userStopped.has(s.id) || this.scheduler.preempted.has(s.id) || s.self) { this.fell.delete(s.id); continue; }
+      if (was) { this.fell.add(s.id); continue; } // look once more: one bad reading is not a crash
+      if (!this.fell.delete(s.id)) continue;
       const list = this.crashes[s.id] || (this.crashes[s.id] = []);
       const recent = list.filter((c) => now - new Date(c.at) < 3600000 && c.restarted).length;
       const want = s.restart?.onCrash === true && recent < (s.restart.maxPerHour ?? 3);
@@ -651,8 +676,10 @@ export class Hub extends EventEmitter {
 
   async refreshRepofolio() {
     const src = findInventory(this.config, this.projects);
-    if (!src) { this.repofolio = null; this.repofolioByProject = {}; return; }
-    this.repofolio = await loadInventory(src);
+    const url = this.config.repofolio?.site;
+    if (!src && !url) { this.repofolio = null; this.repofolioByProject = {}; return; }
+    const site = await loadSite(url).catch((e) => { this.logger.warn(`repofolio site: ${e.message}`); return null; });
+    this.repofolio = mergeSite(src ? await loadInventory(src) : null, site);
     this.repofolioByProject = joinProjects(this.projects, this.repofolio);
   }
 
@@ -684,8 +711,17 @@ export class Hub extends EventEmitter {
     if (this.modelScan) return this.modelScan;
     // "models" folders the size scan found inside projects count as model folders too
     const extraDirs = this.projects.flatMap((p) => (this.sizes[p.path]?.buckets || []).filter((b) => b.kind === 'models').map((b) => ({ dir: b.path, label: p.name })));
-    this.modelScan = scanModels({ config: this.config, calls: this.calls.calls, extraDirs }).then((m) => { this.models = m; this.saveJson('models.json', m); return m; }).finally(() => { this.modelScan = null; });
+    this.modelScan = scanModels({ config: this.config, calls: this.calls.calls, extraDirs }).then((m) => this.traceModels(m)).then((m) => { this.models = m; this.saveJson('models.json', m); return m; }).finally(() => { this.modelScan = null; });
     return this.modelScan;
+  }
+
+  // which model is used where; a scan without it is still worth showing
+  async traceModels(m) {
+    try {
+      const by = new Map(m.items.map((x) => [x.id, x])); const a = this.config.ai || {};
+      m.groups = await traceUse(groupModels(m.items, m.sources?.roots), { projects: this.projects, calls: this.calls.calls, assistant: a.provider === 'anthropic' || a.provider === 'openai' ? null : a.ollama?.model, skip: [path.resolve(import.meta.dirname, '..')], pathOf: (g) => by.get(g.ids[0])?.path });
+    } catch (e) { this.logger.warn(`model use: ${e.message}`); m.groups = groupModels(m.items, m.sources?.roots).map((g) => ({ ...g, uses: [] })); }
+    return m;
   }
 
   async deleteModel(id, actor = 'ui') {

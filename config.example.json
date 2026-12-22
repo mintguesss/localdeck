@@ -220,6 +220,7 @@
   },
   "peers": [],
   "repofolio": {
-    "inventory": ""
+    "inventory": "",
+    "site": ""
   }
 }

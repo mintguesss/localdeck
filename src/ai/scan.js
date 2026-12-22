@@ -69,6 +69,7 @@ export async function scanProject(dir, { maxFiles = 500, maxBytes = 300 * 1024 }
     }
   }
   await walk(dir, 0);
+  const oai = found.get('openai'); if (oai && oai.kinds.size === 1 && oai.kinds.has('model') && [...oai.models.keys()].every((m) => /^o\d$/.test(m))) found.delete('openai');
   const providers = [...found.entries()].map(([id, f]) => ({ id, kinds: [...f.kinds], models: [...f.models.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([m]) => m) }));
   return { at: new Date().toISOString(), files, providers };
 }

@@ -16,6 +16,7 @@ export const DEFAULTS = {
   projectDepth: 3,                // how many folder levels to look down for projects
   projects: [],                   // projects added by hand: [{ path, name? }]
   ignoreProjects: [],             // hidden project folders
+  projectGroups: {},              // folder -> active | maintenance | done | paused | archived, set on the projects page
   // other places projects come from; autoRoots: with no roots set, scan suggested folders
   projectSources: { editors: true, services: true, autoRoots: true },
   // how often each part refreshes (unset = default; older keys tickSeconds,
@@ -68,7 +69,7 @@ export const DEFAULTS = {
   models: { dirs: [], hfCache: '', scanHours: 12 },   // model library: extra folders to scan for model files
 
   digest: { enabled: false, at: '08:30', useAi: false },
-  repofolio: { inventory: '' },
+  repofolio: { inventory: '', site: '' },
   tailscale: { exe: '' },
 };
 

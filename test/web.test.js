@@ -25,7 +25,7 @@ test('i18n: both languages have the same keys and placeholders', () => {
 
 test('i18n: every literal key used by the pages exists', () => {
   const en = strings().en; const missing = new Set();
-  for (const f of ['app.js', 'features.js', 'computer.js']) {
+  for (const f of ['app.js', 'features.js', 'computer.js', 'signin.js', 'pages.js', 'projects.js', 'library.js']) {
     const code = fs.readFileSync(path.join(WEB, f), 'utf8');
     for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) if (!(m[1] in en)) missing.add(`${f}: ${m[1]}`);
   }

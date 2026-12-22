@@ -37,6 +37,8 @@ LocalDeck watches all of it:
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
 - **Daily digest.** One message a morning: what was down, crashes, VRAM peak, AI calls, disk space.
 - **Several machines.** Add another LocalDeck by URL and token and it shows up on the overview.
+- **Who uses what.** The overview names the programs behind memory, processor and each drive. The Models page groups weight files into models, says what each one does, and shows which project uses it and in which file.
+- **Projects you can work from.** A to-do list per project, its latest commits, unfinished files and GitHub checks, with buttons to push, update, or open the folder, a terminal or VS Code. The first page collects every open to-do and everything that needs a hand. Pushing shows the commits first; updating only fast-forwards; nothing is ever committed, merged or reset for you.
 - **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
@@ -51,9 +53,19 @@ LocalDeck watches all of it:
 
 No database and no build step. One dependency, optional (the Anthropic SDK for the assistant). Node 20+. Windows, Linux and macOS; NVIDIA, AMD (ROCm) and Apple silicon.
 
-| Usage report | Model library | Services | Phone |
-|---|---|---|---|
-| ![Usage report](docs/screenshots/report.jpg) | ![Model library](docs/screenshots/models.jpg) | ![Services](docs/screenshots/services.jpg) | ![Mobile](docs/screenshots/mobile.jpg) |
+| Projects | Models |
+|---|---|
+| ![A project with its to-dos, commits and sync state](docs/screenshots/projects.jpg) | ![One model: where it is used and whether it fits](docs/screenshots/models.jpg) |
+| **VRAM usage report** | **Who uses which AI** |
+| ![Usage report](docs/screenshots/report.jpg) | ![AI by project and provider](docs/screenshots/ai.jpg) |
+
+<details><summary>Services, and on a phone</summary>
+
+![Services](docs/screenshots/services.jpg)
+
+<img src="docs/screenshots/mobile.jpg" alt="On a phone" width="300">
+
+</details>
 
 ## Try it in 10 seconds
 
@@ -298,9 +310,18 @@ The log keeps the last 500 calls in `.state/ai-calls.json`. It never stores prom
 
 Each peer is another LocalDeck. The overview shows its services, GPU and alerts. Its token stays in an environment variable, or in the Settings page.
 
+## Signing in on another device
+
+On a device that is already signed in, open **Settings → Sign in another device**. A phone scans the QR code; another computer opens the same address and types the 8-character code. A code signs in one device, lasts three minutes, and stops working after 10 wrong tries.
+The QR code uses the address you are on, or the `tailscale serve` address when you are on localhost.
+
+If the login token is refused on another computer, press **Show** first: password managers go by host name and ignore the port, so they may fill in the password of another service on the same machine.
+Failed sign-ins are listed under **Upkeep → Audit log**, without what was typed.
+
 ## repofolio
 
 LocalDeck looks for a project that has `repofolio.config.yml` and reads its `out/inventory.json`. To point at one directly, set `"repofolio": { "inventory": "/path/to/inventory.json" }`.
+If repofolio publishes your site, add its address as `"site": "https://you.github.io/hub/"`: LocalDeck then takes the status and stars of public repos from its `projects.json` whenever that is newer than the scan. Findings from a scan older than a week are hidden.
 The Projects page then shows each repo's stars, latest release, deployments and health issues.
 The other way, `GET /api/export/localdeck.json` (or `localdeck export`) lists which repos run here, their uptime and the AI they use.
 It contains no paths, ports or hostnames, so [repofolio](https://github.com/mintguesss/repofolio) can show it on its private admin page.

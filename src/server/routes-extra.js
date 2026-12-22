@@ -10,7 +10,9 @@ import { listBackups, readBackup, diffConfig, redactConfig, keepSecrets } from '
 import { usageCsv } from '../gpu/usage.js';
 import { fitModel } from '../gpu/fit.js';
 import { explainLog, parseWindow } from '../ai/helpers.js';
-import { exportForRepofolio } from '../repofolio.js';
+import { exportForRepofolio, repoOf } from '../repofolio.js';
+import { gitDetail, github, openHere, pull, push } from '../workbench.js';
+import { isDirectLocal } from './pair.js';
 import { PRESETS } from '../gpu/unload.js';
 import { channelTypes, channelFields } from '../notify/index.js';
 
@@ -65,6 +67,8 @@ const cleanService = (b) => {
   return s;
 };
 
+// LocalDeck's own folder names every provider it supports; that says nothing about use
+const SELF = path.resolve(import.meta.dirname, '..', '..').toLowerCase();
 export async function extraRoutes({ req, res, p, url, hub, config, send, body, actor, rebuildAssistant }) {
   let m;
   const assistant = () => hub.assistant;
@@ -103,7 +107,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   }
   if ((m = p.match(/^\/api\/ai\/keys\/([a-z]+)\/test$/)) && req.method === 'POST') return send(res, 200, await hub.keys.test(m[1])), true;
   if (p === '/api/ai/projects') {
-    const rows = (hub.projects || []).map((pr) => ({ id: pr.id, name: pr.name, group: pr.group, providers: hub.aiScan[pr.path]?.providers || [], scannedAt: hub.aiScan[pr.path]?.at || null }));
+    const rows = (hub.projects || []).map((pr) => ({ id: pr.id, name: pr.name, group: pr.group, self: path.resolve(pr.path).toLowerCase() === SELF, providers: hub.aiScan[pr.path]?.providers || [], scannedAt: hub.aiScan[pr.path]?.at || null }));
     return send(res, 200, rows), true;
   }
   if (p === '/api/ai/projects/rescan' && req.method === 'POST') { hub.scanAi().catch(() => {}); return send(res, 202, { ok: true }), true; }
@@ -161,6 +165,29 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     const r = await apply({ ignoreProjects: [...cur] }, () => hub.runJob('projects'));
     if (config.demo && r.status === 200) hub.projects = hub.projects.filter((x) => !cur.has(path.resolve(x.path)));
     return send(res, r.status, r.data), true;
+  }
+
+  // to-dos, details and actions for one project
+  if (p === '/api/projects/todos' && req.method === 'GET') return send(res, 200, { todos: hub.todos.all(hub.projects), local: isDirectLocal(req), platform: process.platform }), true;
+  if ((p === '/api/projects/detail' && req.method === 'GET') || (['/api/projects/todo', '/api/projects/do'].includes(p) && req.method === 'POST')) {
+    const b = req.method === 'POST' ? await body(req) : { id: url.searchParams.get('id') }; const pr = hub.projects.find((x) => x.id === b.id); if (!pr) return send(res, 404, { error: 'unknown project' }), true;
+    if (p === '/api/projects/todo') { const r = hub.todos.change(pr.path, { op: b.op, id: b.item, text: b.text }); return send(res, r.ok ? 200 : 400, r), true; }
+    if (p === '/api/projects/detail') { if (hub.demoDetail) return send(res, 200, hub.demoDetail(pr)), true; const [g, gh] = await Promise.all([gitDetail(pr.path), pr.git?.remote ? github(repoOf(pr.git.remote)) : null]); return send(res, 200, { ...g, github: gh }), true; }
+    if (['folder', 'terminal'].includes(b.what)) { if (!isDirectLocal(req)) return send(res, 403, { error: 'only on the computer itself' }), true; return send(res, 200, config.demo ? { ok: true, message: 'demo' } : openHere(b.what, pr.path)), true; }
+    if (!['push', 'pull'].includes(b.what) || !pr.git?.isRepo) return send(res, 400, { error: 'unknown action' }), true;
+    const r = config.demo ? { ok: true, message: 'demo' } : await (b.what === 'push' ? push : pull)(pr.path);
+    hub.audit({ actor, action: `git-${b.what}`, service: pr.name, ok: r.ok, message: r.message });
+    if (r.ok) { if (hub.demoDid) hub.demoDid(pr, b.what); else await hub.refreshProjects().catch(() => {}); }
+    return send(res, r.ok ? 200 : 500, r), true;
+  }
+
+  // move a project to another group on the projects page ('' goes back to automatic)
+  if (p === '/api/projects/group' && req.method === 'POST') {
+    const b = await body(req); const d = cleanPath(b.path); const pr = hub.projects.find((x) => path.resolve(x.path).toLowerCase() === d.toLowerCase());
+    if (!pr) return send(res, 404, { error: 'unknown project' }), true;
+    if (b.group && !['active', 'maintenance', 'done', 'paused', 'archived'].includes(b.group)) return send(res, 400, { error: 'unknown group' }), true;
+    const r = await apply({ projectGroups: { [pr.path]: b.group || null } });
+    return send(res, r.status, r.status === 200 ? { ok: true, groups: config.projectGroups || {} } : r.data), true;
   }
 
   // ---- refresh intervals ----
