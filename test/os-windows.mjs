@@ -31,7 +31,8 @@ assert.equal((await c.prepare('end', { key: 'windows' })).error, 'blocked'); ass
 const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; execFileSync('reg', ['add', RUN, '/v', 'LD-Test', '/d', 'cmd /c rem', '/f']); const entry = async () => (await c.startupList()).items.find((e) => e.name === 'LD-Test');
 assert.equal((await entry()).enabled, true); for (const on of [false, true, false]) { p = await c.prepare('startup', { id: (await entry()).id, on }); assert.equal((await c.run(p.id)).ok, true); assert.equal((await entry()).enabled, on); } assert.match(execFileSync('reg', ['query', RUN, '/v', 'LD-Test'], { encoding: 'utf8' }), /cmd \/c rem/); step('startup entries switch off and on, and are never removed');
 
-const helpers = () => Number(execFileSync('powershell', ['-NoProfile', '-Command', `@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid}" | Where-Object { $_.CommandLine -match 'EncodedCommand' }).Count`], { encoding: 'utf8' }).trim());
+// the helper carries a long encoded script; the query that counts it doesn't
+const helpers = () => Number(execFileSync('powershell', ['-NoProfile', '-Command', `@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid}" | Where-Object { $_.CommandLine -match 'EncodedCommand [A-Za-z0-9+/=]{40}' }).Count`], { encoding: 'utf8' }).trim());
 c.setAwake(true); await wait(2500); assert.equal(helpers(), 1); c.setAwake(false); await wait(1500); assert.equal(helpers(), 0); step('keep-awake starts and stops');
 assert.ok((await realSys.health()).uptimeDays >= 0); assert.ok((await realSys.sample()).memTotalMB > 0); const scan = await realSys.scan('C:\\'); assert.ok(scan.total > 1e9 && scan.nodes.length > 10); step(`health, sampling and a scan of C: (${Math.round(scan.total / 1e9)} GB, ${Math.round(scan.ms / 1000)} s)`);
 c.stop(); console.log('\nreal Windows actions: all good'); process.exit(0);

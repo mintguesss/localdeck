@@ -85,9 +85,10 @@ test('duplicates: same content, and archives next to their unpacked folder', asy
   const d = await duplicates(s, async (p) => (p.endsWith('c.mkv') ? 'other' : 'same')); assert.deepEqual(d.map((x) => [x.code, x.keep, x.extra]), [['unpacked', 'D:\\notes', ['D:\\notes.zip']], ['same', 'D:\\a.mkv', ['D:\\b\\a.mkv']]]);
 });
 test('scanner: sizes add up, links are not followed, output of the Windows scanner parses', async () => {
-  const d = tmp(); put(path.join(d, 'a', 'big.bin'), 5000); put(path.join(d, 'a', 'b', 'x.txt'), 300); put(path.join(d, 'c.txt'), 20);
+  const d = tmp(); put(path.join(d, 'a', 'big.bin'), 50000); put(path.join(d, 'a', 'b', 'x.txt'), 300); put(path.join(d, 'c.txt'), 20);
   const outside = tmp(); put(path.join(outside, 'huge'), 90000); fs.symlinkSync(outside, path.join(d, 'link'), 'junction');
-  const s = await scanNode(d, { minDir: 1, minFile: 1000 }); if (process.platform === 'win32') assert.equal(s.total, 5320); assert.ok(s.total < 90000); assert.equal(s.files, 3); assert.deepEqual(s.big.map((b) => path.basename(b[0])), ['big.bin']); assert.ok(s.nodes.some((n) => n[0] === path.join(d, 'a', 'b')));
+  const s = await scanNode(d, { minDir: 1, minFile: 20000 }); // small files fill a whole disk block on Linux and macOS
+  if (process.platform === 'win32') assert.equal(s.total, 50320); assert.ok(s.total < 90000); assert.equal(s.files, 3); assert.deepEqual(s.big.map((b) => path.basename(b[0])), ['big.bin']); assert.ok(s.nodes.some((n) => n[0] === path.join(d, 'a', 'b')));
   await assert.rejects(scanNode(d, { cancelled: () => true }), /cancelled/);
   const acc = { root: 'C:\\', nodes: [], big: [], kinds: {} }; let prog; for (const l of ['P\t5\t100\tC:\\x', 'F\t99\t7\tC:\\x\\y z.bin', 'D\t120\t3\t7\tC:\\x', 'E\t99\t1\t.bin', 'E\t21\t2\t', 'S\t120\t3\t2\t1\t0\t45', 'noise']) parseScanLine(l, acc, (p) => { prog = p; });
   const f = finish(acc); assert.equal(f.total, 120); assert.deepEqual(f.big, [['C:\\x\\y z.bin', 99, 7]]); assert.equal(f.kinds['.bin'][0], 99); assert.equal(prog.files, 5); assert.equal(f.denied, 1);
