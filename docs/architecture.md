@@ -26,10 +26,21 @@ src/repofolio.js         read repofolio inventory.json, publish localdeck.json
 src/demo.js              demo hub with made-up data (localdeck demo)
 src/rules.js             SERVERS.md tables, exposure rules, registry drift, free-port suggestions
 src/alerts.js            alert rules + debounce; src/notify/* channel plugins
+src/preview.js           "open it here": finds how a project runs, starts and stops it, the tailnet door
+src/ai/landscape.js      Claude model states, provider status, AI tools on this computer
+src/ai/lifecycle.js      the same for GPT, Gemini and Grok, from the vendors' public pages (lifecycle-data.js: bundled copy)
+src/agents/tools.js      one entry per AI tool: where it lives, its flags for looking and changing, its event format
+src/agents/run.js        starts one tool for one question; clean environment, time limit, whole process tree
+src/agents/jobs.js       look -> plan -> change a copy -> put in / take out; queue, limits, timed jobs
+src/agents/copies.js     the copy of a project, and moving changes in and out to the byte
+src/agents/tasks.js      what each kind of job tells the AI, with keys blanked out
+src/agents/sessions.js   open AI sessions: claude agents --json, hooks for the others
+src/agents/connect.js    adds and removes LocalDeck in a tool's settings; `localdeck hook`
+src/look.js              checks a saved look, keeps the background picture (web/look.js works out the colours)
 src/workbench.js         to-dos, commits, push / fast-forward pull and openers for the Projects page
 src/ai/model-use.js      groups weight files into models and finds which project uses each
 src/server/pair.js       one-time codes and QR links that sign in another device
-src/server/http.js       JSON API, SSE, auth, static UI; routes-extra.js adds services CRUD, discovery,
+src/server/http.js       JSON API, SSE, auth, static UI; routes-agents.js for AI jobs; routes-extra.js adds services CRUD, discovery,
                          AI calls/keys/projects, settings, peers, digest, export
 src/ai/assistant.js      chat with read-only tools + action proposals
 src/mcp/server.js        stdio MCP server that proxies the HTTP API
@@ -140,3 +151,12 @@ It is accepted as `Authorization: Bearer` or `?key=`. Every other route still ne
 - **Cleanup** (`cleanup.js`). Only caches that rebuild themselves. A target can require that a program is closed, or that nothing touched an entry for some days; entries named on a running command line are kept.
 - **Automation** (`automation.js`). The list of actions is the safety boundary: there is no destructive verb to configure. A condition must hold for two looks in a row and fires once until it clears.
 - **Backups** (`copies.js`). Copy to a temporary name, move the version being replaced aside, then rename. Nothing is deleted.
+
+## AI jobs
+
+- **Two steps, two sets of rights.** Looking: file reading and search only, enforced by the tool's own switches (Claude Code `--tools Read,Grep,Glob` with `dontAsk`, Codex `--sandbox read-only`, Grok `--tools`, Gemini `--approval-mode plan`). Antigravity has no hard read-only mode, so even its first step runs in a copy. Changing: edits only, in a copy; the project's test commands when the owner ticks the box and the tool can be limited to them. No tool is ever started with a "skip all permissions" switch, and a test checks that.
+- **The copy** is a `git clone --shared --no-checkout` without a remote, filled from the working tree (tracked and new files, uncommitted edits, not ignored files, not `.env*`, no links). Attributes switch off line-ending and filter conversion, so its first commit holds the project's bytes.
+- **Going back in.** Each changed file is kept as it was and as it is. A file that still has its old bytes is replaced; one edited in the meantime goes through `git merge-file`; one that does not merge stops the whole thing before anything is written. `git apply` is not used: with `core.autocrlf` it rewrites every line ending of a file it touches.
+- **State.** Jobs live in `.state/jobs.json`, their changes in `.state/jobs/<id>/`, copies in `~/.localdeck/work`. A copy is removed when its changes are taken or dropped. A restart ends running jobs and stops their programs.
+- **Environment.** Keys typed into LocalDeck are not passed on (a key would switch a subscription to paid API use), nor are LocalDeck's own variables.
+- **GPU share per program (Windows).** `GPU Engine` counters are running totals; two ticks give each program's share over the whole tick. A program counts with its busiest engine, as in Task Manager. Counters are per adapter, and only the adapter that matches the card is used, or work on built-in graphics would be blamed on the big card.

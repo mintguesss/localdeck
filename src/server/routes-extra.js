@@ -13,6 +13,11 @@ import { explainLog, parseWindow } from '../ai/helpers.js';
 import { exportForRepofolio, repoOf } from '../repofolio.js';
 import { gitDetail, github, openHere, pull, push } from '../workbench.js';
 import { isDirectLocal } from './pair.js';
+import { describe, ways } from '../preview.js';
+import { tools } from '../ai/landscape.js';
+import { SOURCES } from '../ai/lifecycle.js';
+import { cleanLook } from '../look.js';
+import { AGENTS } from '../agents/tools.js';
 import { PRESETS } from '../gpu/unload.js';
 import { channelTypes, channelFields } from '../notify/index.js';
 
@@ -107,8 +112,18 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   }
   if ((m = p.match(/^\/api\/ai\/keys\/([a-z]+)\/test$/)) && req.method === 'POST') return send(res, 200, await hub.keys.test(m[1])), true;
   if (p === '/api/ai/projects') {
-    const rows = (hub.projects || []).map((pr) => ({ id: pr.id, name: pr.name, group: pr.group, self: path.resolve(pr.path).toLowerCase() === SELF, providers: hub.aiScan[pr.path]?.providers || [], scannedAt: hub.aiScan[pr.path]?.at || null }));
+    const rows = (hub.projects || []).map((pr) => ({ id: pr.id, name: pr.name, group: pr.group, self: path.resolve(pr.path).toLowerCase() === SELF, providers: hub.aiScan[pr.path]?.providers || [], guides: hub.aiScan[pr.path]?.guides || [], mcp: hub.aiScan[pr.path]?.mcp || [], envFile: Boolean(hub.aiScan[pr.path]?.envFile), scannedAt: hub.aiScan[pr.path]?.at || null }));
     return send(res, 200, rows), true;
+  }
+  // model news, provider status and AI tools
+  if (p === '/api/ai/landscape' && req.method === 'GET') {
+    await hub.landscape.refresh(); const used = new Map((hub.projects || []).flatMap((pr) => (hub.aiScan[pr.path]?.providers || []).filter((x) => x.id === 'anthropic' || SOURCES[x.id]).flatMap((x) => x.models.map((m) => [m, x.id]))));
+    return send(res, 200, { models: Object.fromEntries([...used].map(([m, pv]) => [m, hub.landscape.verdict(pv, m)]).filter(([, v]) => v)), modelsAt: [hub.landscape.list.at, hub.landscape.other.at].sort()[0], status: hub.landscape.status.list, tools: hub.demoTools ? hub.demoTools() : tools(), mcpPath: config.demo ? '/path/to/localdeck/bin/localdeck.js' : path.resolve(import.meta.dirname, '..', '..', 'bin', 'localdeck.js') }), true;
+  }
+  // ask one local model one question, to see how it answers and how long it takes
+  if (p === '/api/ai/try' && req.method === 'POST') {
+    const b = await body(req); const model = String(b.model || ''); const prompt = String(b.prompt || '').trim().slice(0, 4000); if (!prompt) return send(res, 400, { error: 'nothing to ask' }), true;
+    const r = await hub.tryModel(model, prompt); return send(res, r.ok ? 200 : r.busy ? 409 : 502, r), true;
   }
   if (p === '/api/ai/projects/rescan' && req.method === 'POST') { hub.scanAi().catch(() => {}); return send(res, 202, { ok: true }), true; }
 
@@ -165,6 +180,18 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     const r = await apply({ ignoreProjects: [...cur] }, () => hub.runJob('projects'));
     if (config.demo && r.status === 200) hub.projects = hub.projects.filter((x) => !cur.has(path.resolve(x.path)));
     return send(res, r.status, r.data), true;
+  }
+
+  // run a project here to look at it
+  if (p === '/api/projects/ways' && req.method === 'GET') {
+    const pr = hub.projects.find((x) => x.id === url.searchParams.get('id')); if (!pr) return send(res, 404, { error: 'unknown project' }), true;
+    const w = hub.demoWays ? hub.demoWays(pr) : path.resolve(pr.path).toLowerCase() === SELF ? [] : ways(pr.path); return send(res, 200, { ways: w.map(describe), preview: hub.previews.view(pr.id) }), true;
+  }
+  if (p === '/api/projects/preview' && req.method === 'POST') {
+    const b = await body(req); const pr = hub.projects.find((x) => x.id === b.id); if (!pr) return send(res, 404, { error: 'unknown project' }), true;
+    if (b.op === 'stop') { const r = await hub.previews.stop(pr.id); hub.audit({ actor, action: 'preview-stop', service: pr.name, ok: r.ok }); return send(res, r.ok ? 200 : 400, r), true; }
+    if (b.op === 'share') { const self = hub.state.tailscale?.self || {}; const r = await hub.previews.share(pr.id, { ip: (self.ips || []).find((x) => /^100\./.test(x)), name: self.dnsName }); if (r.ok) hub.audit({ actor, action: 'preview-share', service: pr.name, ok: true }); return send(res, r.ok ? 200 : 400, r), true; }
+    const r = hub.demoPreview ? hub.demoPreview(pr, b.way) : await hub.previews.start(pr.id, pr.path, b.way, { install: Boolean(b.install) }); hub.audit({ actor, action: 'preview', service: pr.name, ok: r.ok, message: r.message }); return send(res, r.ok ? 200 : 400, r), true;
   }
 
   // to-dos, details and actions for one project
@@ -302,10 +329,10 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     return send(res, 200, {
       notify: { minLevel: config.notify.minLevel, channels: maskedChannels(config.notify.channels), types: channelTypes(), fields: channelFields() },
       digest: config.digest,
-      ai: { provider: config.ai.provider, anthropic: { model: config.ai.anthropic?.model, effort: config.ai.anthropic?.effort }, openai: { model: config.ai.openai?.model, baseUrl: config.ai.openai?.baseUrl }, ollama: { model: config.ai.ollama?.model, vramMB: config.ai.ollama?.vramMB } },
+      ai: { provider: config.ai.provider, anthropic: { model: config.ai.anthropic?.model, effort: config.ai.anthropic?.effort }, openai: { model: config.ai.openai?.model, baseUrl: config.ai.openai?.baseUrl }, google: { model: config.ai.google?.model }, xai: { model: config.ai.xai?.model }, toolModel: config.ai.toolModel || '', ollama: { model: config.ai.ollama?.model, vramMB: config.ai.ollama?.vramMB } },
       peers: (config.peers || []).map((x) => ({ name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '' })),
       proxy: config.proxy, demo: Boolean(config.demo),
-      ui: { theme: config.ui?.theme || 'violet' },
+      ui: { theme: config.ui?.theme || 'violet', look: config.ui?.look || null },
       models: { dirs: (config.models?.dirs || []).map((d) => (typeof d === 'string' ? d : d.dir)), projectDirs: config.models?.projectDirs !== false },
       // read-only token for widgets, /metrics, the tray and phones (not the login token)
       read: { token: config.auth.readToken || '', port: config.server.port },
@@ -316,9 +343,10 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     if (b.notify) patch.notify = { minLevel: ['info', 'warn', 'error'].includes(b.notify.minLevel) ? b.notify.minLevel : config.notify.minLevel, channels: unmaskChannels(b.notify.channels || [], config.notify.channels) };
     if (b.digest) patch.digest = { enabled: Boolean(b.digest.enabled), at: /^\d\d:\d\d$/.test(b.digest.at) ? b.digest.at : '08:30', useAi: Boolean(b.digest.useAi) };
     if (b.ai) {
-      patch.ai = { provider: ['auto', 'anthropic', 'openai', 'ollama', 'off'].includes(b.ai.provider) ? b.ai.provider : 'auto' };
+      patch.ai = { provider: ['auto', 'anthropic', 'openai', 'google', 'xai', 'ollama', 'off', ...AGENTS.map((a) => `tool:${a.id}`)].includes(b.ai.provider) ? b.ai.provider : 'auto' };
       if (b.ai.anthropic) patch.ai.anthropic = { model: String(b.ai.anthropic.model || 'claude-opus-5-5'), effort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(b.ai.anthropic.effort) ? b.ai.anthropic.effort : 'medium' };
       if (b.ai.openai) patch.ai.openai = { model: String(b.ai.openai.model || ''), baseUrl: String(b.ai.openai.baseUrl || 'https://api.openai.com/v1') };
+      for (const k of ['google', 'xai']) if (b.ai[k]) patch.ai[k] = { model: String(b.ai[k].model || '').trim().slice(0, 80) }; if ('toolModel' in b.ai) patch.ai.toolModel = ['opus', 'sonnet', 'haiku'].includes(b.ai.toolModel) ? b.ai.toolModel : '';
       if (b.ai.ollama) patch.ai.ollama = { model: String(b.ai.ollama.model || ''), vramMB: Number(b.ai.ollama.vramMB) || 4000 };
     }
     if (Array.isArray(b.peers)) patch.peers = b.peers.slice(0, 20).filter((x) => x.name && /^https?:\/\//.test(x.url)).map((x, i) => { const old = (config.peers || []).find((o) => o.name === x.name) || {}; return { name: String(x.name).slice(0, 40), url: String(x.url), ...(x.tokenEnv ? { tokenEnv: String(x.tokenEnv) } : x.token ? { token: String(x.token).startsWith('••••') ? old.token : String(x.token) } : {}) }; });
@@ -331,6 +359,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
       }
     }
     if (b.ui?.theme && ['violet', 'graphite'].includes(b.ui.theme)) patch.ui = { ...(config.demo ? config.ui : {}), theme: b.ui.theme };
+    if (b.ui && 'look' in b.ui) patch.ui = { ...(config.demo ? config.ui : {}), ...patch.ui, look: cleanLook(b.ui.look) };
     const errors = validate({ ...config, ...patch });
     if (errors.length) return send(res, 400, { error: errors.join('; ') }), true;
     saveConfig(config, patch);

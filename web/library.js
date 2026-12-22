@@ -6,7 +6,8 @@ import { $, S, html, raw, gb, ago, pill, toast, api, dialog, svcName, curGpu, by
 import { fold } from './pages.js';
 import { fitCell } from './features.js';
 import { icon, ROLE_ICON } from './icons.js';
-import { homeOf, paint } from './projects.js';
+import { handOver } from './agents.js';
+import { homeOf, modelTag, paint } from './projects.js';
 import { shortModel, story } from './story.js';
 
 const listText = (l) => l.join(getLang() === 'en' ? ', ' : '、');
@@ -65,19 +66,48 @@ async function remove(id) {
 }
 
 // ================= AI =================
-export const aiSkeleton = () => html`<div class="stack"><section class="glass card"><h2>${t('who_uses_ai')}<span class="spacer"></span><button class="btn sm" id="aiProjRescan">${icon('refresh')} ${t('rescan')}</button></h2><div class="load scroll-x" id="aiMatrix"></div></section><div class="grid two"><section class="glass card"><h2>${t('ai_calls_t')}</h2><div class="load" id="aiCalls"></div></section><section class="glass card"><h2>${t('keys_t')}</h2><div class="load" id="aiKeys"></div></section></div></div>`;
+const T = { a: '', b: null, q: '', out: {}, busy: false }; // the try-it box
+const names = (id) => (id === 'local' ? t('local_models') : PROVIDER_LABEL[id] || id);
+export const aiSkeleton = () => html`<section class="glass card slim load" id="aiTop"></section>
+  <div class="grid ai2"><section class="glass card"><h2>${t('ai_projects')}<span class="spacer"></span><button class="btn sm" id="aiProjRescan">${icon('refresh')} ${t('rescan')}</button></h2><div class="load" id="aiProj"></div></section>
+    <section class="glass card"><h2>${t('ai_news')}</h2><div class="load" id="aiNews"></div></section></div>
+  <section class="glass card"><h2>${t('ai_try')}</h2><div class="load" id="aiTry"></div></section>`;
+export const aiKeysSkeleton = () => html`<div class="grid two"><section class="glass card"><h2>${t('ai_calls_t')}</h2><div class="load" id="aiCalls"></div></section><section class="glass card"><h2>${t('keys_t')}</h2><div class="load" id="aiKeys"></div></section></div>`;
 export function aiView() {
-  if (!$('#aiMatrix') || !S.aiProjects) return; const name = (id) => (id === 'local' ? t('local_models') : PROVIDER_LABEL[id] || id); const rows = S.aiProjects.filter((p) => !p.self && p.providers.length); const count = new Map();
-  for (const p of rows) for (const x of p.providers) count.set(x.id, (count.get(x.id) || 0) + 1); const cols = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  // local models are not named in a manifest: take them from the model library
-  const own = (p, id) => (S.models?.groups || []).filter((g) => (id === 'ollama' ? g.source === 'ollama' : id === 'local' ? g.source !== 'ollama' : false) && g.uses?.some((u) => u.project === p.name && u.how !== 'scripts')).map((g) => nice(g.name));
-  const cell = (p, id) => { const x = p.providers.find((y) => y.id === id); if (!x) return html`<td></td>`; const l = [...new Set([...(x.models || []).map(shortModel), ...own(p, id)])]; return html`<td title="${l.join('\n')}">${l.length ? html`${l.slice(0, 2).map((m) => html`<span class="mt-m">${m}</span>`)}${l.length > 2 ? html`<span class="faint">+${l.length - 2}</span>` : ''}` : html`<span class="yes" aria-label="${t('used_here')}"></span>`}</td>`; };
-  rows.sort((a, b) => b.providers.length - a.providers.length || a.name.localeCompare(b.name));
-  paint($('#aiMatrix'), rows.length ? html`<table class="matrix"><thead><tr><th>${t('n_projects', { n: rows.length })}</th>${cols.map((c) => html`<th>${name(c)}<span>${count.get(c)}</span></th>`)}</tr></thead><tbody>${rows.map((p) => html`<tr><th scope="row"><a class="plainlink" href="#projects/${p.id}">${p.name}</a></th>${cols.map((c) => cell(p, c))}</tr>`)}</tbody></table>` : html`<p class="muted">${t('scanning')}</p>`);
-  const R = S.calls?.recent || []; const week = R.filter((c) => Date.now() - new Date(c.at) < 7 * 86400000); const failed = week.filter((c) => !c.ok).length; const by = new Map(); for (const c of week) { const k = `${c.project || c.source}|${c.model}`; const o = by.get(k) || { who: c.project || c.source, model: c.model, n: 0, at: c.at }; o.n++; if (c.at > o.at) o.at = c.at; by.set(k, o); }
+  if (!$('#aiProj') || !S.aiProjects) return; const rows = S.aiProjects.filter((p) => !p.self && p.providers.length); const own = (p) => (S.models?.groups || []).filter((g) => g.uses?.some((u) => u.project === p.name && u.how !== 'scripts')); const land = S.land;
+  // is everyone up, and what is in memory here
+  const oll = S.st.ollama; paint($('#aiTop'), html`<div class="ai-top">${(land?.status || []).filter((x) => ['anthropic', 'openai', 'google', 'xai'].includes(x.id) || rows.some((p) => p.providers.some((y) => y.id === x.id)) || S.keys?.some((k) => k.id === x.id && k.present)).map((x) => html`<a class="st ${x.level}" href="${x.url}" target="_blank" rel="noopener" title="${x.text}"><i></i>${names(x.id)} <span class="muted">${t(x.level === 'none' ? 'sv_ok' : x.level === 'minor' ? 'sv_minor' : x.level === 'maintenance' ? 'sv_maint' : 'sv_major')}</span></a>`)}<span class="st ${oll?.ok ? '' : 'off'}"><i></i>Ollama <span class="muted">${oll?.ok ? (oll.models?.length ? t('ol_loaded', { x: listText(oll.models.map((m) => m.name)) }) : t('ol_idle')) : t('ol_off')}</span></span></div>`);
+  // one line per project; open it for files, key and instructions
+  rows.sort((a, b) => b.providers.reduce((n, x) => n + (x.models?.length || 0), 0) - a.providers.reduce((n, x) => n + (x.models?.length || 0), 0) || a.name.localeCompare(b.name)); const open = new Set([...document.querySelectorAll('#aiProj details[open]')].map((d) => d.dataset.p));
+  paint($('#aiProj'), rows.length ? html`${rows.map((p) => { const mine = own(p); return html`<details class="ap" data-p="${p.id}" ${open.has(p.id) ? raw('open') : ''}><summary><b class="ellipsis">${p.name}</b><span class="ap-t">${p.providers.map((x) => (x.where ? { ...x, models: (x.models || []).filter((m) => x.where.some((w) => w.models.includes(m))) } : x)).flatMap((x) => (x.models?.length ? x.models.slice(0, 3).map(modelTag) : x.id === 'local' ? [] : [html`<span class="mt-m">${names(x.id)}</span>`]))}${mine.slice(0, 2).map((g) => html`<span class="mt-m">${nice(g.name)}</span>`)}${mine.length > 2 ? html`<span class="faint">+${mine.length - 2}</span>` : ''}</span></summary>
+    <div class="ap-b">${p.providers.map((x) => html`<div><h4>${names(x.id)}</h4>${x.where?.length ? html`<ul class="files">${x.where.slice(0, 5).map((w) => html`<li><i>${icon('file')}</i><span class="ellipsis" title="${w.file}">${w.file}</span>${w.models.length ? html`<span class="faint ellipsis">${listText(w.models.map(shortModel))}</span>` : ''}</li>`)}</ul>` : ''}${x.env ? html`<p class="muted">${t(p.envFile ? 'ap_key_file' : 'ap_key', { x: x.env })}</p>` : ''}</div>`)}
+      ${mine.length ? html`<div><h4>${t('ap_models')}</h4>${mine.map((g) => html`<a class="ml plainlink" href="#models/${encodeURIComponent(g.name)}"><span class="ellipsis">${nice(g.name)}</span><span class="faint">${roleText(g)}</span></a>`)}</div>` : ''}
+      <div><h4>${t('ap_guides')}</h4><p class="muted">${p.guides?.length ? listText(p.guides.map((g) => t('ap_guide', { x: g.file, k: Math.max(1, Math.round(g.bytes / 1024)), d: ago(g.at) }))) : t('ap_no_guide')}</p></div><div><a class="btn sm" href="#projects/${p.id}">${t('ap_open')}</a></div></div></details>`; })}` : html`<p class="muted">${t('scanning')}</p>`);
+  // models to move away from, most urgent first
+  const at = new Map(); for (const p of rows) for (const x of p.providers) for (const m of x.models || []) { const v = land?.models?.[m]; if (!v || v.state === 'current' || (x.where && !x.where.some((w) => w.models.includes(m)))) continue; // named in a test or a document only: nothing to switch
+    const o = at.get(m) || { m, v, in: new Set(), at: [] }; o.in.add(p.name); o.at.push(p); at.set(m, o); }
+  const rank = { retired: 0, deprecated: 1, newer: 2 }; const news = [...at.values()].sort((a, b) => rank[a.v.state] - rank[b.v.state]); const bare = rows.filter((p) => !p.guides?.length);
+  if (land) paint($('#aiNews'), html`${news.slice(0, 6).map((x) => html`<div class="news ${x.v.state === 'newer' ? 'info' : 'gone'}">${icon(x.v.state === 'newer' ? 'up' : 'alert')}<div><b>${shortModel(x.m)}${x.v.to ? ` → ${shortModel(x.v.to)}` : ''}</b><p>${t(x.v.redirect ? 'nw_redirect' : `nw_${x.v.state}`, { d: x.v.date || '' })} ${t('nw_in', { x: listText([...x.in]) })}</p>${x.v.to ? html`<button class="btn sm" data-swap="${x.m}">${icon('spark')} ${t('to_ai_swap')}</button>` : ''}</div></div>`)}${news.length ? '' : html`<p class="okline">${icon('check')} ${t('nw_none')}</p>`}${bare.length ? html`<div class="news info">${icon('text')}<div><b>${t('nw_guide')}</b><p>${t('nw_guide_s', { x: listText(bare.slice(0, 5).map((p) => p.name)) })}</p><button class="btn sm" data-guide>${icon('spark')} ${t('to_ai_write')}</button></div></div>` : ''}<p class="faint">${t('nw_src', { d: ago(land.modelsAt) })}</p>`);
+  if ($('#aiNews')) $('#aiNews').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const row = (p, more = {}) => ({ id: p.id, name: p.name, ...more }); if ('guide' in b.dataset) return handOver({ kind: 'guide', projects: bare.map((p) => row(p)) }); const x = at.get(b.dataset.swap); if (x) handOver({ kind: 'model', projects: x.at.map((p) => row(p, { models: [{ from: x.m, to: x.v.to }] })) }); };
+  tryBox();
+}
+export function aiKeys() {
+  if (!$('#aiKeys') || !S.aiProjects) return; const rows = S.aiProjects.filter((p) => !p.self && p.providers.length);
+  const Q = S.calls?.recent || []; const week = Q.filter((x) => Date.now() - new Date(x.at) < 7 * 86400000); const failed = week.filter((x) => !x.ok).length; const by = new Map(); for (const x of week) { const k = `${x.project || x.source}|${x.model}`; const o = by.get(k) || { who: x.project || x.source, model: x.model, n: 0 }; o.n++; by.set(k, o); }
   paint($('#aiCalls'), week.length ? html`<p>${t('ai_calls', { n: week.length })}${failed ? html` ${pill('serious', t('failed_n', { n: failed }))}` : ''}</p>${[...by.values()].sort((a, b) => b.n - a.n).slice(0, 7).map((o) => html`<div class="rec three"><b class="ellipsis">${o.who}</b><span class="muted ellipsis">${shortModel(o.model)}</span><span class="num">${t('times_n', { n: o.n })}</span></div>`)}` : html`<p class="muted">${t('ai_calls_how')}</p><a class="btn sm" href="#settings">${t('ai_calls_set')}</a>`);
-  const keys = S.keys || []; const mine = keys.filter((k) => k.present || count.has(k.id)); const rest = keys.filter((k) => !mine.includes(k)); const kr = (k) => html`<div class="kr"><div class="grow"><b>${k.label}</b> ${k.present ? keyState(k) : html`<span class="faint">${t('key_none')}</span>`}</div><span class="row">${keyButtons(k)}</span></div>`;
+  const count = new Set(rows.flatMap((p) => p.providers.map((x) => x.id))); const keys = S.keys || []; const mine = keys.filter((k) => k.present || count.has(k.id)); const rest = keys.filter((k) => !mine.includes(k)); const kr = (k) => html`<div class="kr"><div class="grow"><b>${k.label}</b> ${k.present ? keyState(k) : html`<span class="faint">${t('key_none')}</span>`}</div><span class="row">${keyButtons(k)}</span></div>`;
   if (paint($('#aiKeys'), html`<p class="muted">${t('keys_why')}</p>${mine.map(kr)}${rest.length ? fold('ai-rest', t('ai_rest'), rest.map(kr), { note: String(rest.length) }) : ''}`)) bindKeys($('#aiKeys'));
+}
+// The same question to one or two local models, side by side.
+function tryBox() {
+  const el = $('#aiTry'); const l = (S.models?.items || []).filter((x) => x.source === 'ollama' && !/embed|bge|rerank/i.test(x.name)).sort((a, b) => b.loaded - a.loaded || a.bytes - b.bytes); if (!el || !S.models) return; if (!l.length) return void paint(el, html`<p class="muted">${t('try_none')}</p>`);
+  T.a ||= l[0].name; if (T.b === null && l.length > 1) T.b = l.find((x) => x.name !== T.a).name; const col = (k) => { const o = T.out[k]; return html`<div><select data-try="${k}" aria-label="${t('model')}">${k === 'b' ? html`<option value="">${t('try_one')}</option>` : ''}${l.map((x) => html`<option value="${x.name}" ${T[k] === x.name ? raw('selected') : ''}>${x.name} · ${bytes(x.bytes)}</option>`)}</select>${o ? (o.wait ? html`<p class="muted"><span class="spin"></span> ${t('try_wait')}</p>` : o.ok ? html`${o.text ? html`<div class="ans">${o.text}</div>` : ''}${o.cut ? html`<p>${pill('warning', t(o.text ? 'try_cut' : 'try_only_thought'))}</p>` : ''}<p class="faint">${t('try_took', { n: (o.ms / 1000).toFixed(1) })}${o.loadMs > 800 ? ` ${t('try_load', { n: (o.loadMs / 1000).toFixed(1) })}` : ''}</p>` : html`<p>${pill('warning', o.busy ? t('try_busy') : t('failed'))}</p><p class="faint">${o.busy && /~(\d+) MB/.test(o.message) ? t('try_short', { x: gb(Number(o.message.match(/~(\d+) MB/)[1])) }) : o.message || ''}</p>`) : html`<p class="faint">${t('try_empty')}</p>`}</div>`; };
+  if (!paint(el, html`<p class="muted">${t('try_s')}</p><form class="add" id="tryForm"><input name="q" maxlength="2000" placeholder="${t('try_ph')}" aria-label="${t('try_ph')}" value="${T.q}" autocomplete="off"><button class="btn primary" ${T.busy ? raw('disabled') : ''}>${t('try_go')}</button></form><div class="try">${col('a')}${l.length > 1 ? col('b') : ''}</div>`)) return;
+  el.onchange = (e) => { const k = e.target.dataset.try; if (k) { T[k] = e.target.value; delete T.out[k]; e.target.blur(); tryBox(); } };
+  $('#tryForm').onsubmit = async (e) => {
+    e.preventDefault(); T.q = e.target.elements.q.value.trim(); if (!T.q || T.busy) return; e.target.elements.q.blur(); T.busy = true; const go = ['a', 'b'].filter((k) => T[k]); for (const k of go) T.out[k] = { wait: true }; tryBox();
+    for (const k of go) { const r = await api('/api/ai/try', { method: 'POST', body: { model: T[k], prompt: T.q } }); T.out[k] = r.data; tryBox(); } T.busy = false; const c = await api('/api/ai/calls?days=30'); if (c.ok) S.calls = c.data; aiView(); // one after the other: two at once would fight over VRAM
+  };
 }
 
 // ================= upkeep =================
@@ -98,12 +128,12 @@ export function maint() {
   paint($('#upChecks'), html`<div class="ck-h"><div class="ck-n num">${C.length - bad}<small>/ ${C.length}</small></div><div><b>${bad ? t('ck_some', { n: bad }) : t('ck_all')}</b><div class="ck-d">${C.map((c) => html`<i class="${c.ok ? 'ok' : 'no'}"></i>`)}</div></div></div>${C.map((c) => html`<div class="ck ${c.ok ? 'ok' : 'no'}"><span class="ck-i">${icon(c.ic)}</span><div class="grow"><b>${c.t}</b><p>${c.s}</p></div>${c.a ? html`<a class="btn sm" href="${c.a[0]}">${c.a[1]}</a>` : ''}</div>`)}`);
   timeline();
 }
-const HI = { lease: 'chip', chat: 'chat', login: 'key', pair: 'key', settings: 'gear', config: 'gear', 'gpu-settings': 'gear', start: 'up', stop: 'down', restart: 'refresh', deploy: 'up', oom: 'alert', 'git-push': 'up', 'git-pull': 'down', 'model-delete': 'trash', mode: 'list', 'mode-end': 'list' };
+const HI = { lease: 'chip', chat: 'chat', login: 'key', pair: 'key', settings: 'gear', config: 'gear', 'gpu-settings': 'gear', start: 'up', stop: 'down', restart: 'refresh', deploy: 'up', oom: 'alert', 'git-push': 'up', 'git-pull': 'down', 'model-delete': 'trash', mode: 'list', 'mode-end': 'list', preview: 'play', 'preview-stop': 'stop', 'preview-share': 'phone', 'ai-look': 'spark', 'ai-change': 'spark', 'ai-take': 'down', 'ai-undo': 'back', 'ai-drop': 'stop', 'ai-link': 'spark', 'ai-unlink': 'spark' };
 function sentence(x) {
   if (x.type === 'lease') return t(x.got ? 'hs_lease' : 'hs_lease_no', { x: x.who, mb: gb(x.mb) }); const a = x.a; const who = a.service ? svcName(a.service) : ''; const key = `hs_${x.type.replace(/-/g, '_')}`;
   if (x.type === 'login') return t(a.ok ? 'hs_login' : 'hs_login_no', { x: String(a.message || '').replace(/, from .*$/, '') });
   if (x.type === 'settings') return t('hs_settings', { x: listText([...new Set((a.keys || []).map((k) => tx(`hk_${k}`, {}, k)))]) });
-  if (has(key)) return t(key, { x: who || a.what || a.model || '' }); if (x.type.startsWith('computer-')) return t('hs_computer', { x: tx(`job_${x.type.slice(9)}`, {}, x.type.slice(9)) });
+  if (has(key)) return t(key, { x: who || a.what || a.model || '', y: a.what || '' }); if (x.type.startsWith('computer-')) return t('hs_computer', { x: tx(`job_${x.type.slice(9)}`, {}, x.type.slice(9)) });
   return `${x.type} ${who}`.trim();
 }
 function timeline() {

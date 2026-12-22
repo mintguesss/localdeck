@@ -26,7 +26,7 @@ LocalDeck watches all of it:
 - **Reserved time windows.** "Lectures Mon/Wed 09:00–12:00": memory is cleared 10 minutes early. Type it as a sentence ("weekdays 9-11am transcriber") and it becomes a window.
 - **Which AI each project uses.** Found from its SDKs, env var names, model ids and imports, next to the models it actually called recently.
 - **An AI call log.** Calls that pass through LocalDeck (the assistant, the Ollama proxy, apps that report in): which program, which model, whether it worked. No prompts or answers are kept.
-- **API keys, kept local.** Add, test and remove keys for Anthropic, OpenAI, Gemini, OpenRouter, Groq, DeepSeek, Mistral and Hugging Face. They are stored on this machine and never sent back to the browser.
+- **API keys, kept local.** Add, test and remove keys for Anthropic, OpenAI, Gemini, xAI, OpenRouter, Groq, DeepSeek, Mistral and Hugging Face. They are stored on this machine and never sent back to the browser.
 - **Every service in one place.** Up/down, ports, health, per-process VRAM (it works on Windows, where `nvidia-smi` shows N/A),
   start/stop/restart, a start-at-boot toggle, logs, and **24 h / 7 day uptime**.
   It supports Task Scheduler, the Startup folder, pm2, Docker, systemd `--user`, launchd, or a plain command.
@@ -37,15 +37,20 @@ LocalDeck watches all of it:
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
 - **Daily digest.** One message a morning: what was down, crashes, VRAM peak, AI calls, disk space.
 - **Several machines.** Add another LocalDeck by URL and token and it shows up on the overview.
-- **Who uses what.** The overview names the programs behind memory, processor and each drive. The Models page groups weight files into models, says what each one does, and shows which project uses it and in which file.
+- **Who uses what.** The overview names the programs behind the processor, the graphics card (on Windows, counted the way Task Manager does), memory and each drive. The Models page groups weight files into models, says what each one does, and shows which project uses it and in which file.
 - **Projects you can work from.** A to-do list per project, its latest commits, unfinished files and GitHub checks, with buttons to push, update, or open the folder, a terminal or VS Code. The first page collects every open to-do and everything that needs a hand. Pushing shows the commits first; updating only fast-forwards; nothing is ever committed, merged or reset for you.
+- **See a project before it is deployed.** "Open it here" finds how a project runs (npm scripts, FastAPI, Flask, Streamlit, Django, or plain pages), starts it on this computer and opens localhost. Other devices on your tailnet get their own address, which works only with the key in the link and closes with the preview. It stops by itself after 4 hours. Keys typed into LocalDeck are not passed on.
+- **Hand work to an AI.** Claude Code, Codex, Grok, Antigravity or Gemini CLI looks at a crash, a to-do or an outdated model and shows you a plan. If you agree, it works in a copy; you see every changed line before it goes into the project, and can take it out again. See [AI helpers](#ai-helpers).
+- **Which AI is waiting for you.** Open AI sessions by project, busy, idle or waiting for an answer, also on the overview.
+- **AI at a glance.** Which models each project uses and in which file, Claude, GPT, Gemini and Grok models that are outdated or being retired (from the vendors' public lists), provider status, the AI tools and MCP servers on this computer (names only), and a box to ask two local models the same question.
+- **Make it yours.** Colours, light or dark, five backgrounds or your own picture, glass, corners and typeface, with eight ready-made looks. Text stays readable for any colour you pick. A look can be copied as a short code.
 - **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
 - **Phone-friendly.** Liquid-glass UI in lavender or graphite, English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
 - **Plays well with the rest of your homelab.** `/metrics` for Prometheus and Grafana, a JSON endpoint and an embeddable status card for Homepage, Homarr, Uptime Kuma and phone widgets, all behind a separate read-only token. On Windows, a tray icon shows VRAM next to the clock.
-- **Ask it.** A built-in assistant (Claude, any OpenAI-compatible API, or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button.
-- **MCP server.** `localdeck mcp` gives Claude Code, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram`.
+- **Ask it.** A built-in assistant (an AI tool you are signed in to, with no API key; the Claude, Gemini, Grok or any OpenAI-compatible API; or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button.
+- **MCP server.** `localdeck mcp` gives Claude Code, Codex, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram` and your to-do lists. The AI page connects a tool with one button, after showing what it adds to which file.
 - **The whole computer, not just the GPU.** Why is it slow right now, what takes up the disk (named in plain words, both drives in seconds), caches that are safe to clean, who uses the memory, what starts with the computer, software updates, open ports, folder backups, sleep and shutdown from your phone, and simple "when this, do that" rules. See [Computer](#computer).
 - **Alerts** to ntfy, Telegram, Discord or any webhook.
 - **Plugins.** Drop a `.mjs` file in a folder to add a notification channel, a way to unload a program, or an alert rule.
@@ -58,6 +63,8 @@ No database and no build step. One dependency, optional (the Anthropic SDK for t
 | ![A project with its to-dos, commits and sync state](docs/screenshots/projects.jpg) | ![One model: where it is used and whether it fits](docs/screenshots/models.jpg) |
 | **VRAM usage report** | **Who uses which AI** |
 | ![Usage report](docs/screenshots/report.jpg) | ![AI by project and provider](docs/screenshots/ai.jpg) |
+| **Hand work to an AI** | **Your own look** |
+| ![An AI's changes, shown before they go into the project](docs/screenshots/helpers.jpg) | ![The overview in a light, papery look](docs/screenshots/looks.jpg) |
 
 <details><summary>Services, and on a phone</summary>
 
@@ -334,6 +341,37 @@ scripts\sync-repofolio-secret.ps1 -Repo you/your-hub -Install
 
 Then pass `REPOFOLIO_LOCALDECK: ${{ secrets.REPOFOLIO_LOCALDECK }}` to the repofolio step's `env`. On Linux or macOS, a cron line does the same: `localdeck export | gh secret set REPOFOLIO_LOCALDECK --repo you/your-hub`.
 
+## AI helpers
+
+LocalDeck can hand work to the AI coding tools you already have. It starts the program you installed and signed in to, so it uses your own subscription or key; LocalDeck never sees the sign-in and never installs anything for you.
+
+| Tool | Command | Tried with LocalDeck |
+|---|---|---|
+| Claude Code (also the copy inside the VS Code extension) | `claude` | for real, on Windows |
+| Codex (GPT) | `codex` | from its documentation, with a stand-in program |
+| Grok Build | `grok` | from its documentation, with a stand-in program |
+| Antigravity CLI (Gemini) | `agy` | from its documentation, with a stand-in program |
+| Gemini CLI (company accounts and API keys) | `gemini` | from its documentation, with a stand-in program |
+
+If one of the last four behaves differently for you, please open an issue.
+
+**How a job goes**
+
+1. **It looks.** The tool may read the project and the facts LocalDeck gives it, nothing else. You get what it found and a plan. You can read exactly what is sent before you send it; anything that looks like a key or password is blanked out.
+2. **You agree**, with notes if you like, and pick who does it (it may be a different AI).
+3. **It changes a copy.** The copy has its own git folder, starts from your files as they are now (uncommitted work included, `.env` files left out), and has no way back to the project.
+4. **You see every changed line** and decide. "Put it in" writes the files into the project without committing. If you edited the same files in the meantime, both edits are merged, or nothing is written. "Take it out" restores them to the byte.
+
+Jobs start from where the trouble shows: a service that crashed, a to-do, an outdated model, a project without a `CLAUDE.md`, or your own words. **At a set time** they can check the computer (an AI is only called when something is wrong), sum up the week, or ask your own question; these only ever look.
+
+Each job is limited in minutes, steps, jobs per day and jobs at once (AI page, Limits):
+
+```json
+"agents": { "minutes": 15, "turns": 40, "perDay": 20, "parallel": 2, "workDir": "" }
+```
+
+**Open sessions.** The AI page and the overview show which AI sessions are open, in which project, and which one waits for you. Claude Code is asked directly (`claude agents --json`); the others report through a hook that "Connect" adds. Only the tool, folder, title and state are kept, never what was said.
+
 ## MCP
 
 ```json
@@ -344,7 +382,8 @@ The read-only tools are always on. `localdeck_service_action` (start/stop/restar
 
 ## Assistant
 
-`ai.provider`: `auto` (the default) picks Claude if `ANTHROPIC_API_KEY` is set (from the environment or the AI & API page), then an OpenAI-compatible endpoint if configured, then local Ollama.
+`ai.provider`: `auto` (the default) picks Claude if `ANTHROPIC_API_KEY` is set (from the environment or the AI page), then an OpenAI-compatible endpoint if configured, then local Ollama.
+Other values: `anthropic`, `openai`, `google` (Gemini), `xai` (Grok), `ollama`, `off`, or an AI tool you are signed in to: `tool:claude`, `tool:codex`, `tool:grok`, `tool:antigravity`, `tool:gemini`. Those need no API key and use your own plan with that vendor. Pick one in **Settings → Assistant**.
 The model can read state and logs and propose actions. Every action is a button you confirm.
 
 ## Plugins

@@ -25,7 +25,7 @@ LocalDeck 會盯著這些：
 - **時段保留**：例如「週一、三 09:00–12:00 上課」，會提前 10 分鐘清出顯存。也可以直接打一句話，例如「週三下午兩點到五點 nobook」，就會變成一個時段。
 - **各專案用哪些 AI**：從 SDK、環境變數名稱、模型 id 和 import 看出來，旁邊列出最近實際呼叫過的模型。
 - **AI 呼叫紀錄**：經過 LocalDeck 的呼叫（助理、Ollama 代理、自行回報的程式）會記下哪個程式、哪個模型、成功與否。不存提示詞和回答。
-- **API 金鑰放本機**：可以新增、測試、移除 Anthropic、OpenAI、Gemini、OpenRouter、Groq、DeepSeek、Mistral、Hugging Face 的金鑰。金鑰存在這台電腦，不會傳回瀏覽器。
+- **API 金鑰放本機**：可以新增、測試、移除 Anthropic、OpenAI、Gemini、xAI、OpenRouter、Groq、DeepSeek、Mistral、Hugging Face 的金鑰。金鑰存在這台電腦，不會傳回瀏覽器。
 - **服務一覽**：
   - 上線／離線、埠、健康檢查。
   - 各程式顯存：Windows 上 `nvidia-smi` 顯示 N/A 也查得到。
@@ -38,8 +38,13 @@ LocalDeck 會盯著這些：
 - **AI 解釋錯誤**：日誌視窗有 AI 按鈕，會讀最後幾行，告訴你哪裡壞了、可以試什麼。
 - **每日摘要**：每天早上一則通知，內容是誰掛過、當機次數、顯存高峰、AI 呼叫、磁碟空間。
 - **多台電腦**：填另一台 LocalDeck 的網址和 token，總覽就會顯示它。
-- **誰在用什麼**：總覽直接標出記憶體、CPU 和每顆硬碟是誰在用。模型頁把檔案整理成一個個模型，說明用途、是哪個專案的哪個檔案在用。
+- **誰在用什麼**：總覽直接標出 CPU、顯示卡（Windows，和工作管理員同一種算法）、記憶體和每顆硬碟是誰在用、各用多少。模型頁把檔案整理成一個個模型，說明用途、是哪個專案的哪個檔案在用。
 - **能拿來做事的專案頁**：每個專案有待辦、最近的 commit、還沒提交的檔案和 GitHub 檢查結果，可以直接推上 GitHub、更新、打開資料夾、終端機或 VS Code。第一頁把所有待辦和需要處理的事集中在一起。推送前會先列出要送出的 commit；更新只做快轉，不會替你提交、合併或重設。
+- **還沒部署也能先看**：「在本機開啟」會找出專案怎麼跑（npm script、FastAPI、Flask、Streamlit、Django，或直接是網頁檔），在這台電腦啟動並打開 localhost。同一個 tailnet 的其他裝置會拿到專屬網址，要有連結裡的金鑰才進得去，停止時一起關閉。4 小時後自動停止。你在 LocalDeck 輸入的金鑰不會傳給它。
+- **把事情交給 AI**：Claude Code、Codex、Grok、Antigravity 或 Gemini CLI 先看當機紀錄、待辦或過時的模型，給你計畫。你同意後才在副本裡改，每一行都看過再放進專案，之後還能復原。見 [AI 幫手](#ai-幫手)。
+- **哪個 AI 在等你**：按專案列出開著的 AI 對話，忙、閒，還是在等你回覆，總覽也看得到。
+- **AI 一次看懂**：每個專案用哪些模型、寫在哪個檔案；哪些 Claude、GPT、Gemini、Grok 模型過時或快停用（讀各家官方清單）；供應商現在正不正常；這台電腦有哪些 AI 工具和 MCP（只讀名稱）；也能拿同一個問題問兩個本機模型比較。
+- **外觀自己調**：顏色、深淺、五種背景或自己的圖片、玻璃感、圓角和字體，另有八種現成樣式。選什麼顏色，文字都看得清楚。樣式可以複製成一小段代碼。
 - **[repofolio](https://github.com/mintguesss/repofolio) 串接**：
   - LocalDeck 讀 repofolio 的 `inventory.json`，在專案頁顯示星數、版本、部署和健康狀態。
   - 作品集網站有發布的話，把網址填進 `"repofolio": { "site": "https://你.github.io/hub/" }`，公開 repo 的狀態和星數就會跟著網站更新。
@@ -49,8 +54,8 @@ LocalDeck 會盯著這些：
 - **自家規則**：把埠的登記表、Tailscale `serve`／`funnel` 設定拿來和實際監聽的埠比對，不該公開的東西公開了就警告。
 - **手機好用**：液態玻璃介面（淡紫或石墨主題），英文與繁體中文，手機版有底部導覽列，可以加到主畫面當 App。透過 tailnet 連線，不對外公開。
 - **和其他 homelab 工具接得起來**：給 Prometheus／Grafana 的 `/metrics`，給 Homepage、Homarr、Uptime Kuma 和手機小工具的 JSON 與可嵌入狀態卡，全部用獨立的唯讀 token。Windows 上還有系統匣圖示，在時鐘旁顯示顯存。
-- **AI 助理**：可接 Claude、任何 OpenAI 相容 API，或本機 Ollama（會先申請顯存租約）。助理看得到同一份狀態，但只會*提議*動作，按鈕由你決定按不按。
-- **MCP 伺服器**：`localdeck mcp` 讓 Claude Code、Claude Desktop 或任何 MCP 客戶端用同一組工具，包含 `localdeck_request_vram`。
+- **AI 助理**：可以用你已登入的 AI 工具（不用 API 金鑰），或接 Claude、Gemini、Grok、任何 OpenAI 相容 API，或本機 Ollama（會先申請顯存租約）。助理看得到同一份狀態，但只會*提議*動作，按鈕由你決定按不按。
+- **MCP 伺服器**：`localdeck mcp` 讓 Claude Code、Codex、Claude Desktop 或任何 MCP 客戶端用同一組工具，包含 `localdeck_request_vram` 和你的待辦。在 AI 頁按「接上」就好，會先給你看要改哪個檔案。
 - **管整台電腦，不只顯卡**：現在為什麼慢、什麼東西占空間（用白話說明）、哪些快取可以放心清、誰在吃記憶體、什麼跟著開機啟動、軟體更新、對外開放的埠、資料夾備份、從手機睡眠或關機，還有「發生什麼就做什麼」的規則。
 - **通知**：可發到 ntfy、Telegram、Discord 或任何 webhook。
 - **外掛**：把 `.mjs` 檔放進資料夾，就能加通知管道、卸載方式或警報規則。
@@ -63,6 +68,8 @@ LocalDeck 會盯著這些：
 | ![專案：待辦、commit 與同步狀態](docs/screenshots/projects.zh-TW.jpg) | ![模型：用在哪、跑不跑得動](docs/screenshots/models.zh-TW.jpg) |
 | **顯存用量報告** | **每家 AI 是誰在用** |
 | ![用量報告](docs/screenshots/report.zh-TW.jpg) | ![AI 對照表](docs/screenshots/ai.zh-TW.jpg) |
+| **把事情交給 AI** | **外觀自己調** |
+| ![AI 改了哪些地方，看過才放進專案](docs/screenshots/helpers.zh-TW.jpg) | ![淺色紙張樣式的總覽](docs/screenshots/looks.zh-TW.jpg) |
 
 ## 10 秒試玩
 
@@ -115,6 +122,33 @@ curl -X POST localhost:8800/api/gpu/oom -H 'content-type: application/json' -d '
 ```
 
 用量是每次更新（8 秒）時的讀數，不是連續追蹤，中間的瞬間尖峰可能更高。
+
+## AI 幫手
+
+LocalDeck 可以把事情交給你電腦上已經有的 AI 工具。它啟動的是你自己安裝、自己登入的程式，用的是你自己的訂閱或金鑰；LocalDeck 不會經手登入，也不會替你安裝。
+
+| 工具 | 指令 | 在 LocalDeck 上的驗證 |
+|---|---|---|
+| Claude Code（VS Code 擴充功能裡附的也可以） | `claude` | 在 Windows 上實際跑過 |
+| Codex（GPT） | `codex` | 照官方文件做，用模擬程式測過 |
+| Grok Build | `grok` | 照官方文件做，用模擬程式測過 |
+| Antigravity CLI（Gemini） | `agy` | 照官方文件做，用模擬程式測過 |
+| Gemini CLI（公司帳號或 API 金鑰） | `gemini` | 照官方文件做，用模擬程式測過 |
+
+後四個如果用起來不一樣，歡迎開 issue。
+
+**一件事的流程**
+
+1. **先看**：只能讀專案和 LocalDeck 給的資料，然後告訴你發現什麼、打算怎麼做。送出前看得到完整內容，像金鑰或密碼的字會先遮掉。
+2. **你同意**：可以補充意見，也可以換另一個 AI 來做。
+3. **改副本**：副本有自己的 git 資料夾，從你現在的檔案開始（包含還沒提交的，不含 `.env`），碰不到原本的專案。
+4. **你看過每一行再決定**：「放進專案」只寫入檔案，不會替你提交。這段時間你也改過同一個檔案的話，兩邊會合併；合不起來就什麼都不寫。「復原」會還原到一模一樣。
+
+可以從出問題的地方直接交代：當掉的服務、待辦、過時的模型、沒有 `CLAUDE.md` 的專案，或自己寫。**定時做**可以每天檢查電腦（有問題才叫 AI）、每週整理專案進度，或固定問一件事；定時工作只看不改。
+
+每件事都有上限（AI 頁的「上限」）：每次幾分鐘、幾步、每天幾次、同時幾件。對應設定是 `agents`。
+
+**開著的 AI**：AI 頁和總覽會顯示哪些 AI 對話開著、在哪個專案、哪個在等你。Claude Code 直接問得到（`claude agents --json`），其他工具按「接上」後會自己回報。只保留工具、資料夾、標題和狀態，不會記錄對話內容。
 
 ## 電腦
 

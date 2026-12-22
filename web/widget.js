@@ -19,7 +19,7 @@ async function load() {
     const total = d.vramTotalMB || 1;
     const bar = (d.holders || []).map((h, i) => `<i style="width:${(h.mb / total * 100).toFixed(2)}%;background:${COLORS[i] || 'var(--s-other)'}" title="${esc(h.name)}"></i>`).join('');
     el.innerHTML = `<div class="row"><span class="dot ${esc(d.status)}"></span><span class="host grow">${esc(d.host)}</span><span class="muted">${esc(d.gpu || '')}</span></div>
-      ${d.vramTotalMB ? `<div class="big">${(d.vramUsedMB / 1024).toFixed(1)}<small>/ ${(d.vramTotalMB / 1024).toFixed(1)} GB ${T.vram}</small></div><div class="bar">${bar}</div>` : `<div class="muted">${T.nogpu}</div>`}
+      ${d.vramTotalMB ? `<div class="big">${(d.vramUsedMB / 1024).toFixed(1)}<small>/ ${(d.vramTotalMB / 1024).toFixed(1).replace(/\.0$/, "")} GB ${T.vram}</small></div><div class="bar">${bar}</div>` : `<div class="muted">${T.nogpu}</div>`}
       <div class="stats"><div><span class="muted">${T.services}</span><b>${esc(d.services)}</b></div><div><span class="muted">${T.alerts}</span><b>${d.alerts}</b></div><div><span class="muted">${T.util}</span><b>${d.gpuUtilPct ?? '–'}%</b></div></div>
       ${d.down?.length ? `<div class="down">${T.down}: ${d.down.map(esc).join(', ')}</div>` : ''}`;
   } catch {

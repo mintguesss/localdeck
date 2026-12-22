@@ -11,6 +11,8 @@ import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
 import { DemoComputer } from './demo-computer.js';
 import { groupModels } from './ai/model-use.js';
+import { demoJobs, demoSessionList, demoToolList } from './demo-agents.js';
+import { command, plan } from './agents/connect.js';
 
 const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -52,7 +54,7 @@ export class DemoHub extends Hub {
     super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
-    this.nGpus = gpus; this.pollMs = 400; this.computer = new DemoComputer(this);
+    this.nGpus = gpus; this.pollMs = 400; this.computer = new DemoComputer(this); this.aiJobs = demoJobs({ stateDir: config.stateDir, hub: this, onChange: () => this.emit('ai', null) });
     this.sim = { up: { transcriber: true, comfyui: true, ollama: true, webapp: true, 'notes-api': true, backup: false, localdeck: true }, comfyBusyUntil: 0, ollamaModel: 'qwen3:8b' };
     // the scheduler acts on the simulation only, never on this machine's real programs
     const sim = this.sim;
@@ -125,7 +127,7 @@ export class DemoHub extends Hub {
     this.projects = [
       P('lecture-transcriber', null, 14.2 * GB, { models: 9.8 * GB, venv: 3.9 * GB, data: 0.4 * GB, git: 0.05 * GB, other: 0.05 * GB }, G('Speaker labels in the export', 1, { repo: 'lecture-transcriber', changed: 2 }), [{ id: 'local', kinds: ['sdk'], models: [] }, { id: 'anthropic', kinds: ['sdk', 'env', 'model'], models: ['claude-haiku-5-5'] }]),
       P('ComfyUI', 'ai-tools', 38.5 * GB, { models: 31 * GB, venv: 6.1 * GB, cache: 0.9 * GB, other: 0.5 * GB }, G('Merge upstream', 12, { repo: 'ComfyUI', behind: 14 }), [{ id: 'local', kinds: ['sdk'], models: [] }]),
-      P('side-webapp', null, 1.3 * GB, { node_modules: 0.9 * GB, build: 0.2 * GB, git: 0.1 * GB, other: 0.1 * GB }, G('Pricing page', 0, { repo: 'side-webapp', ahead: 1 }), [{ id: 'openai', kinds: ['sdk', 'env', 'model'], models: ['gpt-5-mini'] }, { id: 'anthropic', kinds: ['import', 'env'], models: ['claude-sonnet-5-5'] }]),
+      P('side-webapp', null, 1.3 * GB, { node_modules: 0.9 * GB, build: 0.2 * GB, git: 0.1 * GB, other: 0.1 * GB }, G('Pricing page', 0, { repo: 'side-webapp', ahead: 1 }), [{ id: 'openai', kinds: ['sdk', 'env', 'model'], models: ['gpt-5-mini'] }, { id: 'anthropic', kinds: ['import', 'env'], models: ['claude-sonnet-4-5'] }]),
       P('notes-api', null, 0.4 * GB, { venv: 0.3 * GB, git: 0.02 * GB, other: 0.08 * GB }, G('Tags endpoint', 4, { repo: 'notes-api' }), [{ id: 'ollama', kinds: ['sdk', 'endpoint'], models: [] }]),
       P('old-experiment', 'archive', 6.8 * GB, { venv: 4.2 * GB, data: 2.4 * GB, other: 0.2 * GB }, G('wip', 140, { repo: 'old-experiment' }), [{ id: 'google', kinds: ['sdk', 'model'], models: ['gemini-2.5-flash'] }]),
       P('dotfiles', null, 0.01 * GB, { git: 0.005 * GB, other: 0.005 * GB }, G('zsh prompt', 30, { repo: 'dotfiles' }), []),
@@ -136,7 +138,7 @@ export class DemoHub extends Hub {
     this.recents = [{ path: path.join(DEMO_ROOT, 'notes-api'), tool: 'VS Code' }, { path: path.join(DEMO_ROOT, 'side-webapp'), tool: 'Cursor' }, { path: path.join(DEMO_ROOT, 'lecture-transcriber'), tool: 'Claude Code' }];
     this.suggested = [{ path: path.join(home, 'source', 'repos'), count: 4, why: 'common' }, { path: path.join(home, 'Documents', 'GitHub'), count: 2, why: 'recent' }];
     this.autoRoots = [];
-    for (const p of this.projects) { this.aiScan[p.path] = { at: new Date().toISOString(), files: 40, providers: p.__ai }; delete p.__ai; }
+    for (const p of this.projects) { this.aiScan[p.path] = { at: new Date().toISOString(), files: 40, providers: (p.__ai || []).map((x) => ({ ...x, env: { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', google: 'GEMINI_API_KEY' }[x.id] || null, where: { 'lecture-transcriber': [{ file: 'server/summary.py', models: x.models }], 'side-webapp': [{ file: 'lib/copy.ts', models: x.models }], 'old-experiment': [{ file: 'main.py', models: x.models }] }[p.name] || [] })), guides: p.name === 'side-webapp' ? [{ file: 'CLAUDE.md', bytes: 2400, at: new Date(Date.now() - 5 * 86400000).toISOString() }] : [], mcp: [], envFile: p.name !== 'side-webapp' }; delete p.__ai; }
     const W = { 'lecture-transcriber': [2, 5, 3, 0, 4, 7, 6, 9, 3, 5, 8, 11], ComfyUI: [0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0], 'side-webapp': [0, 0, 0, 3, 8, 12, 9, 4, 6, 10, 7, 13], 'notes-api': [1, 0, 2, 0, 0, 1, 4, 2, 0, 0, 3, 2], dotfiles: [0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0] };
     for (const p of this.projects) p.weeks = W[p.name] || new Array(12).fill(0);
     if (!Object.keys(this.todos.data).length) { this.todos.change(this.projects[0].path, { op: 'add', text: 'Export speaker labels to SRT' }); this.todos.change(this.projects[0].path, { op: 'add', text: 'Try the smaller model on battery' }); this.todos.change(this.projects[2].path, { op: 'add', text: 'Yearly plan toggle on the pricing page' }); }
@@ -149,6 +151,13 @@ export class DemoHub extends Hub {
     this.emit('projects', this.projects);
   }
   async scanSizes() {}
+  demoWays(p) { const W = { 'side-webapp': [['js::dev', 'npm run dev', 'vite'], ['static:dist', 'dist/index.html', 'static', true]], 'notes-api': [['py:server.main', 'uvicorn server.main', 'uvicorn']], dotfiles: [] }[p.name] || []; return W.map(([id, label, tool, built]) => ({ id, label, sub: '', tool, kind: id.split(':')[0], built })); }
+  demoPreview(p, way) { const w = this.demoWays(p).find((x) => x.id === way) || this.demoWays(p)[0]; if (!w) return { ok: false, message: 'nothing to open here' }; const x = { way: w, state: 'starting', at: new Date().toISOString(), log: [`> ${w.label}`, 'VITE ready in 412 ms', '  Local: http://localhost:5173/'], port: null, path: '/' }; this.previews.map.set(p.id, x); setTimeout(() => { if (x.state === 'starting') { x.state = 'up'; x.port = 5173; } }, 1800); return { ok: true, message: 'starting' }; }
+  demoTools2() { return demoToolList({ claude: { mcp: true, hooks: null } }); }
+  demoSessions() { return demoSessionList(this); }
+  demoLink(id) { return plan(id, { home: process.platform === 'win32' ? 'C:\\Users\\demo' : '/home/demo', cmd: command({ bin: '/path/to/localdeck/bin/localdeck.js' }) }); }
+  demoTools() { return [{ id: 'claude-code', name: 'Claude Code', mcp: ['localdeck', 'github'] }, { id: 'cursor', name: 'Cursor', mcp: ['github'] }]; }
+  async tryModel(model) { await new Promise((r) => setTimeout(r, 1500)); return { ok: true, text: model.includes('gemma') ? 'A lease is a promise to give something back. A program says how much memory it wants and for how long; when it is done, or time runs out, the memory is free again.' : 'Think of a library card: you borrow the graphics card\'s memory, use it, and return it so the next program can load. If someone more important asks first, you wait.', ms: model.includes('gemma') ? 5200 : 2100, loadMs: 900 }; }
   demoDetail(p) {
     const now = Date.now(); const at = (d) => new Date(now - d * 86400000).toISOString(); const g = p.git || {};
     const L = { 'side-webapp': ['Pricing page', 'Fix the footer on phones', 'Stripe webhook retries', 'Dark mode colours'], 'lecture-transcriber': ['Speaker labels in the export', 'Faster start with a warm model', 'Notes keep their timestamps', 'Handle silence at the start'] }[p.name] || [g.lastCommitSubject || 'First version'];
@@ -199,7 +208,7 @@ export class DemoHub extends Hub {
       exposure: [], drift: [], freePorts: [8801, 8802, 8803],
       alerts: comfyBusy ? [{ key: 'vram-high', level: 'warn', title: 'VRAM above 90%', body: 'ComfyUI is rendering', since: new Date(Date.now() - 60000).toISOString() }] : [],
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: 0 }])),
-      peers: Object.values(this.peers),
+      peers: Object.values(this.peers), previews: this.previews.list(), ai: this.aiBrief(),
     };
     this.prevStatuses = statuses;
     this.emit('state', this.state);

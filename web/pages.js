@@ -2,7 +2,9 @@
 // what they are for, and details folded away until asked for. Rings only for
 // numbers that move all the time; "who is using it" is a labelled bar.
 import { t, getLang } from './i18n.js';
-import { $, S, html, raw, set, gb, ago, pill, svcName, gpuList, svcState, uptimeLine, act, showLogExplain, editService } from './app.js';
+import { $, S, html, raw, set, gb, one, big, ago, pill, svcName, gpuList, svcState, uptimeLine, act, showLogExplain, editService } from './app.js';
+import { handOver } from './agents.js';
+import { icon } from './icons.js';
 import { alertText } from './signin.js';
 
 const listText = (l) => l.join(getLang() === 'en' ? ', ' : '、');
@@ -42,7 +44,7 @@ export function leadBox() {
 
 // ---------- overview: live rings and who uses what ----------
 const R = 50;
-const ringShell = (id, name) => html`<div class="ring-w" data-ring="${id}"><div class="ring">${raw(`<svg viewBox="0 0 120 120" aria-hidden="true"><circle class="rt" cx="60" cy="60" r="${R}"/><circle class="rv" cx="60" cy="60" r="${R}" pathLength="100" stroke-dasharray="0 100"/><g class="rd"><circle cx="60" cy="${60 - R}" r="5"/></g><circle class="rc" cx="60" cy="60" r="39" pathLength="100" stroke-dasharray="16 84"/></svg>`)}<div class="ring-n num"><b>0</b><small>%</small></div></div><div class="ring-x"><div class="ring-k">${name}</div><div class="ring-s"></div><div class="ring-d"></div></div></div>`;
+const ringShell = (id, name) => html`<div class="ring-w" data-ring="${id}"><div class="ring">${raw(`<svg viewBox="0 0 120 120" aria-hidden="true"><circle class="rt" cx="60" cy="60" r="${R}"/><circle class="rv" cx="60" cy="60" r="${R}" pathLength="100" stroke-dasharray="0 100"/><g class="rd"><circle cx="60" cy="${60 - R}" r="5"/></g><circle class="rc" cx="60" cy="60" r="39" pathLength="100" stroke-dasharray="16 84"/></svg>`)}<div class="ring-n num"><b>0</b><small>%</small></div></div><div class="ring-x"><div class="ring-k">${name}</div><div class="ring-s"></div><div class="ring-d"></div></div><div class="ring-by"></div></div>`;
 const loadWord = (p) => (p >= 90 ? ['critical', 'load_full'] : p >= 65 ? ['warning', 'load_busy'] : p >= 25 ? ['good', 'load_some'] : ['good', 'load_idle']);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function setRing(id, pct, detail) {
@@ -57,15 +59,24 @@ function setRing(id, pct, detail) {
   if (calm.matches || from === p || document.hidden) { b.textContent = p; return; }
   let i = 0; w.count = setInterval(() => { i++; b.textContent = Math.round(from + (p - from) * (1 - (1 - i / 12) ** 3)); if (i >= 12) clearInterval(w.count); }, 50);
 }
+// Under each ring: which programs, and how much each. What is left over is
+// said too, in its own words: "other" for the processor, "unclear" for the
+// graphics card, whose driver counts work it does not put a name to.
+function ringBy(id, list, total, restKey, title) {
+  const el = document.querySelector(`[data-ring="${id}"] .ring-by`); if (!el) return; const l = list.slice(0, 4); const rest = Math.round((total ?? 0) - l.reduce((a, x) => a + x.pct, 0)); const top = Math.max(10, ...l.map((x) => x.pct), rest);
+  const row = (name, n, cls = '') => html`<li class="${cls}"><span class="ellipsis" title="${name}">${name}</span><b class="num">${n < 1 ? '<1' : Math.round(n)}%</b><i style="width:${(n / top * 100).toFixed(0)}%"></i></li>`;
+  set(el, l.length ? html`<ul title="${title}">${l.map((x) => row(x.name, x.pct))}${rest >= 2 ? row(t(restKey), rest, 'rest') : ''}</ul>` : '');
+}
 export function nowBox() {
   const el = $('#nowBox'); const st = S.st; if (!el) return;
   if (!el.querySelector('[data-ring]')) set(el, html`<div class="rings">${ringShell('cpu', t('cpu'))}${ringShell('gpu', 'GPU')}</div><div class="uses" id="usesBox"></div>`);
   const g = st.gpu; const by = st.cpuBy || [];
-  setRing('cpu', S.pulse?.cpuPct ?? st.cpuPct, by.length ? html`${by[0].name} ${Math.round(by[0].pct) || '<1'}%` : '');
-  setRing('gpu', g ? S.pulse?.gpuPct ?? g.utilPct : null, g ? [g.tempC != null ? `${g.tempC}°C` : '', g.powerW != null ? `${Math.round(g.powerW)} W` : ''].filter(Boolean).join(' · ') : '');
+  setRing('cpu', S.pulse?.cpuPct ?? st.cpuPct, ''); ringBy('cpu', by, st.cpuPct, 'dn_other', t('by_cpu'));
+  if (g) ringBy('gpu', st.gpuBy?.[g.index] || [], g.utilPct, 'by_unknown', t('by_gpu'));
+  setRing('gpu', g ? S.pulse?.gpuPct ?? g.utilPct : null, ''); // temperature and power are in the card beside it
   usesBox();
 }
-export function pulse() { if (S.view !== 'overview' || !S.pulse) return; setRing('cpu', S.pulse.cpuPct); if (S.st?.gpu) setRing('gpu', S.pulse.gpuPct); const v = $('#memNow'); if (v && S.pulse.usedMB) v.textContent = (S.pulse.usedMB / 1024).toFixed(1); }
+export function pulse() { if (S.view !== 'overview' || !S.pulse) return; setRing('cpu', S.pulse.cpuPct); if (S.st?.gpu) setRing('gpu', S.pulse.gpuPct); const v = $('#memNow'); if (v && S.pulse.usedMB) set(v, big(S.pulse.usedMB / 1024)); }
 
 const FOLDER = { users: 'dn_users', programdata: 'dn_programdata', 'program files': 'dn_programs', 'program files (x86)': 'dn_programs86', 'hiberfil.sys': 'dn_hiber', 'pagefile.sys': 'dn_page', '$recycle.bin': 'dn_bin', windows: 'dn_windows' };
 function usesBox() {
@@ -74,13 +85,13 @@ function usesBox() {
     const used = m.totalMB - m.freeMB; let left = used; const parts = [];
     for (const a of (st.memBy || []).slice(0, 3)) { const n = Math.min(a.mb, left); if (n <= 0) break; left -= n; parts.push({ name: a.name, n }); }
     if (left > 200) parts.push({ name: t('dn_other'), n: left, rest: true });
-    out.push(useBar({ title: t('ram'), value: raw(`<span id="memNow">${((S.pulse?.usedMB || used) / 1024).toFixed(1)}</span>`), unit: `/ ${(m.totalMB / 1024).toFixed(0)} GB`, parts, total: m.totalMB, fmt: (n) => (n / 1024).toFixed(1) }));
+    out.push(useBar({ title: t('ram'), value: html`<span id="memNow">${big((S.pulse?.usedMB || used) / 1024)}</span>`, unit: `/ ${(m.totalMB / 1024).toFixed(0)} GB`, parts, total: m.totalMB, fmt: (n) => `${one(n / 1024)} GB` }));
   }
   for (const d of st.disks || []) {
     const total = d.usedGB + d.freeGB; if (!total) continue; const known = st.diskBy?.[d.name]; let left = d.usedGB; const parts = [];
     for (const p of (known?.parts || []).slice(0, 3)) { const n = Math.min(p.gb, left); if (n < total * 0.01) continue; left -= n; const nice = FOLDER[p.name.toLowerCase()]; parts.push({ name: nice ? t(nice) : p.name, n }); }
     if (left > total * 0.005) parts.push({ name: parts.length ? t('dn_other') : t('used'), n: left, rest: parts.length > 0 });
-    out.push(useBar({ title: `${t('disk')} ${d.name}`, value: Math.round(d.freeGB), unit: `GB ${t('free')}`, parts, total, fmt: (n) => (n >= 10 ? Math.round(n) : n.toFixed(1)), note: d.freeGB / total < 0.1 ? html`<div class="use-n">${pill('warning', t('al_disk', { x: d.name }))}</div>` : '' }));
+    out.push(useBar({ title: `${t('disk')} ${d.name}`, value: Math.round(d.freeGB), unit: `GB ${t('free')}`, parts, total, fmt: (n) => `${n >= 10 ? Math.round(n) : one(n)} GB`, note: d.freeGB / total < 0.1 ? html`<div class="use-n">${pill('warning', t('al_disk', { x: d.name }))}</div>` : '' }));
   }
   set(el, out);
 }
@@ -106,7 +117,7 @@ function svcCard(s) {
     ${s.gpu ? html`<div class="muted">${t('priority')} ${s.gpu.priority} · ${t('peak')} ${gb(s.gpu.peakMB)}<br>${t(`preempt_${s.gpu.preempt || 'none'}`)}${gpuList().length > 1 && s.gpu.device != null ? ` · GPU ${s.gpu.device}` : ''}</div>` : ''}
     ${s.dependsOn?.length ? html`<div class="muted">${t('needs')} ${s.dependsOn.map(svcName).join(', ')}</div>` : ''}
     <div class="faint">${s.startup?.type || ''} ${s.startup?.task || s.startup?.file || s.startup?.name || ''}</div>
-    <div class="row">${s.log ? html`<button class="btn sm" data-log="${s.id}">${t('log')}</button>` : ''}${!s.self && (s.deploy || s.project) ? html`<button class="btn sm" data-act="deploy" data-id="${s.id}" title="${t('deploy_hint')}">${t('deploy')}</button>` : ''}<button class="btn sm" data-edit="${s.id}">${t('edit_service')}</button></div></div>`;
+    <div class="row"><button class="btn sm" data-aisvc="${s.id}">${icon('spark')} ${t('to_ai_why')}</button>${s.log ? html`<button class="btn sm" data-log="${s.id}">${t('log')}</button>` : ''}${!s.self && (s.deploy || s.project) ? html`<button class="btn sm" data-act="deploy" data-id="${s.id}" title="${t('deploy_hint')}">${t('deploy')}</button>` : ''}<button class="btn sm" data-edit="${s.id}">${t('edit_service')}</button></div></div>`;
   return html`<article class="glass card svc ${k.kind}">
     <div class="svc-h"><span class="dot" aria-hidden="true">${DOT[k.kind]}</span><div class="grow"><div class="title">${s.name || s.id}</div><div class="svc-s">${k.label}</div></div></div>
     ${st.health && !st.health.ok ? html`<div>${pill('warning', st.health.error || `HTTP ${st.health.status}`)}</div>` : crash ? html`<div>${pill('serious', t('crashes_n', { n: crash }))}</div>` : ''}
@@ -121,6 +132,7 @@ export function svcCards() {
   set(el, [['grp_gpu', gpu], ['grp_rest', rest], ['grp_off', off]].filter(([, l]) => l.length).map(([k, l]) => html`<section><h3 class="grp">${t(k)} <span>${l.length}</span></h3><div class="grid g-svc">${l.map(svcCard)}</div></section>`));
   el.querySelectorAll('[data-act]').forEach((b) => { b.onclick = () => act(b.dataset.id, b.dataset.act); });
   el.querySelectorAll('[data-log]').forEach((b) => { b.onclick = () => showLogExplain(b.dataset.log); });
+  el.querySelectorAll('[data-aisvc]').forEach((b) => { b.onclick = () => handOver({ kind: 'service', service: b.dataset.aisvc }); });
   el.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => editService(b.dataset.edit); });
   el.querySelectorAll('[data-auto]').forEach((c) => { c.onchange = () => act(c.dataset.auto, c.checked ? 'autostart-on' : 'autostart-off'); });
 }

@@ -1,7 +1,12 @@
 // Pure helpers for wording: no page needed, so the tests can call them.
 
 // claude-haiku-5-5 -> Haiku 5.5
-export const shortModel = (m) => { const c = m.match(/^claude-(fable|mythos|opus|sonnet|haiku)-(\d)(?:-(\d{1,2}))?(?:-\d{6,})?$/); return c ? `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}${c[3] ? `.${c[3]}` : ''}` : m.replace(/^gemini-/, '').replace(/:latest$/, ''); };
+const Up = (s) => s.split('-').map((x) => (x ? x[0].toUpperCase() + x.slice(1) : x)).join(' ');
+export const shortModel = (m) => {
+  // gpt-6.2-sol -> GPT-6.2 Sol, gemini-3.8-flash -> Gemini 3.8 Flash, grok-4.7 -> Grok 4.7
+  const o = m.match(/^(gpt|gemini|grok)-(\d[\w.]*)(?:-([\w.-]+))?$/); if (o) { const tail = o[3] ? ` ${Up(o[3])}` : ''; return `${o[1] === 'gpt' ? 'GPT-' : `${Up(o[1])} `}${o[2]}${tail}`; }
+  const c = m.match(/^claude-(fable|mythos|opus|sonnet|haiku)-(\d)(?:-(\d{1,2}))?(?:-\d{6,})?$/); return c ? `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}${c[3] ? `.${c[3]}` : ''}` : m.replace(/:latest$/, '');
+};
 
 // The audit log as sentences: repeats are folded together, waiting and getting VRAM is one event.
 export function story(list) {

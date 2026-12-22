@@ -1,8 +1,10 @@
 // MCP server over stdio. It does not collect anything itself: it talks to the
 // running LocalDeck HTTP API with the configured token, so agents see exactly
 // what the dashboard sees. Service actions are off unless mcp.allowActions is true.
+import fs from 'node:fs';
 import readline from 'node:readline';
 
+const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version; } catch { return '0'; } })();
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const ACTIONS = ['start', 'stop', 'restart', 'autostart-on', 'autostart-off', 'unload-ollama'];
 const obj = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -14,6 +16,8 @@ export function toolList({ allowActions }) {
     { name: 'localdeck_service_log', description: 'Tail a service log.', inputSchema: obj({ id: { type: 'string' }, lines: { type: 'integer', minimum: 1, maximum: 500 } }, ['id']) },
     { name: 'localdeck_projects', description: 'Local projects with disk size by category and git status.', inputSchema: obj() },
     { name: 'localdeck_maintenance', description: 'Upkeep findings: cleanable folders, git reminders, port and exposure rule checks, registry drift, free ports.', inputSchema: obj() },
+    { name: 'localdeck_todos', description: "The owner's to-do list, per project. Pass a project name for one project only.", inputSchema: obj({ project: { type: 'string', description: 'Project name or id' } }) },
+    { name: 'localdeck_add_todo', description: "Add one item to a project's to-do list in LocalDeck, for something worth doing later. Short and concrete, in the owner's language.", inputSchema: obj({ project: { type: 'string', description: 'Project name or id' }, text: { type: 'string' } }, ['project', 'text']) },
     {
       name: 'localdeck_request_vram',
       description: 'Ask the VRAM scheduler before loading a model on the GPU. Returns a lease (release it when done) or "wait" with the shortfall. May unload lower-priority models to make room.',
@@ -65,6 +69,11 @@ export async function callTool(api, name, a = {}, { allowActions }) {
     }
     case 'localdeck_projects': return (await api('GET', '/api/projects')).data;
     case 'localdeck_maintenance': return (await api('GET', '/api/maintenance')).data;
+    case 'localdeck_todos': case 'localdeck_add_todo': {
+      const all = (await api('GET', '/api/projects')).data; const want = String(a.project || '').trim().toLowerCase(); const pr = want ? all.find((p) => p.id === a.project || p.name.toLowerCase() === want) : null; if (want && !pr) throw new Error(`no project called ${a.project}; there are: ${all.map((p) => p.name).join(', ')}`);
+      if (name === 'localdeck_add_todo') { if (!pr) throw new Error('which project?'); const { data } = await api('POST', '/api/projects/todo', { id: pr.id, op: 'add', text: String(a.text || '').slice(0, 300) }); if (!data.ok) throw new Error(data.message || data.error || 'failed'); return { ok: true, project: pr.name, open: data.todos.filter((x) => !x.doneAt).length }; }
+      const { data } = await api('GET', '/api/projects/todos'); return all.filter((p) => (!pr || p.id === pr.id) && data.todos?.[p.id]).map((p) => ({ project: p.name, open: data.todos[p.id].filter((x) => !x.doneAt).map((x) => x.text), done: data.todos[p.id].filter((x) => x.doneAt).map((x) => x.text) }));
+    }
     case 'localdeck_request_vram': return (await api('POST', '/api/gpu/lease', pick(a, ['client', 'mb', 'priority', 'ttlSec', 'gpu']))).data;
     case 'localdeck_computer': { const { data } = await api('GET', '/api/computer'); return pick(data, ['enabled', 'mem', 'cpuPct', 'disks', 'health', 'slow', 'updates', 'atRisk', 'uptimeDays', 'apps']); }
     case 'localdeck_release_vram':
@@ -92,8 +101,8 @@ export function createHandler(config, api) {
         return ok({
           protocolVersion: PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0],
           capabilities: { tools: {} },
-          serverInfo: { name: 'localdeck', version: '0.1.0' },
-          instructions: 'LocalDeck reports the services, projects and GPU of this machine. Call localdeck_request_vram before loading a model on the GPU, and localdeck_release_vram afterwards.',
+          serverInfo: { name: 'localdeck', version: VERSION },
+          instructions: 'LocalDeck reports the services, projects and GPU of this machine. Call localdeck_request_vram before loading a model on the GPU, and localdeck_release_vram afterwards. localdeck_todos and localdeck_add_todo are the owner\'s to-do lists.',
         });
       case 'ping': return ok({});
       case 'tools/list': return ok({ tools: toolList(opts) });

@@ -70,12 +70,18 @@ export class Computer {
     for (const p of procs) { const a = prev.cur.get(p.pid); if (a == null || !(p.cpu > a) || p.pid === 0) continue; const l = label(p, owner); const g = m.get(l.key) || { name: l.name, service: l.service, pct: 0 }; g.pct += (p.cpu - a) / sec / CORES * 100; m.set(l.key, g); }
     return [...m.values()].map((g) => ({ ...g, pct: Math.min(100, Math.round(g.pct * 10) / 10) })).filter((g) => g.pct >= 0.5).sort((a, b) => b.pct - a.pct).slice(0, 5);
   }
+  // The same for each graphics card: [[index, Map(pid -> %)]]
+  setGpuBy(list) {
+    const byPid = new Map((this.hub.snap?.processes || []).map((p) => [p.pid, p])); const out = {};
+    for (const [i, by] of list) { const m = new Map(); for (const [pid, pct] of by) { const p = byPid.get(pid) || { pid, name: pid === 4 ? 'System' : `pid ${pid}` }; const l = pid === 4 ? { key: 'system', name: 'Windows' } : label(p, this.owner || new Map()); const g = m.get(l.key) || { name: l.name, service: l.service, pct: 0 }; g.pct += pct; m.set(l.key, g); } out[i] = [...m.values()].map((g) => ({ ...g, pct: Math.min(100, Math.round(g.pct * 10) / 10) })).filter((g) => g.pct >= 0.5).sort((a, b) => b.pct - a.pct).slice(0, 5); }
+    this.gpuUse = out;
+  }
   partsOf(s) { const c = (this.partCache ||= new WeakMap()); if (!c.has(s)) c.set(s, diskParts(s)); return c.get(s); }
   // Who uses the processor, the memory and the drives, for the overview.
   brief() {
-    if (!this.on) return { cpuBy: [], memBy: [], diskBy: {} };
+    if (!this.on) return { cpuBy: [], gpuBy: {}, memBy: [], diskBy: {} };
     const diskBy = {}; for (const d of this.drives()) { const s = this.getScan(d); if (s) diskBy[/^[a-z]:/i.test(d) ? d[0].toUpperCase() : d] = { at: s.at, parts: this.partsOf(s) }; }
-    return { cpuBy: this.busy || [], memBy: this.apps.slice(0, 6).filter((a) => a.mb >= 200).map((a) => ({ name: a.name, mb: a.mb, service: a.service })), diskBy };
+    return { cpuBy: this.busy || [], gpuBy: this.gpuUse || {}, memBy: this.apps.slice(0, 6).filter((a) => a.mb >= 200).map((a) => ({ name: a.name, mb: a.mb, service: a.service })), diskBy };
   }
   // set by the hub from os or /proc
   setMem(mem) { this.mem = mem; }

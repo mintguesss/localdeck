@@ -170,7 +170,7 @@ test('history: waiting and getting VRAM is one line, repeats are counted', () =>
   const at = (s) => new Date(Date.parse('2026-12-22T12:00:00Z') + s * 1000).toISOString(); const L = (s, client, decision, mb = 8000) => ({ at: at(s), actor: 'local-client', action: 'lease', client, decision, mb });
   const s = story([L(0, 'a', 'wait'), L(4, 'a', 'wait'), L(8, 'a', 'grant', 7000), L(10, 'b', 'wait'), L(300, 'a', 'grant', 7200), { at: at(9000), actor: 'ui', action: 'settings', keys: ['ui'] }, { at: at(9010), actor: 'ui', action: 'settings', keys: ['ui'] }]);
   assert.deepEqual(s.map((x) => [x.type, x.who, x.got, x.n]), [['settings', undefined, undefined, 2], ['lease', 'a', true, 2], ['lease', 'b', false, 1]]); assert.equal(s[1].mb, 7200);
-  assert.deepEqual(['claude-haiku-5-5', 'claude-haiku-4-5-20251001', 'claude-opus-5', 'gpt-5-mini'].map(shortModel), ['Haiku 5.5', 'Haiku 4.5', 'Opus 5', 'gpt-5-mini']);
+  assert.deepEqual(['claude-haiku-5-5', 'claude-haiku-4-5-20251001', 'claude-opus-5', 'gpt-5-mini'].map(shortModel), ['Haiku 5.5', 'Haiku 4.5', 'Opus 5', 'GPT-5 Mini']);
 });
 
 test('services: one bad reading is not a crash', () => {

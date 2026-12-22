@@ -1,8 +1,14 @@
 // Chat assistant over LocalDeck's own state.
-// Providers: Anthropic (official SDK, optional dependency), any OpenAI-compatible
-// /chat/completions endpoint, or a local Ollama model (which takes a VRAM lease first).
+// Providers: Anthropic (official SDK, optional dependency), OpenAI, Gemini, Grok or
+// any other OpenAI-compatible /chat/completions endpoint, a local Ollama model
+// (which takes a VRAM lease first), or an AI tool the owner is signed in to, such as
+// Claude Code or Codex, which needs no API key.
 // The model can read state and logs; it can only *propose* actions — the UI asks the
 // person to confirm before anything is started or stopped.
+import fs from 'node:fs';
+import path from 'node:path';
+import { ask } from '../agents/run.js';
+import { agentOf } from '../agents/tools.js';
 
 const ACTIONS = ['start', 'stop', 'restart', 'autostart-on', 'autostart-off', 'unload-ollama'];
 
@@ -167,11 +173,11 @@ async function runFunctionCalls(msg, runner, steps, toMessage) {
   return out;
 }
 
-function openaiProvider(cfg, track = () => {}) {
+function openaiProvider(cfg, track = () => {}, name = 'openai') {
   const base = String(cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const key = process.env[cfg.apiKeyEnv || 'OPENAI_API_KEY'] || '';
   return {
-    name: 'openai', model: cfg.model,
+    name, model: cfg.model,
     async chat(history, runner, maxSteps) {
       const messages = [{ role: 'system', content: SYSTEM }, ...history];
       const steps = [];
@@ -190,6 +196,35 @@ function openaiProvider(cfg, track = () => {}) {
       trackOpenai(track, res, cfg.model);
       return res.choices?.[0]?.message?.content || '';
     },
+  };
+}
+
+// The same request format, with each vendor's own address and key.
+export const COMPATIBLE = {
+  openai: { baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', model: '' },
+  google: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', apiKeyEnv: 'GEMINI_API_KEY', model: 'gemini-4-carbon' },
+  xai: { baseUrl: 'https://api.x.ai/v1', apiKeyEnv: 'XAI_API_KEY', model: 'grok-4.7' },
+};
+
+// An AI tool on this computer answers, through the owner's own sign-in. It can
+// read, not act: an action it wants comes back as a line of text, is checked
+// like any other proposal, and becomes a button.
+function toolProvider(id, hub, model, track, askImpl = ask) {
+  const agent = agentOf(id);
+  const go = async (prompt) => {
+    const found = hub.toolbox?.find(id); if (!found) throw new Error(`${agent.name} is not installed on this computer`); const cwd = path.join(hub.workDir, 'blank'); await fs.promises.mkdir(cwd, { recursive: true }); const steps = [];
+    const r = await askImpl({ id, found, mode: 'text', cwd, prompt, model, minutes: 4, turns: 12, mcp: hub.mcpCommand?.(), hide: hub.keys?.lent?.() || [], tmp: hub.workDir, onEvent: (e) => { if (e.type === 'step') steps.push({ tool: e.tool }); } }).promise;
+    track({ provider: { claude: 'anthropic', codex: 'openai', grok: 'xai' }[id] || 'google', model: model || agent.name, ok: r.state === 'done', ms: r.ms }); if (r.state !== 'done') throw new Error(`${agent.name}: ${r.error || r.state}`); return { text: r.answer, steps };
+  };
+  return {
+    name: agent.name, model: model || '',
+    async chat(history, runner) {
+      const now = await runner.run('get_overview', {}); const said = history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n\n').slice(-9000);
+      const { text, steps } = await go(`${SYSTEM.replace(/^You cannot start.*$/m, `You cannot start, stop or change anything yourself. When an action would help, end your answer with a line of its own: ACTION {"service":"<id>","action":"${ACTIONS.join('|')}","why":"<short reason>"}. The dashboard turns it into a button and the person decides.`)}\n\n<state>\n${clip(now).slice(0, 10000)}\n</state>\n\n<conversation>\n${said}\n</conversation>\n\nWrite your next answer, without a "You:" in front.`);
+      const reply = []; for (const l of text.split('\n')) { const m = l.match(/^\s*`?ACTION\s+(\{.*\})`?\s*$/); if (!m) { reply.push(l); continue; } try { await runner.run('propose_action', JSON.parse(m[1])); } catch { /* not a proposal */ } }
+      return { reply: reply.join('\n').trim(), steps };
+    },
+    async complete(system, prompt) { return (await go(`${system}\n\n${prompt}`)).text; },
   };
 }
 
@@ -239,7 +274,7 @@ function ollamaProvider(cfg, hub, track = () => {}) {
 
 // ---------------------------------------------------------------- factory
 
-export async function createAssistant({ config, hub, sdk = null }) {
+export async function createAssistant({ config, hub, sdk = null, askImpl }) {
   const ai = config.ai || {};
   const want = ai.provider || 'auto';
   if (want === 'off' || want === 'none') return null;
@@ -248,6 +283,8 @@ export async function createAssistant({ config, hub, sdk = null }) {
   let provider = null;
   if (want === 'anthropic') provider = await tryAnthropic();
   else if (want === 'openai' && ai.openai?.model) provider = openaiProvider(ai.openai, track);
+  else if (want === 'google' || want === 'xai') { const c = { ...COMPATIBLE[want], ...(ai[want]?.model ? { model: ai[want].model } : {}) }; if (process.env[c.apiKeyEnv]) provider = openaiProvider(c, (e) => track({ provider: want, ...e }), want); }
+  else if (want.startsWith('tool:') && agentOf(want.slice(5))) provider = toolProvider(want.slice(5), hub, want === 'tool:claude' ? ai.toolModel || '' : '', track, askImpl);
   else if (want === 'ollama' && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub, track);
   else if (want === 'auto') {
     if (process.env[ai.anthropic?.apiKeyEnv || 'ANTHROPIC_API_KEY'] || process.env.ANTHROPIC_AUTH_TOKEN) provider = await tryAnthropic();

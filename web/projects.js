@@ -3,17 +3,22 @@
 // across all projects and the things that need a hand, with the button next to them.
 import { t } from './i18n.js';
 import { $, S, html, raw, set, ago, pill, toast, api, dialog, svcState, act, showLogExplain, bytes, PROVIDER_LABEL } from './app.js';
+import { handOver } from './agents.js';
 import { icon } from './icons.js';
+import { shortModel } from './story.js';
 
 const listText = (l) => l.join(document.documentElement.lang === 'en' ? ', ' : '、');
 export const STAGES = ['active', 'maintenance', 'paused', 'done', 'archived']; const ORDER = ['active', 'maintenance', 'none', 'paused', 'done', 'archived'];
-const W = { sel: null, q: '', detail: {}, busy: null }; // what this page remembers
+const W = { sel: null, q: '', detail: {}, busy: null, ways: {}, pv: {}, tab: {} }; // what this page remembers
 const repoFor = (p) => S.repo?.byProject?.[p.id];
 const days = (at) => (at ? (Date.now() - Date.parse(at)) / 86400000 : Infinity);
 export function stageOf(p) { const s = S.groups?.[p.path] || repoFor(p)?.status; return STAGES.includes(s) ? s : p.git?.remote && days(p.git.lastCommitAt) < 30 ? 'active' : 'none'; }
 export const svcOf = (p) => S.cfg.services.filter((s) => s.project && String(s.project).replace(/[\\/]+$/, '').toLowerCase() === p.path.toLowerCase());
 export const homeOf = (name) => { const p = S.projects.find((x) => x.name === name); const s = p && svcOf(p)[0]; return s?.name && s.name.toLowerCase() !== name.toLowerCase() ? s.name : ''; };
 const todosOf = (p) => S.todos?.[p.id] || []; const openTodos = (p) => todosOf(p).filter((x) => !x.doneAt);
+
+// A model name, marked when a newer one exists or it is on its way out.
+export function modelTag(m) { const v = S.land?.models?.[m]; const k = v && v.state !== 'current' ? (v.state === 'newer' ? 'old' : 'gone') : ''; return html`<span class="mt-m ${k}" title="${m}${k && v.to ? ` → ${v.to}` : ''}">${shortModel(m)}${k ? html` <b aria-label="${t(`mv_${v.state}`, { x: shortModel(v.to || ''), d: v.date || '' })}">↑</b>` : ''}</span>`; }
 
 // Redraw only when something changed, and never under someone who is typing.
 const last = new WeakMap();
@@ -34,19 +39,19 @@ export function needs() {
   for (const p of S.projects) {
     const g = p.git || {}; const stage = stageOf(p); const quiet = ['done', 'archived'].includes(stage); const idle = days(g.lastCommitAt);
     if (g.ahead) out.push({ p, rank: 0, ic: 'up', text: t('need_push', { n: g.ahead }), act: 'push', label: t('do_push') });
-    const crash = svcOf(p).map((s) => ({ s, n: S.st.uptime?.[s.id]?.crashes24h || 0 })).filter((x) => x.n); for (const { s, n } of crash) out.push({ p, rank: 1, ic: 'pulse', text: t('need_crash', { x: s.name || s.id, n }), log: s.log ? s.id : null, label: t('see_log') });
+    const crash = svcOf(p).map((s) => ({ s, n: S.st.uptime?.[s.id]?.crashes24h || 0 })).filter((x) => x.n); for (const { s, n } of crash) out.push({ p, rank: 1, ic: 'pulse', text: t('need_crash', { x: s.name || s.id, n }), log: s.log ? s.id : null, svc: s.id, label: t('see_log') });
     if (g.behind && !quiet) out.push({ p, rank: 2, ic: 'down', text: t('need_pull', { n: g.behind }), act: 'pull', label: t('do_pull') });
     const dirty = (g.changed || 0) + (g.untracked || 0); if (dirty && idle > 3) out.push({ p, rank: 3, ic: 'file', text: t('need_commit', { n: dirty, d: Math.floor(idle) }) });
     if (stage === 'active' && idle > 21 && idle < Infinity) out.push({ p, rank: 4, ic: 'clock', text: t('need_stage', { d: Math.floor(idle) }), stage: 'paused', label: t('to_paused') });
   }
   return out.sort((a, b) => a.rank - b.rank);
 }
-const needRow = (x, name = true) => html`<div class="need">${icon(x.ic)}<div class="grow">${name ? html`<a class="plainlink" href="#projects/${x.p.id}"><b>${x.p.name}</b></a> ` : ''}${x.text}</div>${x.act ? html`<button class="btn sm" data-do="${x.act}" data-p="${x.p.id}" ${W.busy === x.p.id + x.act ? raw('disabled') : ''}>${W.busy === x.p.id + x.act ? t('working') : x.label}</button>` : x.log ? html`<button class="btn sm" data-log="${x.log}">${x.label}</button>` : x.stage ? html`<button class="btn sm" data-stage-to="${x.stage}" data-p="${x.p.id}">${x.label}</button>` : ''}</div>`;
-const todoRow = (p, x, tag) => html`<div class="todo ${x.doneAt ? 'past' : ''}"><input type="checkbox" class="cb" data-tdone="${x.id}" data-p="${p.id}" ${x.doneAt ? raw('checked') : ''} aria-label="${x.text}"><span class="grow">${x.text}</span>${tag ? html`<a class="tag plainlink" href="#projects/${p.id}">${p.name}</a>` : ''}<button class="x" data-tdel="${x.id}" data-p="${p.id}" title="${t('remove')}" aria-label="${t('remove')}: ${x.text}">✕</button></div>`;
+const needRow = (x, name = true) => html`<div class="need">${icon(x.ic)}<div class="grow">${name ? html`<a class="plainlink" href="#projects/${x.p.id}"><b>${x.p.name}</b></a> ` : ''}${x.text}</div>${x.act ? html`<button class="btn sm" data-do="${x.act}" data-p="${x.p.id}" ${W.busy === x.p.id + x.act ? raw('disabled') : ''}>${W.busy === x.p.id + x.act ? t('working') : x.label}</button>` : x.log ? html`<button class="btn sm" data-aisvc="${x.svc}">${icon('spark')} ${t('to_ai_why')}</button><button class="btn sm" data-log="${x.log}">${x.label}</button>` : x.stage ? html`<button class="btn sm" data-stage-to="${x.stage}" data-p="${x.p.id}">${x.label}</button>` : ''}</div>`;
+const todoRow = (p, x, tag) => html`<div class="todo ${x.doneAt ? 'past' : ''}"><input type="checkbox" class="cb" data-tdone="${x.id}" data-p="${p.id}" ${x.doneAt ? raw('checked') : ''} aria-label="${x.text}"><span class="grow">${x.text}</span>${tag ? html`<a class="tag plainlink" href="#projects/${p.id}">${p.name}</a>` : ''}${x.doneAt ? '' : html`<button class="x ai" data-aitodo="${x.id}" data-p="${p.id}" title="${t('to_ai')}" aria-label="${t('to_ai')}: ${x.text}">${icon('spark')}</button>`}<button class="x" data-tdel="${x.id}" data-p="${p.id}" title="${t('remove')}" aria-label="${t('remove')}: ${x.text}">✕</button></div>`;
 
 // ---------- the list ----------
 function listItem(p) {
-  const todo = openTodos(p); const g = p.git || {}; const run = svcOf(p).some((s) => S.st.statuses?.[s.id]?.up);
+  const todo = openTodos(p); const g = p.git || {}; const run = svcOf(p).some((s) => S.st.statuses?.[s.id]?.up) || pvLive(pvOf(p.id));
   const sub = todo[0] ? todo[0].text : g.ahead ? t('ahead', { n: g.ahead }) : g.changed || g.untracked ? t('changed', { n: (g.changed || 0) + (g.untracked || 0) }) : repoFor(p)?.summary || g.lastCommitSubject || t('no_git');
   return html`<a class="li ${W.sel === p.id ? 'on' : ''}" href="#projects/${p.id}" ${W.sel === p.id ? raw('aria-current="true"') : ''}><span class="li-d ${run ? 'run' : g.ahead ? 'warn' : ''}" title="${run ? t('running_here') : ''}"></span><span class="li-n ellipsis">${p.name}</span><span class="li-t">${todo.length ? html`<span class="cnt">${todo.length}</span>` : g.lastCommitAt ? ago(g.lastCommitAt) : ''}</span><span class="li-s ellipsis">${todo[0] ? '→ ' : ''}${sub}</span>${spark(p.weeks)}</a>`;
 }
@@ -59,13 +64,49 @@ function drawList() {
 function overview() {
   const nd = needs(); const td = S.projects.flatMap((p) => openTodos(p).map((x) => ({ p, x }))).sort((a, b) => ORDER.indexOf(stageOf(a.p)) - ORDER.indexOf(stageOf(b.p)));
   const recent = S.projects.filter((p) => p.git?.lastCommitAt).sort((a, b) => days(a.git.lastCommitAt) - days(b.git.lastCommitAt)).slice(0, 6); const sorted = [...S.projects].sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt));
-  return html`<header class="d-h"><div class="grow"><h1>${t('pj_now')}</h1><p>${t('pj_now_s', { n: S.projects.length, m: S.projects.filter((p) => stageOf(p) === 'active').length })}</p></div><a class="btn sm" href="#settings">${t('manage_sources')}</a></header>
+  return html`<header class="d-h"><div class="grow"><h1>${t('pj_now')}</h1><p>${t('pj_now_s', { n: S.projects.length, m: S.projects.filter((p) => stageOf(p) === 'active').length })}</p></div><a class="btn sm" href="#settings">${t('manage_sources')}</a></header>${runningNow()}
     <section class="d-s"><h3>${t('todos')}${td.length ? html` <span>${td.length}</span>` : ''}</h3>
       ${td.length ? td.slice(0, 12).map(({ p, x }) => todoRow(p, x, true)) : html`<p class="muted">${t('todos_empty')}</p>`}
       <form class="add" data-tadd=""><select name="p" aria-label="${t('project')}">${sorted.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form></section>
     <section class="d-s"><h3>${t('needs_hand')}${nd.length ? html` <span>${nd.length}</span>` : ''}</h3>${nd.length ? html`${nd.slice(0, 8).map((x) => needRow(x))}${nd.length > 8 ? html`<p class="faint">${t('and_more', { n: nd.length - 8 })}</p>` : ''}` : html`<p class="muted">${t('needs_none')}</p>`}</section>
     <section class="d-s"><h3>${t('pj_recent')}</h3>${recent.map((p) => html`<a class="rec plainlink" href="#projects/${p.id}"><b class="ellipsis">${p.name}</b><span class="ellipsis muted">${p.git.lastCommitSubject}</span>${spark(p.weeks)}<span class="faint">${ago(p.git.lastCommitAt)}</span></a>`)}</section>`;
 }
+
+// ---------- run it here ----------
+const pvOf = (id) => W.pv[id] || S.st.previews?.find((x) => x.id === id) || null; const pvLive = (x) => x && ['installing', 'starting', 'up'].includes(x.state);
+const localUrl = (x) => `http://localhost:${x.port}${x.path || '/'}`;
+function previewCard(p) {
+  const x = pvOf(p.id); if (!x || x.state === 'stopped') return ''; const sec = Math.max(0, Math.round((Date.now() - Date.parse(x.at)) / 1000)); const tail = (x.log || []).slice(-12).join('\n');
+  if (x.state === 'up') return html`<div class="pv"><div class="pv-h"><span class="li-d run"></span><b>${t('pv_up')}</b><code>${S.here ? `localhost:${x.port}` : x.label}</code><span class="grow"></span><button class="btn sm primary" data-pv="open" data-p="${p.id}">${icon(S.here ? 'globe' : 'phone')} ${t(S.here ? 'pv_open' : 'pv_open_far')}</button><button class="btn sm" data-pv="stop" data-p="${p.id}">${t('stop')}</button></div></div>`;
+  if (x.state === 'failed') return html`<div class="pv"><div class="pv-h"><b>${t(x.message === 'timeout' ? 'pv_timeout' : x.message === 'install' ? 'pv_install_bad' : 'pv_failed')}</b><span class="grow"></span><button class="btn sm" data-pv="ask" data-p="${p.id}">${t('pv_again')}</button></div>${tail ? html`<div class="log">${tail}</div>` : ''}</div>`;
+  return html`<div class="pv"><div class="pv-h"><span class="spin"></span><b>${t(x.state === 'installing' ? 'pv_installing' : 'pv_starting')}</b><span class="faint num">${t('n_sec', { n: sec })}</span><span class="grow"></span><button class="btn sm" data-pv="stop" data-p="${p.id}">${t('cancel')}</button></div>${tail ? html`<div class="log">${tail}</div>` : ''}</div>`;
+}
+function previewButton(p, served) {
+  const w = W.ways[p.id]; if (!w?.length || pvLive(pvOf(p.id))) return ''; const usable = w.some((x) => !x.missing); if (!usable) return '';
+  return html`<button class="btn ${served ? '' : 'primary'}" data-pv="ask" data-p="${p.id}">${icon('play')} ${t('pv_here')}</button>`;
+}
+async function askWay(p) {
+  const w = (W.ways[p.id] || []).filter((x) => !x.missing); if (!w.length) return; let last = null; try { last = localStorage.getItem(`ld-way-${p.id}`); } catch { /* private window */ }
+  const first = w.find((x) => x.id === last) || w[0]; const note = (x) => [x.sub && x.kind !== 'static' ? `${x.sub}/` : '', x.built ? t('pv_built') : x.kind === 'static' ? t('pv_static') : t('pv_dev'), x.install ? t('pv_needs_install') : ''].filter(Boolean).join(' · ');
+  const choice = dialog(html`<h3>${t('pv_title', { x: p.name })}</h3><p class="muted">${t('pv_hint')}</p><div id="pvWays">${w.map((x) => html`<label class="way"><input type="radio" name="way" value="${x.id}" ${x === first ? raw('checked') : ''}><span class="grow"><code>${x.label}</code> <span class="faint">${note(x)}</span></span></label>`)}</div>`, [{ label: t('cancel'), value: false }, { label: t('pv_go'), value: true, cls: 'primary' }]);
+  let id = first.id; $('#pvWays').onchange = (e) => { id = e.target.value; };
+  // a tab may only be opened during the click itself: open it now, send it to the page when that is ready
+  const go = [...document.querySelectorAll('#dlg [data-i]')].at(-1); go.addEventListener('click', () => { W.tab[p.id] = window.open('', '_blank'); try { W.tab[p.id].document.body.textContent = t('pv_starting'); } catch { /* blocked: the button stays */ } }, { capture: true });
+  if (!await choice) return; const x = w.find((y) => y.id === id); try { localStorage.setItem(`ld-way-${p.id}`, id); } catch { /* private window */ }
+  const r = await api('/api/projects/preview', { method: 'POST', body: { id: p.id, way: id, install: Boolean(x.install) } }); if (!r.ok) { W.tab[p.id]?.close(); return toast(`✕ ${r.data.message || r.data.error}`, 6000); } watch(p.id);
+}
+async function watch(id) {
+  clearTimeout(W.t); const r = await api(`/api/projects/ways?id=${encodeURIComponent(id)}`); if (!r.ok) return; W.ways[id] = r.data.ways; const was = W.pv[id]?.state; W.pv[id] = r.data.preview; projects(); const x = r.data.preview; if (!x) return;
+  if (x.state === 'up' && W.tab[id]) { const tab = W.tab[id]; W.tab[id] = null; openPreview(id, tab); } else if (x.state === 'failed' && W.tab[id]) { W.tab[id].close(); W.tab[id] = null; }
+  if (['installing', 'starting'].includes(x.state) || (x.state === 'up' && was !== 'up')) W.t = setTimeout(() => watch(id), 1000);
+}
+// On this computer that is localhost; elsewhere a door that only this preview has.
+async function openPreview(id, tab = window.open('', '_blank')) {
+  const x = pvOf(id); if (S.here) { if (tab) tab.location.replace(localUrl(x)); else location.assign(localUrl(x)); return; }
+  const r = await api('/api/projects/preview', { method: 'POST', body: { id, op: 'share' } }); if (!r.ok) { tab?.close(); return toast(`✕ ${t(r.data.code === 'no-tailscale' ? 'pv_no_tail' : 'pv_share_bad')} ${r.data.message || ''}`, 7000); } if (tab) tab.location.replace(r.data.url); else location.assign(r.data.url);
+}
+async function stopPreview(id) { await api('/api/projects/preview', { method: 'POST', body: { id, op: 'stop' } }); W.tab[id]?.close(); W.tab[id] = null; delete W.pv[id]; if (S.st.previews) S.st.previews = S.st.previews.filter((x) => x.id !== id); watch(id); projects(); }
+const runningNow = () => { const l = S.projects.filter((p) => pvLive(pvOf(p.id))); return l.length ? html`<section class="d-s"><h3>${t('pv_now')}</h3>${l.map((p) => { const x = pvOf(p.id); return html`<div class="need">${icon('play')}<div class="grow"><a class="plainlink" href="#projects/${p.id}"><b>${p.name}</b></a> <span class="muted">${x.state === 'up' ? `localhost:${x.port}` : t('pv_starting')}</span></div>${x.state === 'up' ? html`<button class="btn sm" data-pv="open" data-p="${p.id}">${t('open')}</button>` : ''}<button class="btn sm" data-pv="stop" data-p="${p.id}">${t('stop')}</button></div>`; })}</section>` : ''; };
 
 // ---------- right side: one project ----------
 const FILE_KIND = { new: '+', changed: '±', deleted: '−', moved: '→', conflict: '!' };
@@ -75,7 +116,7 @@ function one(p) {
   const files = d?.files || []; const vs = `vscode://file/${p.path.replace(/\\/g, '/').replace(/^\//, '')}`;
   return html`<a class="backlink" href="#projects">${icon('back')} ${t('pj_all')}</a>
     <header class="d-h"><div class="grow"><h1>${p.name}</h1><p>${r?.summary || (homeOf(p.name) ? homeOf(p.name) : t('no_summary'))}</p></div><select class="stage" data-stage="${p.id}" aria-label="${t('move_to')}">${ORDER.filter((k) => k !== 'none' || stageOf(p) === 'none').map((k) => html`<option value="${k}" ${k === stageOf(p) ? raw('selected') : ''}>${t(`stg_${k}`)}</option>`)}</select></header>
-    <div class="d-a">${S.here ? html`<a class="btn" href="${encodeURI(vs)}">${icon('code')} VS Code</a><button class="btn" data-open="folder" data-p="${p.id}">${icon('folder')} ${t('open_folder')}</button><button class="btn" data-open="terminal" data-p="${p.id}">${icon('terminal')} ${t('open_terminal')}</button>` : ''}${site ? html`<a class="btn" href="${site}" target="_blank" rel="noopener">${icon('globe')} ${t('open_site')}</a>` : ''}${full ? html`<a class="btn" href="https://github.com/${full}" target="_blank" rel="noopener">${icon('branch')} GitHub</a>` : ''}</div>
+    <div class="d-a">${previewButton(p, Boolean(site))}<button class="btn" data-ai="${p.id}">${icon('spark')} ${t('to_ai')}</button>${S.here ? html`<a class="btn" href="${encodeURI(vs)}">${icon('code')} VS Code</a><button class="btn" data-open="folder" data-p="${p.id}">${icon('folder')} ${t('open_folder')}</button><button class="btn" data-open="terminal" data-p="${p.id}">${icon('terminal')} ${t('open_terminal')}</button>` : ''}${site ? html`<a class="btn" href="${site}" target="_blank" rel="noopener">${icon('globe')} ${t('open_site')}</a>` : ''}${full ? html`<a class="btn" href="https://github.com/${full}" target="_blank" rel="noopener">${icon('branch')} GitHub</a>` : ''}</div>${previewCard(p)}
     <div class="d-c"><div>
       <section class="d-s"><h3>${t('todos')}</h3>${td.map((x) => todoRow(p, x))}
         <form class="add" data-tadd="${p.id}"><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form>${past.length ? html`<div class="mt-xs">${past.slice(-5).map((x) => todoRow(p, x))}</div>` : ''}</section>
@@ -86,7 +127,7 @@ function one(p) {
       ${sv.length ? html`<section class="d-s"><h3>${t('services')}</h3>${sv.map((x) => { const k = svcState(x); const up = S.st.statuses?.[x.id]?.up; return html`<div class="svl"><span class="li-d ${up ? 'run' : ''}"></span><div class="grow"><b>${x.name || x.id}</b><div class="faint">${k.label}${x.ports?.length ? ` · ${x.ports.join(', ')}` : ''}</div></div>${x.self ? '' : html`<button class="btn sm" data-act="${up ? 'restart' : 'start'}" data-id="${x.id}">${t(up ? 'restart' : 'start')}</button>`}</div>`; })}</section>` : ''}
       ${p.weeks?.some(Boolean) ? html`<section class="d-s"><h3>${t('activity')}</h3>${spark(p.weeks, 'wide')}<div class="ends"><span>${t('weeks_ago', { n: p.weeks.length })}</span><span>${t('this_week')}</span></div></section>` : ''}
       ${s ? html`<section class="d-s"><h3>${t('size')} <span>${bytes(s.total)}</span></h3><div class="mono">${top.map(([, v], i) => html`<i class="t${i}" style="flex:${v}"></i>`)}<i class="tr" style="flex:${Math.max(0, s.total - top.reduce((a, [, v]) => a + v, 0))}"></i></div><p class="muted">${listText(top.map(([k, v]) => `${t(`cat_${k}`)} ${bytes(v)}`))}</p></section>` : ''}
-      ${ai.length || mine.length ? html`<section class="d-s"><h3>AI</h3>${ai.length ? html`<p>${listText(ai.map((x) => (x.id === 'local' ? t('local_models') : PROVIDER_LABEL[x.id] || x.id)))}</p>` : ''}${mine.slice(0, 6).map((m) => html`<a class="ml plainlink" href="#models/${encodeURIComponent(m.name)}"><span class="ellipsis">${m.name}</span><span class="faint">${m.role ? t(`role_${m.role}`) : ''}</span></a>`)}</section>` : ''}
+      ${ai.length || mine.length ? html`<section class="d-s"><h3>AI</h3>${ai.map((x) => html`<div class="aiu"><b>${x.id === 'local' ? t('local_models') : PROVIDER_LABEL[x.id] || x.id}</b> ${(x.models || []).slice(0, 4).map((m) => modelTag(m))}${x.where?.[0] ? html`<div class="faint ellipsis">${x.where[0].file}</div>` : ''}</div>`)}${mine.slice(0, 6).map((m) => html`<a class="ml plainlink" href="#models/${encodeURIComponent(m.name)}"><span class="ellipsis">${m.name}</span><span class="faint">${m.role ? t(`role_${m.role}`) : ''}</span></a>`)}</section>` : ''}
       <section class="d-s"><p class="faint path">${p.path}</p><button class="linkbtn faint" data-phide="${p.id}">${t('hide_this')}</button></section></aside></div>`;
 }
 
@@ -96,6 +137,7 @@ export function projectsBind() {
   const f = $('#pjFind'); f.value = W.q; f.oninput = () => { W.q = f.value; last.delete($('#pjItems')); drawList(); };
   f.onkeydown = (e) => { if (e.key === 'Enter') { const a = $('#pjItems h4 + .li'); if (a) location.hash = a.getAttribute('href'); } };
   api('/api/projects/todos').then((r) => { if (r.ok) { S.todos = r.data.todos; S.here = r.data.local; projects(); } });
+  if (!S.land) api('/api/ai/landscape').then((r) => { if (r.ok) { S.land = r.data; projects(); } });
   if (!S.models) api('/api/models').then((r) => { if (r.ok) { S.models = r.data; projects(); } });
   const main = $('#pjSplit'); main.onclick = click; main.onsubmit = submit; main.onchange = change; projectsPick();
 }
@@ -103,7 +145,7 @@ export function projectsPick() {
   const id = decodeURIComponent((location.hash.split('/')[1] || '')); const p = S.projects.find((x) => x.id === id); W.sel = id && (p || !S.projects.length) ? id : null;
   $('#pjSplit')?.classList.toggle('open', Boolean(W.sel)); last.delete($('#pjMain')); if (W.sel) load(W.sel); projects(); if (W.sel && innerWidth < 760) scrollTo(0, 0);
 }
-async function load(id) { const r = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`); if (r.ok) { W.detail[id] = r.data; if (W.sel === id) projects(); } }
+async function load(id) { watch(id); const r = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`); if (r.ok) { W.detail[id] = r.data; if (W.sel === id) projects(); } }
 export function projects() {
   if (!$('#pjMain') || !S.projects.length) return; drawList();
   const p = W.sel && S.projects.find((x) => x.id === W.sel); paint($('#pjMain'), p ? one(p) : overview());
@@ -126,9 +168,11 @@ async function submit(e) {
 async function click(e) {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset; const p = d.p && find(d.p);
   if (d.tdel) return tick(d.p, { op: 'remove', item: d.tdel });
+  if (d.ai) return handOver({ kind: 'ask', project: d.ai }); if (d.aitodo) return handOver({ kind: 'todo', project: d.p, item: d.aitodo }); if (d.aisvc) return handOver({ kind: 'service', service: d.aisvc });
   if (d.act) return act(d.id, d.act);
   if (d.log) return showLogExplain(d.log);
   if (d.stageTo) return stage(p, d.stageTo);
+  if (d.pv === 'ask') return askWay(p); if (d.pv === 'open') return openPreview(p.id); if (d.pv === 'stop') return stopPreview(p.id);
   if (d.open) { const r = await api('/api/projects/do', { method: 'POST', body: { id: p.id, what: d.open } }); if (!r.ok) toast(`✕ ${r.data.error}`, 5000); return; }
   if (d.do) return sync(p, d.do);
   if (d.phide) {

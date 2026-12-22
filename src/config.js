@@ -9,7 +9,7 @@ import { validateComputer } from './computer/settings.js';
 export const DEFAULTS = {
   server: { host: '127.0.0.1', port: 8800 },
   auth: { token: '', readToken: '' },   // readToken: read-only, for /metrics, /api/widget, /widget and the tray
-  ui: { lang: 'auto', title: 'LocalDeck', theme: 'violet' },
+  ui: { lang: 'auto', title: 'LocalDeck', theme: 'violet', look: null }, // look: see src/look.js
   tickSeconds: 8,
   stateDir: '',
   projectRoots: [],               // folders to scan: "D:/code" or { path, depth, enabled }
@@ -56,10 +56,14 @@ export const DEFAULTS = {
     provider: 'auto',
     anthropic: { model: 'claude-opus-5-5', apiKeyEnv: 'ANTHROPIC_API_KEY', effort: 'medium', fallbacks: true },
     openai: { model: '', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' },
+    google: { model: 'gemini-4-carbon' }, xai: { model: 'grok-4.7' }, // keys: GEMINI_API_KEY, XAI_API_KEY
+    toolModel: '',                // with provider "tool:claude": opus, sonnet, haiku, or empty for its own default
     ollama: { model: 'qwen3-vl:4b', baseUrl: 'http://127.0.0.1:11434', vramMB: 4000 },
     maxSteps: 6,
   },
   mcp: { allowActions: false },
+  // work handed to AI tools (Claude Code, Codex, Grok, Antigravity, Gemini CLI); schedules: [{ id, kind, ai, at, days, … }]
+  agents: { enabled: true, minutes: 15, turns: 40, perDay: 20, parallel: 2, workDir: '', schedules: [] },
   peers: [],                      // other LocalDeck instances: [{ name, url, token | tokenEnv }]
   proxy: {
     ollama: { enabled: false, port: 11435, upstream: 'http://127.0.0.1:11434', host: '127.0.0.1', waitSec: 120 },

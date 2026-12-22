@@ -25,6 +25,14 @@ try {
 $gpuList = @($gpu.GetEnumerator() | Where-Object { $_.Value.dedicatedMB -gt 0 -or $_.Value.sharedMB -gt 64 } | ForEach-Object {
   [pscustomobject]@{ pid=[int]$_.Key; dedicatedMB=$_.Value.dedicatedMB; sharedMB=$_.Value.sharedMB; byLuid=$_.Value.by }
 })
+# How long each program has kept each part of each card busy, as a running total:
+# the difference between two ticks is its share. Reading it takes milliseconds.
+$gpuEngines = @(); $gpuEnginesAt = 0
+try {
+  if (-not $global:ldEngines) { $global:ldEngines = New-Object System.Diagnostics.PerformanceCounterCategory 'GPU Engine' }
+  $eng = $global:ldEngines.ReadCategory()['Utilization Percentage']
+  $gpuEngines = @(foreach ($i in $eng.Values) { if ($i.RawValue -gt 0) { $gpuEnginesAt = $i.Sample.TimeStamp100nSec; $i.InstanceName + '|' + $i.RawValue } })
+} catch { $global:ldEngines = $null }
 $gpuAdapters = @(); $gpuUsage = @()
 if ($env:LD_ARG_gpuGeneric -eq 'true') {
   $cls = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
@@ -73,7 +81,7 @@ function Lnk($f, $enabled) { $l = $sh.CreateShortcut($f.FullName); [pscustomobje
 $startup = @()
 $startup += @(Get-ChildItem $startupDir -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $true })
 $startup += @(Get-ChildItem (Join-Path $startupDir 'LocalDeck-disabled') -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $false })
-[pscustomobject]@{ at=(Get-Date).ToString('o'); processes=$procs; listen=$listen; gpuProcesses=$gpuList; gpuAdapters=$gpuAdapters; gpuUsage=$gpuUsage; disks=$disks; tasks=$tasks; startup=$startup; startupDir=$startupDir } | ConvertTo-Json -Depth 4 -Compress
+[pscustomobject]@{ at=(Get-Date).ToString('o'); processes=$procs; listen=$listen; gpuProcesses=$gpuList; gpuAdapters=$gpuAdapters; gpuUsage=$gpuUsage; gpuEngines=$gpuEngines; gpuEnginesAt=$gpuEnginesAt; disks=$disks; tasks=$tasks; startup=$startup; startupDir=$startupDir } | ConvertTo-Json -Depth 4 -Compress
 `;
 
 export async function snapshot({ taskNames = [] } = {}) {
@@ -83,7 +91,7 @@ export async function snapshot({ taskNames = [] } = {}) {
 }
 
 function normalize(d) {
-  for (const k of ['processes', 'listen', 'gpuProcesses', 'gpuAdapters', 'gpuUsage', 'disks', 'tasks', 'startup']) d[k] = d[k] ? [].concat(d[k]) : [];
+  for (const k of ['processes', 'listen', 'gpuProcesses', 'gpuAdapters', 'gpuUsage', 'gpuEngines', 'disks', 'tasks', 'startup']) d[k] = d[k] ? [].concat(d[k]) : [];
   return { ok: true, ...d };
 }
 

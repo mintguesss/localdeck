@@ -45,7 +45,7 @@ export class DemoComputer extends Computer {
     this.hub.snap.processes = demoProcesses().filter((p) => !this.ended?.has(p.name)); const st = x.statuses; for (const [id, pid] of [['transcriber', 9000], ['comfyui', 9001], ['ollama', 9002]]) if (st[id]?.up) st[id].pids = [pid];
     this.hub.snap.listen = [{ addr: '0.0.0.0', port: 445, pid: 4 }, { addr: '0.0.0.0', port: 27036, pid: 3100 }, { addr: '0.0.0.0', port: 8000, pid: 9000 }, { addr: '100.100.1.2', port: 11434, pid: 9002 }, { addr: '0.0.0.0', port: 6006, pid: 3300 }]; super.observe(x);
   }
-  brief() { return { ...super.brief(), cpuBy: [{ name: 'train.py (python)', pct: 14.6 }, { name: 'Google Chrome', pct: 5.2 }, { name: 'ComfyUI', service: 'comfyui', pct: 3.1 }] }; }
+  brief() { return { ...super.brief(), cpuBy: [{ name: 'train.py (python)', pct: 14.6 }, { name: 'Google Chrome', pct: 5.2 }, { name: 'ComfyUI', service: 'comfyui', pct: 3.1 }], gpuBy: { 0: this.hub.sim?.comfyBusy ? [{ name: 'ComfyUI', service: 'comfyui', pct: 78 }, { name: 'Lecture transcriber', service: 'transcriber', pct: 11 }] : [{ name: 'Lecture transcriber', service: 'transcriber', pct: 24 }, { name: 'Google Chrome', pct: 6.5 }, { name: 'ComfyUI', service: 'comfyui', pct: 2.2 }], 1: [{ name: 'Ollama', service: 'ollama', pct: 28 }] } }; }
   alerts() { return []; }
   dueScan() { return Promise.resolve(); } dueUpdates() { return Promise.resolve(); } dueCopies() { return Promise.resolve(); }
   verdict(p) { const g = guard(p, { platform: 'win32', home: H, env: {}, projects: this.hub.projects, services: this.serviceList() }); return g.ok ? { can: true, warnings: g.warnings } : { can: false, why: g.code, by: g.by }; }

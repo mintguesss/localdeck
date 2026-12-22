@@ -14,6 +14,8 @@ export const PROVIDERS = [
     test: (k) => ({ url: 'https://api.openai.com/v1/models', headers: { authorization: `Bearer ${k}` } }) },
   { id: 'google', label: 'Google Gemini', env: 'GEMINI_API_KEY', console: 'https://aistudio.google.com/apikey',
     test: (k) => ({ url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', headers: { 'x-goog-api-key': k } }) },
+  { id: 'xai', label: 'xAI (Grok)', env: 'XAI_API_KEY', console: 'https://console.x.ai',
+    test: (k) => ({ url: 'https://api.x.ai/v1/models', headers: { authorization: `Bearer ${k}` } }) },
   { id: 'openrouter', label: 'OpenRouter', env: 'OPENROUTER_API_KEY', console: 'https://openrouter.ai/settings/keys',
     test: (k) => ({ url: 'https://openrouter.ai/api/v1/key', headers: { authorization: `Bearer ${k}` } }), credits: true },
   { id: 'groq', label: 'Groq', env: 'GROQ_API_KEY', console: 'https://console.groq.com/keys',
@@ -59,6 +61,9 @@ export class KeyStore {
     this.persist();
     return { ok: true };
   }
+
+  // variables this process has only because they were typed into the dashboard
+  lent() { return PROVIDERS.filter((p) => this.saved[p.id] && !this.fromEnv.has(p.id)).map((p) => p.env); }
 
   persist() {
     const tmp = this.file + '.tmp';

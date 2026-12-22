@@ -25,7 +25,7 @@ test('i18n: both languages have the same keys and placeholders', () => {
 
 test('i18n: every literal key used by the pages exists', () => {
   const en = strings().en; const missing = new Set();
-  for (const f of ['app.js', 'features.js', 'computer.js', 'signin.js', 'pages.js', 'projects.js', 'library.js']) {
+  for (const f of ['app.js', 'features.js', 'computer.js', 'signin.js', 'pages.js', 'projects.js', 'library.js', 'look-panel.js', 'agents.js', 'agent-tools.js']) {
     const code = fs.readFileSync(path.join(WEB, f), 'utf8');
     for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) if (!(m[1] in en)) missing.add(`${f}: ${m[1]}`);
   }
@@ -58,4 +58,12 @@ test('no simplified-only characters in the Traditional Chinese strings', () => {
   const shared = new Set('個現沒級約查'); // same code point in both scripts, or not simplified at all
   const bad = Object.entries(strings()['zh-TW']).flatMap(([k, v]) => [...String(v)].filter((c) => simplified.test(c) && !shared.has(c)).map((c) => `${k}: ${c}`));
   assert.deepEqual(bad, []);
+});
+
+test('i18n: the AI helpers have words for every state, step and refusal', () => {
+  const en = strings().en; const need = new Set(); const all = (file, re, pre) => { for (const m of fs.readFileSync(path.join(WEB, '..', file), 'utf8').matchAll(re)) need.add(pre + m[1].replace(/-/g, '_')); };
+  for (const x of ['looking', 'plan', 'answer', 'changing', 'review', 'nochange', 'taken', 'dropped', 'undone', 'failed', 'stopped']) need.add(`ph_${x}`); for (const x of ['read', 'look', 'edit', 'run']) need.add(`as_${x}`).add(`as_${x}_any`);
+  all('src/agents/jobs.js', /'((?:not|daily|needs|no)-[a-z-]+)'/g, 'jc_'); all('src/agents/copies.js', /code: '(no-[a-z-]+)'/g, 'jc_'); all('src/agents/tasks.js', /code: '(jb_\w+)'/g, ''); all('src/agents/jobs.js', /action: '(ai-[a-z]+)'/g, 'hs_'); for (const x of ['jb_ask', 'jb_ask_in', 'hs_ai_link', 'hs_ai_unlink']) need.add(x);
+  for (const x of ['service', 'todo', 'model', 'guide', 'ask']) need.add(`ho_${x}`); for (const x of ['health', 'weekly', 'ask']) need.add(`sk_${x}`).add(`sk_${x}_s`); for (const x of ['vs_code', 'desktop', 'terminal', 'script', 'background']) need.add(`at_${x}`); for (const x of ['help', 'use', 'keys']) need.add(`ai_tab_${x}`); for (const x of ['new', 'deleted', 'binary']) need.add(`fk_${x}`); for (const x of ['minutes', 'perDay', 'turns', 'parallel']) need.add(`lim_${x}`); for (const x of ['anthropic', 'openai', 'google', 'xai', 'ollama', 'tool', 'auto', 'off']) need.add(`prov_${x}`);
+  assert.ok(need.size > 60, String(need.size)); assert.deepEqual([...need].filter((k) => !(k in en)), []);
 });

@@ -85,8 +85,7 @@ export function parseComputeApps(text, gpus = []) {
 // adapter LUID, nvidia-smi says which GPU a process is on but not how much.
 // Processes seen on exactly one GPU vote for which LUID that GPU is; leftovers
 // are paired by the closest memory total. Returns processes with byGpu.
-export function assignDevices(procs, gpus, apps = []) {
-  if (gpus.length < 2) return procs;
+export function luidMap(procs, gpus, apps = []) {
   const luids = new Map(); // luid -> total MB
   for (const p of procs) for (const [l, mb] of Object.entries(p.byLuid || {})) luids.set(l, (luids.get(l) || 0) + mb);
   const on = new Map(apps.filter((a) => a.gpus?.length === 1).map((a) => [a.pid, a.gpus[0]]));
@@ -101,12 +100,31 @@ export function assignDevices(procs, gpus, apps = []) {
   for (const [l, mb] of luids) if (!map.has(l)) for (const g of gpus) if (!taken.has(g.index)) rest.push([l, g.index, Math.abs((g.usedMB || 0) - mb)]);
   rest.sort((a, b) => a[2] - b[2]);
   for (const [l, g] of rest) if (!map.has(l) && !taken.has(g)) { map.set(l, g); taken.add(g); }
+  return map;
+}
+export function assignDevices(procs, gpus, apps = []) {
+  if (gpus.length < 2) return procs; const map = luidMap(procs, gpus, apps);
   return procs.map((p) => {
     if (p.byGpu) return p;
     const byGpu = {};
     for (const [l, mb] of Object.entries(p.byLuid || {})) { const g = map.get(l); if (g != null && mb) byGpu[g] = (byGpu[g] || 0) + mb; }
     return { ...p, byGpu };
   });
+}
+
+// Windows: each program's share of a card, from the running totals of two looks.
+// Like Task Manager, a program counts with its busiest engine (3D, copy, video,
+// compute). A laptop or desktop with built-in graphics has a second adapter;
+// what runs there is left out, or it would look like the big card is busy.
+export class EngineShare {
+  constructor() { this.prev = null; }
+  // rows: "pid_12_luid_0x0_0x953E_phys_0_eng_3_engtype_Copy|<100 ns units>", at: the same clock
+  add(rows, at) {
+    const cur = new Map(); for (const r of rows || []) { const i = r.lastIndexOf('|'); cur.set(r.slice(0, i), Number(r.slice(i + 1))); } const prev = this.prev; if (!cur.size) return null; this.prev = { at, cur }; const dt = prev ? at - prev.at : 0; if (!(dt > 5e6)) return null;
+    const out = new Map(); // luid -> pid -> %
+    for (const [k, v] of cur) { const d = v - (prev.cur.get(k) ?? 0); if (!(d > 0) || (!prev.cur.has(k) && v > dt * 1.5)) continue; const m = k.match(/^pid_(\d+)_(luid_0x[0-9a-f]+_0x[0-9a-f]+)_/i); if (!m) continue; const l = m[2].toLowerCase(); if (!out.has(l)) out.set(l, new Map()); const by = out.get(l); const pid = Number(m[1]); by.set(pid, Math.max(by.get(pid) || 0, Math.min(100, d / dt * 100))); }
+    return out;
+  }
 }
 
 // rocm-smi --showproductname --showmeminfo vram --showuse --showtemp --showpower --json

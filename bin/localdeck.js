@@ -4,6 +4,7 @@
 //   localdeck check            one collection pass, printed as text (exit 1 on errors)
 //   localdeck init             write a starter config with a fresh login token
 //   localdeck mcp              MCP server over stdio (talks to the running dashboard)
+//   localdeck hook <tool>      pass an AI tool's event on to the dashboard (used by its hooks)
 //   localdeck token [--read]   print the login token (or the read-only token for widgets and /metrics)
 //   localdeck tray             Windows: a tray icon with VRAM and service status
 //   localdeck demo [--gpus 2]  run with made-up data (no config, no login) to try it out
@@ -31,6 +32,7 @@ async function main() {
   if (errors.length) { console.error(`config ${config.__file}:\n  ${errors.join('\n  ')}`); process.exit(2); }
   if (cmd === 'token') { console.log((args.includes('--read') ? ensureReadToken(config) : config.auth.token) || '(no token set; run localdeck init)'); return; }
   if (cmd === 'tray') return tray(config);
+  if (cmd === 'hook') { const { runHook } = await import('../src/agents/connect.js'); return runHook(config, String(args[1] || '')); }
   if (cmd === 'mcp') { const { runMcp } = await import('../src/mcp/server.js'); return runMcp(config); }
   const { Hub } = await import('../src/hub.js');
   if (cmd === 'check') return check(config, Hub);

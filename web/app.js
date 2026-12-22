@@ -3,10 +3,14 @@ import { loadReport, reportView, loadOom, oomView, loadModes, modeCard, modeBar,
 import { loginForm, pairFromLink, pairCard } from './signin.js';
 import { leadBox, nowBox, pulse, svcTiles, svcCards, fold } from './pages.js';
 import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from './projects.js';
-import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiSkeleton, maint, maintBind, maintSkeleton } from './library.js';
+import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton } from './agents.js';
+import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint, maintBind, maintSkeleton } from './library.js';
+import { icon } from './icons.js';
+import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
+import { click as lookClick, openLook, presetRow, startLook } from './look-panel.js';
 import { computerSkeleton, computerBind, computerUpdate } from './computer.js';
 // features.js imports these back; both sides only use them once everything is loaded.
-export { $, S, html, raw, set, gb, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets, svcState, uptimeLine, act, showLogExplain, editService, bytes, PROVIDER_LABEL, bindKeys, keyButtons, keyState, loadModels, schedule };
+export { $, S, html, raw, set, gb, one, big, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets, svcState, uptimeLine, act, showLogExplain, editService, bytes, PROVIDER_LABEL, bindKeys, keyButtons, keyState, loadModels, schedule };
 
 // ---------- tiny helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -32,8 +36,11 @@ const set = (el, r) => {
   el.innerHTML = Array.isArray(r) ? r.map((x) => (x instanceof Raw ? x.s : esc(x))).join('') : r instanceof Raw ? r.s : esc(r);
 };
 
-const gb = (mb) => (mb == null ? '–' : mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
-const bytes = (b) => (b == null ? '–' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.round(b / 1e3)} KB`);
+// 12 GB, not 12.0 GB; and in large print the decimals are smaller, so 12.4 never looks like 124
+const one = (n) => n.toFixed(1).replace(/\.0$/, '');
+const big = (n) => { const [a, b] = n.toFixed(1).split('.'); return html`${a}<span class="dec">.${b}</span>`; };
+const gb = (mb) => (mb == null ? '–' : mb >= 1024 ? `${one(mb / 1024)} GB` : `${Math.round(mb)} MB`);
+const bytes = (b) => (b == null ? '–' : b >= 1e9 ? `${one(b / 1e9)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.round(b / 1e3)} KB`);
 function ago(ts) {
   if (!ts) return '–';
   const s = Math.max(0, (Date.now() - (typeof ts === 'number' ? ts : Date.parse(ts))) / 1000);
@@ -58,15 +65,10 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 // ---------- theme ----------
-const THEMES = { violet: '#241f3a', graphite: '#0c0d10' };
-function applyTheme(name) {
-  const th = THEMES[name] ? name : 'violet';
-  document.documentElement.dataset.theme = th;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEMES[th]);
-  return th;
-}
-applyTheme(localStorage.getItem('ld-theme'));
 // every size in the stylesheet is relative to this one
+// a theme picked before looks existed
+if (localStorage.getItem('ld-theme') === 'graphite' && !stored()) store({ ...LOOK, ...PRESETS.graphite }); localStorage.removeItem('ld-theme');
+if (stored()) applyLook(stored()); // before the first paint, the sign-in page included
 const SIZES = { normal: 14.5, large: 16, larger: 18 };
 const textSize = () => (SIZES[localStorage.getItem('ld-size')] ? localStorage.getItem('ld-size') : 'normal');
 function applySize() { document.documentElement.style.fontSize = `${SIZES[textSize()]}px`; }
@@ -95,9 +97,10 @@ async function boot() {
   S.cfg = await r.json();
   S.demo = Boolean(S.cfg.demo);
   setLang(S.cfg.ui?.lang || 'auto');
-  applyTheme(localStorage.getItem('ld-theme') || S.cfg.ui?.theme);
+  startLook(S.cfg.ui?.look || (S.cfg.ui?.theme === 'graphite' ? PRESETS.graphite : null));
   document.title = S.cfg.ui?.title || 'LocalDeck';
   shell();
+  if (S.demo) loadAgents(); // the made-up jobs come in the language of the page
   connect(); setTimeout(ready, 6000);
   loadSide();
   setInterval(loadSide, 15000);
@@ -118,13 +121,15 @@ function shell() {
       <div class="brand"><img src="icon.svg" alt=""><span>LocalDeck</span> <small id="hostName"></small></div>
       <nav class="tabs" aria-label="views">${nav('tb')}</nav>
       <div class="top-right"><span class="live off" id="live"><i></i><span>${t('disconnected')}</span></span>
+        <button class="btn sm" id="lookBtn" title="${t('lk_title')}" aria-label="${t('lk_title')}">${icon('palette')}</button>
         <button class="btn sm" id="langBtn" title="language">${getLang() === 'en' ? '中' : 'EN'}</button>
         <button class="btn sm" id="logoutBtn">${t('logout')}</button></div>
     </header>
     <div class="demo-bar glass" id="demoBar" hidden>${t('demo_banner')}</div>
     <main id="view"></main>
     <nav class="bottomnav glass" aria-label="views">${nav('bn')}</nav></div>`);
-  $('#langBtn').onclick = () => { setLang(getLang() === 'en' ? 'zh-TW' : 'en'); shell(); route(); };
+  $('#lookBtn').onclick = openLook;
+  $('#langBtn').onclick = () => { setLang(getLang() === 'en' ? 'zh-TW' : 'en'); shell(); route(); if (S.demo) loadAgents(); };
   setLive(S.live); // redrawing the shell (language switch) doesn't change the connection
   $('#logoutBtn').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
 }
@@ -135,6 +140,7 @@ function connect() {
   S.es = es;
   es.addEventListener('state', (e) => { S.st = JSON.parse(e.data); setLive(true); schedule(); if (S.st.at) ready(); });
   es.addEventListener('pulse', (e) => { S.pulse = JSON.parse(e.data); pulse(); });
+  es.addEventListener('ai', (e) => agentsPush(JSON.parse(e.data)));
   es.addEventListener('projects', (e) => { S.projects = JSON.parse(e.data); if (S.view === 'projects') schedule(); });
   es.onerror = () => { setLive(false); };
 }
@@ -190,6 +196,7 @@ function update() {
 const SKELETON = {
   overview: () => html`<div class="stack">
     <section class="glass card slim load" id="leadBox"></section>
+    <section class="glass card slim" id="aiBar" hidden></section>
     <section class="glass card slim" id="modeBar" hidden></section>
     <div class="grid home">
       <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
@@ -214,7 +221,7 @@ const SKELETON = {
     <section class="glass card">${fold('g-wl', t('workloads'), html`<div class="scroll-x" id="wlBox"></div>`)}${fold('g-proc', t('per_process'), html`<div class="scroll-x" id="procBox"></div>`)}${fold('g-lease', t('leases'), html`<div id="leaseBox"></div>`)}${fold('g-log', t('sched_log'), html`<div class="list" id="logBox"></div>`)}</section></div>`,
   projects: () => projectsSkeleton(),
   maint: () => maintSkeleton(),
-  ai: () => aiSkeleton(),
+  ai: () => { const [, a, b] = location.hash.split('/'); if (a === 'job' && b) return html`<div class="stack">${aiTabs('')}${jobSkeleton()}</div>`; const tab = ['use', 'keys'].includes(a) ? a : 'help'; return html`<div class="stack">${aiTabs(tab)}${tab === 'use' ? aiSkeleton() : tab === 'keys' ? aiKeysSkeleton() : agentsSkeleton()}</div>`; },
   models: () => modelsSkeleton(),
   settings: () => {
     const f = (id, title, box, extra = '') => fold(`set-${id}`, title, html`<div id="${box}"></div>`, { note: extra });
@@ -232,7 +239,7 @@ const SKELETON = {
 };
 
 const UPDATE = {
-  overview() { leadBox(); modeBar(); nowBox(); vramHero(); schedBox(); history(); svcTiles(); machines(); nextBox(); },
+  overview() { leadBox(); aiBar(); modeBar(); nowBox(); vramHero(); schedBox(); history(); svcTiles(); machines(); nextBox(); },
   services() { modeCard(); svcCards(); },
   setup() { setupTick(); },
   computer() { computerUpdate(); },
@@ -250,7 +257,7 @@ const BIND = {
   services() { svcToolbar(); loadModes(); $('#modeEdit').onclick = () => editModes(); },
   setup() { setupStart(); },
   computer() { computerBind(); },
-  ai() { loadAi(); $('#aiProjRescan').onclick = async () => { await api('/api/ai/projects/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 15000); }; },
+  ai() { const [, a, b] = location.hash.split('/'); if (!['use', 'keys'].includes(a)) return agentsBind(a === 'job' ? b : null); loadAi(); if ($('#aiProjRescan')) $('#aiProjRescan').onclick = async () => { await api('/api/ai/projects/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 15000); }; },
   settings() { loadSettings(); },
   models() { modelsBind(); loadModels(); },
   projects() { projectsBind(); },
@@ -307,7 +314,7 @@ function vramHero() {
   const segs = parts.map((x) => html`<i style="width:${pct(x.mb)};background:${seriesColor(x.id === '_other' ? '' : x.id)}" title="${svcName(x.id)}: ${gb(x.mb)}"></i>`);
   if (sys > 64) segs.push(html`<i style="width:${pct(sys)};background:var(--s-other);opacity:.5" title="system: ${gb(sys)}"></i>`);
   set(el, html`${gpuPicker()}<div class="row"><div class="hero-label">${t('vram')} · ${g.name}</div></div>
-    <div class="hero-num num">${(g.usedMB / 1024).toFixed(1)}<small>/ ${(g.totalMB / 1024).toFixed(1)} GB</small></div>
+    <div class="hero-num num">${big(g.usedMB / 1024)}<small>/ ${one(g.totalMB / 1024)} GB</small></div>
     <div class="muted small num">${t('free')} ${gb(g.totalMB - g.usedMB)} · ${t('gpu_util')} ${g.utilPct ?? '–'}%${g.utilPeakPct != null && g.utilPeakPct !== g.utilPct ? ` (${t('util_peak')} ${g.utilPeakPct}%)` : ''} · ${t('temp')} ${g.tempC ?? '–'}°C · ${t('power')} ${g.powerW != null ? Math.round(g.powerW) : '–'} W</div>
     <div class="segbar mt" role="img" aria-label="${t('vram')}">${segs}</div>
     <div class="legend">${parts.map((x) => html`<span><i class="sw" style="background:${seriesColor(x.id === '_other' ? '' : x.id)}"></i>${svcName(x.id)} <b class="num">${gb(x.mb)}</b></span>`)}${sys > 64 ? html`<span><i class="sw" style="background:var(--s-other);opacity:.5"></i>system <b class="num">${gb(sys)}</b></span>` : ''}</div>`);
@@ -384,13 +391,13 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
     const c = colorOf(id); const a = id === '_other' ? 0.5 : 1;
     // glassy fill: stronger at the top edge, fading down; a crisp 1.5px edge carries the series colour
     return (ri ? '' : `<linearGradient id="${uid}hg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity="${0.62 * a}"/><stop offset="1" stop-color="${c}" stop-opacity="${0.22 * a}"/></linearGradient>`)
-      + `<path d="M${top.join('L')}L${bot.join('L')}Z" fill="url(#${uid}hg${k})" stroke="rgba(6,3,12,.55)" stroke-width="1" stroke-linejoin="round"/>`
+      + `<path d="M${top.join('L')}L${bot.join('L')}Z" fill="url(#${uid}hg${k})" stroke="var(--surface)" stroke-opacity=".6" stroke-width="1" stroke-linejoin="round"/>`
       + `<path d="M${top.join('L')}" fill="none" stroke="${c}" stroke-opacity="${a}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }).join('')).join('');
   const totalLine = runs.map((run) => `<path class="total-line" d="M${run.map((i) => `${x(h[i].t).toFixed(1)},${y(h[i].used).toFixed(1)}`).join('L')}"/>`).join('');
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(total * f)}" y2="${y(total * f)}"/><text class="axis-text" x="${L - 6}" y="${y(total * f) + 5}" text-anchor="end">${(total * f / 1024).toFixed(0)}G</text>`).join('');
   const tl = [t0, (t0 + t1) / 2, t1].map((tt, i) => `<text class="axis-text" x="${x(tt)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${esc(long ? new Date(tt).toLocaleString(getLang(), { month: 'numeric', day: 'numeric', hour: '2-digit' }) : new Date(tt).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' }))}</text>`).join('');
-  set(el, html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span>`)}<span><i class="sw" style="background:#fff;height:2px"></i>${t('used')}</span></div>
+  set(el, html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span>`)}<span><i class="sw" style="background:var(--text);height:2px"></i>${t('used')}</span></div>
     <div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${ticks}${areas}${totalLine}${tl}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`)}<div class="tip" hidden></div></div>`);
   const svg = el.querySelector('svg'); const tip = el.querySelector('.tip'); const cross = el.querySelector('.cross');
   const move = (ev) => {
@@ -561,7 +568,7 @@ function renderChat() {
 }
 
 // ================= added views & widgets =================
-const PROVIDER_LABEL = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Gemini', ollama: 'Ollama', openrouter: 'OpenRouter', groq: 'Groq', deepseek: 'DeepSeek', mistral: 'Mistral', local: '', langchain: 'LangChain' };
+const PROVIDER_LABEL = { anthropic: 'Claude', openai: 'GPT (OpenAI)', google: 'Gemini', xai: 'Grok', ollama: 'Ollama', openrouter: 'OpenRouter', groq: 'Groq', deepseek: 'DeepSeek', mistral: 'Mistral', local: '', langchain: 'LangChain' };
 
 // ---------- uptime strip on service cards ----------
 function uptimeLine(s) {
@@ -650,10 +657,10 @@ async function showLogExplain(id) {
   const body = r.ok && r.data.ok ? r.data.lines.join('\n') : (r.data.message || r.data.error);
   const d = $('#dlg');
   set(d, html`<h3>${svcName(id)} · ${t('log')}</h3><div class="faint small">${r.data.path || ''}</div><pre class="log">${body}</pre><div id="explainBox"></div>
-    <div class="row mt" style="justify-content:flex-end"><button class="btn" id="explainBtn">✦ ${t('explain')}</button><button class="btn primary" id="logClose">${t('ok')}</button></div>`);
+    <div class="row mt" style="justify-content:flex-end"><button class="btn" id="handBtn">${icon('spark')} ${t('to_ai_why')}</button><button class="btn" id="explainBtn">${t('explain')}</button><button class="btn primary" id="logClose">${t('ok')}</button></div>`);
   d.showModal();
   const pre = d.querySelector('pre.log'); pre.scrollTop = pre.scrollHeight;
-  $('#logClose').onclick = () => d.close();
+  $('#logClose').onclick = () => d.close(); $('#handBtn').onclick = () => { d.close(); handOver({ kind: 'service', service: id }); };
   $('#explainBtn').onclick = async () => {
     $('#explainBtn').disabled = true; set($('#explainBox'), html`<div class="faint small mt">${t('thinking')}</div>`);
     const x = await api(`/api/services/${id}/explain`, { method: 'POST' });
@@ -699,7 +706,8 @@ async function loadAi() {
   const [c, k, p] = await Promise.all([api('/api/ai/calls?days=30'), api('/api/ai/keys'), api('/api/ai/projects')]);
   if (c.ok) S.calls = c.data; if (k.ok) S.keys = k.data; if (p.ok) S.aiProjects = p.data;
   if (!S.models) { const m = await api('/api/models'); if (m.ok) S.models = m.data; }
-  aiView();
+  if (!S.land) api('/api/ai/landscape').then((x) => { if (x.ok) { S.land = x.data; aiView(); } });
+  aiView(); aiKeys();
 }
 const keyState = (k) => (k.present ? (k.check ? (k.check.ok ? pill('good', `${t('key_ok')}${k.check.detail ? ` · ${k.check.detail}` : ''}`) : pill('critical', k.check.message || t('failed'))) : pill('good', `${t('key_set')} ${k.hint}`)) : pill('idle', t('key_none')));
 const keyButtons = (k) => html`${k.present ? html`<button class="btn sm" data-ktest="${k.id}">${t('test')}</button>` : ''}${k.source !== 'env' ? html`<button class="btn sm" data-kset="${k.id}">${k.present ? t('replace') : t('set_key')}</button>` : ''}${k.source === 'localdeck' ? html`<button class="btn sm danger" data-kdel="${k.id}">${t('remove')}</button>` : ''}<a class="btn sm" href="${k.console}" target="_blank" rel="noopener">${t('get_key')} ↗</a>`;
@@ -826,14 +834,17 @@ function settingsView() {
   const s = S.settings; if (!s || !$('#setAi')) return;
   const opt = (v, cur, label) => html`<option value="${v}" ${v === cur ? raw('selected') : ''}>${label || v}</option>`;
   set($('#setAi'), html`<form id="fAi" class="form"><div class="grid2">
-    <label class="fld"><span>${t('ai_provider')}</span><select name="provider">${['auto', 'anthropic', 'openai', 'ollama', 'off'].map((v) => opt(v, s.ai.provider, t(`prov_${v}`)))}</select></label>
+    <label class="fld"><span>${t('ai_provider')}</span><select name="provider">${['auto', ...Object.keys(AI_NAME).map((x) => `tool:${x}`), 'anthropic', 'openai', 'google', 'xai', 'ollama', 'off'].map((v) => opt(v, s.ai.provider, v.startsWith('tool:') ? t('prov_tool', { x: { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build', antigravity: 'Antigravity CLI', gemini: 'Gemini CLI' }[v.slice(5)] }) : t(`prov_${v}`)))}</select></label>
+    <label class="fld"><span>${t('set_tool_model')}</span><select name="tmodel">${opt('', s.ai.toolModel, t('model_default'))}${['opus', 'sonnet', 'haiku'].map((v) => opt(v, s.ai.toolModel, v[0].toUpperCase() + v.slice(1)))}</select></label>
     <label class="fld"><span>Claude ${t('model')}</span><select name="amodel">${['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'].map((v) => opt(v, s.ai.anthropic.model))}</select></label>
     <label class="fld"><span>Claude effort</span><select name="effort">${['low', 'medium', 'high', 'xhigh', 'max'].map((v) => opt(v, s.ai.anthropic.effort))}</select></label>
     <label class="fld"><span>Ollama ${t('model')}</span><input name="omodel" value="${s.ai.ollama.model || ''}"></label>
-    <label class="fld"><span>OpenAI-compatible ${t('model')}</span><input name="xmodel" value="${s.ai.openai.model || ''}" placeholder="gpt-5-mini"></label>
+    <label class="fld"><span>${t('set_gemini_model')}</span><input name="gmodel" value="${s.ai.google?.model || ''}"></label>
+    <label class="fld"><span>${t('set_grok_model')}</span><input name="kmodel" value="${s.ai.xai?.model || ''}"></label>
+    <label class="fld"><span>OpenAI-compatible ${t('model')}</span><input name="xmodel" value="${s.ai.openai.model || ''}" placeholder="gpt-6-luna"></label>
     <label class="fld"><span>OpenAI-compatible base URL</span><input name="xbase" value="${s.ai.openai.baseUrl || ''}"></label></div>
     <div class="row mt"><span class="faint small grow">${t('ai_keys_where')}</span><button class="btn primary sm">${t('save')}</button></div></form>`);
-  $('#fAi').onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); await saveSettings({ ai: { provider: f.provider, anthropic: { model: f.amodel, effort: f.effort }, ollama: { model: f.omodel, vramMB: s.ai.ollama.vramMB }, openai: { model: f.xmodel, baseUrl: f.xbase } } }); };
+  $('#fAi').onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); await saveSettings({ ai: { provider: f.provider, anthropic: { model: f.amodel, effort: f.effort }, ollama: { model: f.omodel, vramMB: s.ai.ollama.vramMB }, openai: { model: f.xmodel, baseUrl: f.xbase }, google: { model: f.gmodel }, xai: { model: f.kmodel }, toolModel: f.tmodel } }); };
 
   const chs = s.notify.channels;
   set($('#setNotify'), html`<div class="form"><label class="fld"><span>${t('min_level')}</span><select id="nLevel">${['info', 'warn', 'error'].map((v) => opt(v, s.notify.minLevel, t(`lvl_${v}`)))}</select></label>
@@ -871,11 +882,10 @@ function settingsView() {
     <div class="row"><span class="grow"></span><button class="btn primary sm">${t('save')}</button></div></form>`);
   $('#fPx').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ proxy: { ollama: { enabled: el.en.checked, port: Number(el.port.value) }, llamaswap: { enabled: el.lsEn.checked, port: Number(el.lsPort.value), upstream: el.lsUp.value.trim(), defaultMB: Number(el.lsMb.value) } } }); };
 
-  const cur = document.documentElement.dataset.theme;
-  set($('#setLook'), html`<div class="form"><div class="theme-pick">${Object.keys(THEMES).map((th) => html`<button type="button" class="theme-sw ${th === cur ? 'on' : ''}" data-theme-pick="${th}"><i class="prev ${th}"></i><span>${t(`theme_${th}`)}</span></button>`)}</div>
-    <h4>${t('text_size')}</h4><div class="seg" id="sizeSeg">${Object.keys(SIZES).map((k) => html`<button type="button" class="${k === textSize() ? 'on' : ''}" data-size="${k}">${t(`size_${k}`)}</button>`)}</div><div class="faint">${t('theme_note')}</div><div class="row mt"><a class="btn sm" href="#setup" style="text-decoration:none;color:inherit">${t('setup_again')}</a></div></div>`);
+  set($('#setLook'), html`<div class="form"><div data-presets>${presetRow()}</div><div class="row"><button type="button" class="btn primary" id="lookOpen">${icon('palette')} ${t('lk_open')}</button><span class="muted">${t('lk_open_s')}</span></div>
+    <h4>${t('text_size')}</h4><div class="seg" id="sizeSeg">${Object.keys(SIZES).map((k) => html`<button type="button" class="${k === textSize() ? 'on' : ''}" data-size="${k}">${t(`size_${k}`)}</button>`)}</div><div class="row mt"><a class="btn sm" href="#setup">${t('setup_again')}</a></div></div>`);
+  $('#setLook [data-presets]').onclick = lookClick; $('#lookOpen').onclick = openLook;
   $('#sizeSeg').querySelectorAll('[data-size]').forEach((b) => { b.onclick = () => { localStorage.setItem('ld-size', b.dataset.size); applySize(); settingsView(); }; });
-  $('#setLook').querySelectorAll('[data-theme-pick]').forEach((b) => { b.onclick = async () => { const th = applyTheme(b.dataset.themePick); localStorage.setItem('ld-theme', th); await api('/api/settings', { method: 'POST', body: { ui: { theme: th } } }); settingsView(); }; });
 
   pairCard();
   const base = `${location.origin}`; const key = s.read?.token || '';

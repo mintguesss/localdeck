@@ -10,8 +10,10 @@ import { saveConfig } from '../config.js';
 import { validate } from '../config.js';
 import { extraRoutes } from './routes-extra.js';
 import { computerRoutes } from './routes-computer.js';
+import { agentRoutes } from './routes-agents.js';
 import { widgetData, metricsText } from './widgets.js';
 import { PairBook, isDirectLocal, reachableUrl } from './pair.js';
+import { Picture } from '../look.js';
 export { isDirectLocal };
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
@@ -49,11 +51,14 @@ export function isReadAuthed(req, url, config) {
   return Boolean(k) && safeEqual(k, rt);
 }
 
-async function body(req, limit = 256 * 1024) {
+async function rawBody(req, limit) {
   let size = 0; const chunks = [];
   for await (const c of req) { size += c.length; if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 }); chunks.push(c); }
-  if (!chunks.length) return {};
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('bad JSON'), { status: 400 }); }
+  return Buffer.concat(chunks);
+}
+async function body(req, limit = 256 * 1024) {
+  const b = await rawBody(req, limit); if (!b.length) return {};
+  try { return JSON.parse(b.toString('utf8')); } catch { throw Object.assign(new Error('bad JSON'), { status: 400 }); }
 }
 
 function send(res, status, data, headers = {}) {
@@ -74,7 +79,7 @@ export function publicConfig(cfg) {
 
 export function createServer({ hub, config, assistant, logger = console, rebuildAssistant = async () => {} }) {
   if (assistant !== undefined && !hub.assistant) hub.assistant = assistant;
-  const failed = new Map(); const pairs = new PairBook();
+  const failed = new Map(); const pairs = new PairBook(); const picture = new Picture(config.stateDir || '.');
   // Signing in, by token or by pairing code: five wrong tries from one address lock it for a minute.
   const from = (req) => req.headers['x-forwarded-for'] || req.socket.remoteAddress;
   const isSecure = (req) => req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
@@ -91,6 +96,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   const push = (event, data) => { const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(msg); };
   hub.on('state', (s) => push('state', s));
   hub.on('projects', (p) => push('projects', p));
+  let aiSoon = null; hub.on('ai', () => { aiSoon ||= setTimeout(() => { aiSoon = null; push('ai', hub.aiBrief()); }, 250); }); // many small steps, one message
   setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
   setInterval(() => { if (clients.size && hub.pulse) push('pulse', hub.pulse()); }, 1500).unref();
 
@@ -175,6 +181,11 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         if (req.method === 'DELETE') { pairs.cancel(m[1]); return send(res, 200, { ok: true }); }
         if (req.method === 'GET') return send(res, 200, pairs.status(m[1]));
       }
+      if (p === '/api/look/image') {
+        if (req.method === 'GET') { const i = picture.find(); if (!i) return send(res, 404, { error: 'no picture' }); res.writeHead(200, { 'content-type': i.type, 'content-length': i.bytes, 'cache-control': 'private, max-age=31536000' }); return fs.createReadStream(i.file).pipe(res); }
+        if (req.method === 'POST') { const r = picture.save(await rawBody(req, 12 * 1048576)); return send(res, r.ok ? 200 : 400, r); }
+        if (req.method === 'DELETE') return send(res, 200, picture.remove());
+      }
       if (p === '/api/state') return send(res, 200, hub.state);
       if (p === '/api/config') return send(res, 200, publicConfig(config));
       if (p === '/api/projects') return send(res, 200, hub.projects);
@@ -209,6 +220,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         return send(res, 200, { ok: true, gpu: config.gpu });
       }
       const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
+      if (await agentRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (await computerRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (await extraRoutes({ req, res, p, url, hub, config, send, body, actor, rebuildAssistant })) return;
       if (p === '/api/assistant' && req.method === 'POST') {

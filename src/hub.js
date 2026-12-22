@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { isWindows } from './util/exec.js';
-import { readGpus, UtilSampler, gpusFromWindowsCounters, assignDevices } from './collectors/gpu.js';
+import { readGpus, UtilSampler, gpusFromWindowsCounters, assignDevices, luidMap, EngineShare } from './collectors/gpu.js';
 import { probe } from './collectors/health.js';
 import { readServe, readSelf, findTailscale } from './collectors/tailscale.js';
 import { discoverProjects, gitInfo, measure, normRoot, scanRoot } from './collectors/projects.js';
@@ -26,6 +26,14 @@ import net from 'node:net';
 import { scanModels, deleteModel } from './models.js';
 import { groupModels, traceUse } from './ai/model-use.js';
 import { TodoBook, weekly } from './workbench.js';
+import { Previews } from './preview.js';
+import { Landscape } from './ai/landscape.js';
+import { Toolbox } from './agents/tools.js';
+import { SessionBook } from './agents/sessions.js';
+import { Jobs, dayKey, dueNow, limitsOf } from './agents/jobs.js';
+import { describeTask, troubles } from './agents/tasks.js';
+import { command } from './agents/connect.js';
+import { defaultWorkDir } from './agents/copies.js';
 import { evaluate, AlertBook } from './alerts.js';
 import { createNotifier } from './notify/index.js';
 import { readServersMd, checkExposure, registryDrift, suggestPort } from './rules.js';
@@ -80,13 +88,19 @@ export class Hub extends EventEmitter {
     this.keys = new KeyStore({ stateDir: config.stateDir });
     this.aiScan = this.loadJson('ai-scan.json', {});
     this.uptime = this.loadJson('uptime.json', {}); // id -> { hourKey: [upTicks, ticks] }
+    this.previews = new Previews({ load: () => this.loadJson('previews.json', []), save: (l) => this.saveJson('previews.json', l), logger: this.logger, hideEnv: () => this.keys?.lent?.() || [] });
+    this.landscape = new Landscape({ load: () => this.loadJson('claude-models.json', null), save: (l) => this.saveJson('claude-models.json', l), loadOther: () => this.loadJson('other-models.json', null), saveOther: (l) => this.saveJson('other-models.json', l), demo: Boolean(config.demo) });
     this.todos = new TodoBook({ load: () => this.loadJson('todos.json', {}), save: (d) => this.saveJson('todos.json', d) }); this.weeks = {};
+    // AI tools on this computer: what is open, and work handed to them
+    this.toolbox = new Toolbox(); this.workDir = config.agents?.workDir || defaultWorkDir(); this.ranSchedules = this.loadJson('ai-schedules.json', {});
+    this.aiSessions = new SessionBook({ exec: run, find: (id) => this.toolbox.find(id) });
+    this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), logger: this.logger });
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.userStopped = new Set();
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
-    this.computer = new Computer(this);
+    this.computer = new Computer(this); this.engines = new EngineShare();
     this.assistant = null; // set by the server once created
     this.worker = null;
     this.lastRun = {}; this.recents = []; this.autoRoots = null; this.suggested = null;
@@ -119,6 +133,7 @@ export class Hub extends EventEmitter {
     const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000, health: 20000, updatesDue: 90000, copiesDue: 150000, diskDue: 240000 };
     for (const [name, ms] of Object.entries(first)) setTimeout(() => this.runJob(name), ms);
     this.saveTimer = setInterval(() => { this.calls.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
+    this.aiTimer = setInterval(() => this.watchAi().catch((e) => this.logger.warn(`ai: ${e.message}`)), 4000); this.aiTimer.unref?.();
     this.digestTimer = setInterval(() => this.maybeDigest().catch((e) => this.logger.warn(`digest: ${e.message}`)), 60000);
     this.startTimers();
   }
@@ -160,7 +175,7 @@ export class Hub extends EventEmitter {
   }
 
   stop() {
-    this.stopped = true;
+    this.stopped = true; this.previews.stopAll().catch(() => {}); this.aiJobs.stopAll().catch(() => {}); clearInterval(this.aiTimer);
     clearTimeout(this.timer); for (const t of ['saveTimer', 'digestTimer']) clearInterval(this[t]); for (const t of Object.values(this.jobTimers || {})) clearInterval(t);
     this.sampler?.stop();
     try { this.calls.save(); this.saveJson('uptime.json', this.uptime); this.usage.flush(); this.computer.stop(); } catch { /* best effort */ }
@@ -249,6 +264,7 @@ export class Hub extends EventEmitter {
     const expected = new Set([...(this.mode?.stopped || []), ...this.scheduler.preempted.keys()]);
     const mem = { totalMB: Math.round(os.totalmem() / 1048576), freeMB: await freeMB() };
     this.computer.setMem(mem); this.computer.observe({ statuses: resolved.services, disks: this.snap.disks, gpu: gpuInfo, now });
+    if (snap.ok && snap.gpuEngines?.length) { const s = this.engines.add(snap.gpuEngines, Number(snap.gpuEnginesAt)); if (s) { const at = new Map([...luidMap(snap.gpuProcesses || [], gpu.gpus || [], gpu.apps || [])].map(([l, i]) => [l.toLowerCase(), i])); this.computer.setGpuBy([...s].filter(([l]) => at.has(l)).map(([l, by]) => [at.get(l), by])); } }
     const found = evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services.map((x) => (expected.has(x.id) ? { ...x, optional: true } : x)), disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark });
     this.alerts.update([...found, ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
     this.trackUptime(resolved.services, now);
@@ -263,10 +279,10 @@ export class Hub extends EventEmitter {
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
       alerts: this.alerts.list(),
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
-      peers: Object.values(this.peers), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
+      peers: Object.values(this.peers), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };
     this.prevStatuses = resolved.services;
-    if (n === 1) await this.resumeHold();
+    if (n === 1) { await this.resumeHold(); await this.previews.reap(this.snap?.processes || []); await this.aiJobs.reap(this.snap?.processes || []); }
     this.emit('state', this.state);
   }
 
@@ -355,6 +371,18 @@ export class Hub extends EventEmitter {
     // a model deleted since the scan leaves its group; one scanned by an older version has no groups yet
     const have = new Map(items.map((x) => [x.id, x])); const groups = (this.models.groups || groupModels(items, this.models.sources?.roots).map((g) => ({ ...g, uses: [] }))).map((g) => { const ids = g.ids.filter((i) => have.has(i)); return { ...g, ids, bytes: ids.reduce((a, i) => a + have.get(i).bytes, 0) }; }).filter((g) => g.ids.length);
     return { ...this.models, items, groups, fit: { factor: Math.round(factor * 100) / 100, measured: Object.keys(this.measured.data).length } };
+  }
+
+  // One question to one Ollama model. It borrows VRAM like every other client.
+  async tryModel(model, prompt) {
+    const m = (this.models?.items || []).find((x) => x.source === 'ollama' && x.name === model); if (!m) return { ok: false, message: 'unknown model' };
+    const owner = this.services.find((s) => s.gpu?.preempt === 'ollama-unload'); const mb = this.modelsWithFit()?.items.find((x) => x.id === m.id)?.fit?.mb || Math.round(m.bytes / 1048576 * 1.15);
+    const lease = await this.scheduler.requestLease({ client: 'localdeck-try', mb, owner: owner?.id, ttlSec: 240 }, this.gpuCtx()); if (lease.decision !== 'grant') return { ok: false, busy: true, message: lease.reason || 'not enough VRAM right now' };
+    const base = owner?.ollamaUrl || this.config.ai?.ollama?.baseUrl || 'http://127.0.0.1:11434'; const t0 = Date.now(); let ok = false;
+    try {
+      const r = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], stream: false, think: false, keep_alive: '1m', options: { num_predict: 4096 } }), signal: AbortSignal.timeout(200000) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      ok = true; const text = String(j.message?.content || '').replace(/^[\s\S]*<\/think>/, '').trim(); return { ok, text, cut: !text || j.done_reason === 'length', ms: Date.now() - t0, loadMs: Math.round((j.load_duration || 0) / 1e6) };
+    } catch (e) { return { ok: false, message: e.message }; } finally { this.scheduler.releaseLease(lease.lease.id); this.calls.add({ source: 'localdeck-try', provider: 'local', model, project: 'localdeck', ok, ms: Date.now() - t0 }); }
   }
 
   async projectInputs() {
@@ -687,6 +715,20 @@ export class Hub extends EventEmitter {
     const list = this.config.peers || [];
     const results = await Promise.all(list.map((p) => pollPeer(p)));
     this.peers = Object.fromEntries(results.map((r) => [r.name, r]));
+  }
+
+  // ---- AI tools ----
+  mcpCommand() { if (this.config.demo) return null; const c = command({ config: this.config.__file || '' }); return { command: c.node, args: c.args(['mcp']) }; }
+  aiSessionList() { return this.demoSessions ? this.demoSessions() : this.aiSessions.list({ projects: this.projects, jobs: this.aiJobs.sessions(), workDir: this.workDir }); }
+  aiBrief() { const l = this.aiSessionList(); return { sessions: l.slice(0, 30), jobs: this.aiJobs.list().slice(0, 12) }; }
+  async watchAi(now = new Date()) {
+    if (this.config.demo || this.config.agents?.enabled === false) return; if (await this.aiSessions.refresh()) { const s = JSON.stringify(this.aiSessionList().map((x) => [x.key, x.state])); if (s !== this.aiSig) { this.aiSig = s; this.emit('ai', null); } }
+    for (const s of dueNow(this.config.agents?.schedules, this.ranSchedules, now)) await this.runSchedule(s, now);
+  }
+  async runSchedule(s, now = new Date(), { byHand = false } = {}) {
+    const note = (r) => { this.ranSchedules[s.id] = { day: byHand ? this.ranSchedules[s.id]?.day : dayKey(now), at: now.toISOString(), ...r }; this.saveJson('ai-schedules.json', this.ranSchedules); this.emit('ai', null); return r; };
+    if (s.kind === 'health' && s.onlyTrouble !== false && !byHand && !troubles(this).length) return note({ ok: true, quiet: true });
+    const t = describeTask(this, s); if (!t.ok) return note({ ok: false, message: t.message }); const r = await this.aiJobs.start(t, { ai: s.ai, model: s.model, lang: s.lang || 'en', from: s.id }); return note({ ok: r.ok, job: r.id || null, message: r.message || '', code: r.code });
   }
 
   async maybeDigest(now = new Date()) {

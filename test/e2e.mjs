@@ -50,7 +50,7 @@ const isUp = async (port) => { try { return (await fetch(`http://127.0.0.1:${por
 try {
   await boot(); token = JSON.parse(fs.readFileSync(file, 'utf8')).auth.token; assert.ok(token.length > 20);
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/state`)).status, 401);
-  for (const f of ['/', '/app.js', '/features.js', '/i18n.js', '/signin.js', '/pages.js', '/projects.js', '/library.js', '/icons.js', '/story.js', '/qr.js', '/style.css', '/wallpaper.svg', '/icon-192.png', '/manifest.webmanifest']) assert.equal((await fetch(`http://127.0.0.1:${PORT}${f}`)).status, 200, f);
+  for (const f of ['/', '/app.js', '/features.js', '/i18n.js', '/signin.js', '/pages.js', '/projects.js', '/library.js', '/icons.js', '/story.js', '/look.js', '/look-panel.js', '/qr.js', '/style.css', '/wallpaper.svg', '/icon-192.png', '/manifest.webmanifest']) assert.equal((await fetch(`http://127.0.0.1:${PORT}${f}`)).status, 200, f);
   step('first run writes a config, asks for a login and serves the pages');
 
   const pair = await call('POST', '/api/pair', {}); const claim = () => fetch(`http://127.0.0.1:${PORT}/api/pair/claim`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-localdeck': '1' }, body: JSON.stringify({ code: pair.code.toLowerCase() }) });
