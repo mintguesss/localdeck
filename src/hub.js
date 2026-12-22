@@ -19,6 +19,8 @@ import { LogTail, isOomLine, triedMB, adviseOom } from './gpu/oom.js';
 import { Measured, fitModel } from './gpu/fit.js';
 import { planMode, startOrder, dependents } from './modes.js';
 import { Plugins } from './plugins.js';
+import { Computer } from './computer/index.js';
+import { freeMB } from './computer/sys.js';
 import { splitCmd } from './discover.js';
 import net from 'node:net';
 import { scanModels, deleteModel } from './models.js';
@@ -75,6 +77,7 @@ export class Hub extends EventEmitter {
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
+    this.computer = new Computer(this);
     this.assistant = null; // set by the server once created
     this.worker = null;
     this.lastRun = {}; this.recents = []; this.autoRoots = null; this.suggested = null;
@@ -104,7 +107,7 @@ export class Hub extends EventEmitter {
     this.loadHistory();
     this.runJob('projects');
     this.loop();
-    const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000 };
+    const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000, health: 20000, updatesDue: 90000, copiesDue: 150000, diskDue: 240000 };
     for (const [name, ms] of Object.entries(first)) setTimeout(() => this.runJob(name), ms);
     this.saveTimer = setInterval(() => { this.calls.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
     this.digestTimer = setInterval(() => this.maybeDigest().catch((e) => this.logger.warn(`digest: ${e.message}`)), 60000);
@@ -122,6 +125,11 @@ export class Hub extends EventEmitter {
       repofolio: { every: r.repofolioMin * 60000, run: () => this.refreshRepofolio() },
       peers: { every: r.peersSec * 1000, run: () => this.pollPeers() },
       models: { every: r.modelsHours * 3600000, run: () => this.refreshModels() },
+      health: { every: r.healthMin * 60000, run: () => this.computer.refreshHealth() },
+      // long intervals: look every hour whether it is time, so restarts don't put it off forever
+      updatesDue: { every: 3600000, run: () => this.computer.dueUpdates() },
+      diskDue: { every: 3600000, run: () => this.computer.dueScan() },
+      copiesDue: { every: 3600000, run: () => this.computer.dueCopies() },
     };
   }
   startTimers() {
@@ -139,14 +147,14 @@ export class Hub extends EventEmitter {
   // What the settings page shows: each job's interval and when it last ran.
   refreshInfo() {
     const r = refreshOf(this.config);
-    return { values: r, configured: this.config.refresh || {}, lastRun: { tick: this.state.at || null, tailscale: this.lastServeAt ? new Date(this.lastServeAt).toISOString() : this.config.demo ? this.state.at : null, ...this.lastRun }, tickMs: this.lastTickMs || null, gpuSampler: this.config.demo || (this.sampler && !this.sampler.failed && this.hasNvidia) ? 'on' : 'off' };
+    return { values: r, configured: this.config.refresh || {}, lastRun: { tick: this.state.at || null, updates: this.computer.updates?.at || null, tailscale: this.lastServeAt ? new Date(this.lastServeAt).toISOString() : this.config.demo ? this.state.at : null, ...this.lastRun }, tickMs: this.lastTickMs || null, gpuSampler: this.config.demo || (this.sampler && !this.sampler.failed && this.hasNvidia) ? 'on' : 'off' };
   }
 
   stop() {
     this.stopped = true;
     clearTimeout(this.timer); for (const t of ['saveTimer', 'digestTimer']) clearInterval(this[t]); for (const t of Object.values(this.jobTimers || {})) clearInterval(t);
     this.sampler?.stop();
-    try { this.calls.save(); this.saveJson('uptime.json', this.uptime); this.usage.flush(); } catch { /* best effort */ }
+    try { this.calls.save(); this.saveJson('uptime.json', this.uptime); this.usage.flush(); this.computer.stop(); } catch { /* best effort */ }
     this.worker?.stop();
   }
 
@@ -221,11 +229,12 @@ export class Hub extends EventEmitter {
     this.watchOom(resolved.services, gpu.gpus || [], now);
     // stopped on purpose, by a mode or by the scheduler: not an outage
     const expected = new Set([...(this.mode?.stopped || []), ...this.scheduler.preempted.keys()]);
+    const mem = { totalMB: Math.round(os.totalmem() / 1048576), freeMB: await freeMB() };
+    this.computer.setMem(mem); this.computer.observe({ statuses: resolved.services, disks: this.snap.disks, gpu: gpuInfo, now });
     const found = evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services.map((x) => (expected.has(x.id) ? { ...x, optional: true } : x)), disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark });
-    this.alerts.update([...found, ...this.oomAlerts(now), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
+    this.alerts.update([...found, ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
     this.trackUptime(resolved.services, now);
     this.watchdog(resolved.services, now);
-    const mem = { totalMB: Math.round(os.totalmem() / 1048576), freeMB: Math.round(os.freemem() / 1048576) };
     this.state = {
       ...this.state, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
       gpu: gpuInfo, gpus: gpu.gpus || [], cpuPct: this.cpuPct(), mem, disks: this.snap.disks,
@@ -236,7 +245,7 @@ export class Hub extends EventEmitter {
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
       alerts: this.alerts.list(),
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
-      peers: Object.values(this.peers),
+      peers: Object.values(this.peers), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };
     this.prevStatuses = resolved.services;
     if (n === 1) await this.resumeHold();
@@ -608,9 +617,9 @@ export class Hub extends EventEmitter {
   // ---- editing services from the dashboard ----
   // refs: modes and windows to save along, when a rename or removal touches them
   saveServices(next, actor, what, refs = null) {
-    const errors = validate({ ...this.config, ...(refs ? { modes: refs.modes, gpu: { ...this.config.gpu, windows: refs.windows } } : {}), services: next });
+    const errors = validate({ ...this.config, ...(refs ? { modes: refs.modes, gpu: { ...this.config.gpu, windows: refs.windows }, computer: { ...this.config.computer, automations: refs.automations } } : {}), services: next });
     if (errors.length) return { ok: false, message: errors.join('; ') };
-    saveConfig(this.config, { services: next.map(stripRuntime), ...(refs ? { modes: refs.modes, gpu: { windows: refs.windows } } : {}) });
+    saveConfig(this.config, { services: next.map(stripRuntime), ...(refs ? { modes: refs.modes, gpu: { windows: refs.windows }, ...(refs.automations.length || this.config.computer?.automations?.length ? { computer: { automations: refs.automations } } : {}) } : {}) });
     if (this.config.demo) return { ok: true, message: 'demo mode: not saved' };
     this.audit({ actor, action: 'config', what });
     setTimeout(() => this.tick().catch(() => {}), 500);
@@ -628,7 +637,8 @@ export class Hub extends EventEmitter {
   refsWith(list, one) {
     const modes = (this.config.modes || []).map((m) => ({ ...m, unload: list(m.unload || []), stop: list(m.stop || []), start: list(m.start || []), ...(m.holdFor ? { holdFor: one(m.holdFor) } : {}) }));
     const windows = (this.config.gpu.windows || []).map((w) => ({ ...w, for: one(w.for) })).filter((w) => w.for);
-    return { modes: modes.map((m) => { if (!m.holdFor) delete m.holdFor; return m; }), windows };
+    const automations = (this.config.computer?.automations || []).map((r) => ({ ...r, when: r.when.type === 'service-down' ? { ...r.when, value: one(r.when.value) } : r.when, do: ['unload', 'stop', 'start'].includes(r.do.type) ? { ...r.do, target: one(r.do.target) } : r.do })).filter((r) => r.when.value !== null && r.do.target !== null);
+    return { automations, modes: modes.map((m) => { if (!m.holdFor) delete m.holdFor; return m; }), windows };
   }
   removeService(id, actor = 'ui') { const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` }; if (s.self) return { ok: false, message: 'LocalDeck itself stays' }; const left = this.services.filter((x) => x.id !== id).map((x) => (x.dependsOn?.includes(id) ? { ...x, dependsOn: x.dependsOn.filter((d) => d !== id) } : x)); return this.saveServices(left, actor, `remove ${id}`, this.refsWith((l) => l.filter((x) => x !== id), (x) => (x === id ? null : x))); }
 

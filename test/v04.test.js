@@ -17,7 +17,8 @@ import { nameMatcher, candidatesFromSnapshot } from '../src/discover.js';
 import { modelRoots, appModelDirs } from '../src/models.js';
 import { createServer } from '../src/server/http.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ld-v04-'));
+const made = []; process.on('exit', () => { for (const d of made) try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* in use */ } });
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-v04-')); made.push(d); return d; };
 const touch = (p, text = '') => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
 
 // A folder of projects laid out the ways people actually keep them.

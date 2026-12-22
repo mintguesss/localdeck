@@ -24,7 +24,8 @@ import { createServer } from '../src/server/http.js';
 import { Hub } from '../src/hub.js';
 import { candidatesFromSnapshot } from '../src/discover.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ld-v05-'));
+const made = []; process.on('exit', () => { for (const d of made) try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* in use */ } });
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-v05-')); made.push(d); return d; };
 const quiet = { warn() {}, error() {}, log() {} };
 const MIN = 60000;
 

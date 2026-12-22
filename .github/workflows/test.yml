@@ -19,6 +19,9 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
       - run: npm run e2e
+      # really deletes, ends and switches things, on a machine that is thrown away afterwards
+      - if: runner.os == 'Windows'
+        run: node test/os-windows.mjs
   # builds the container and checks that it really starts and answers
   container:
     runs-on: ubuntu-latest

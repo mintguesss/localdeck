@@ -20,7 +20,8 @@ import { summarize } from '../src/peers.js';
 import { parsePs, parseSs, parseLsof, parseDf, parseSystemctlShow, parseLaunchctlList } from '../src/platform/posix.js';
 import { parseRocmJson, parseIoreg } from '../src/collectors/gpu.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ld-test-'));
+const made = []; process.on('exit', () => { for (const d of made) try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* in use */ } });
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-test-')); made.push(d); return d; };
 
 // ---------- AI call log ----------
 test('call log: no content or token fields, per-project summary, persistence, cap', () => {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { backupConfig } from './backups.js';
+import { validateComputer } from './computer/settings.js';
 
 export const DEFAULTS = {
   server: { host: '127.0.0.1', port: 8800 },
@@ -26,6 +27,8 @@ export const DEFAULTS = {
   plugins: { enabled: true, dir: '', disabled: [] }, // *.mjs in <config folder>/plugins
   history: { keepDays: 30 },      // per-minute VRAM history on disk
   setupDone: false,
+  // the whole machine: backups [{ id, name, from, to, everyDays }], automations [{ id, when, do }]
+  computer: { enabled: true, backups: [], power: { keepAwake: 'off', sleepAt: [] }, automations: [] },
   gpu: {
     enforce: true,
     safetyMB: 600,
@@ -100,6 +103,9 @@ export const REFRESH = {
   aiScanHours: { def: 12, min: 1, max: 168 },
   modelsHours: { def: 12, min: 1, max: 168 },
   sizesHours: { def: 24, min: 1, max: 720 },
+  healthMin: { def: 60, min: 10, max: 1440 },     // computer health
+  updatesHours: { def: 24, min: 6, max: 720 },    // software updates available
+  diskHours: { def: 168, min: 12, max: 2160 },    // what takes up the space
 };
 export function refreshOf(cfg) {
   const r = cfg.refresh || {};
@@ -159,6 +165,7 @@ export function validate(cfg) {
     if (m.holdFor && !ids.has(m.holdFor)) errors.push(`mode ${m.id}: unknown service "${m.holdFor}"`);
     const both = (m.start || []).filter((id) => (m.stop || []).includes(id)); if (both.length) errors.push(`mode ${m.id}: ${both.join(', ')} is both started and stopped`);
   }
+  errors.push(...validateComputer(cfg.computer, { services: cfg.services, modes: cfg.modes }));
   for (const w of cfg.gpu.windows || []) {
     if (!ids.has(w.for)) errors.push(`gpu window for unknown service "${w.for}"`);
     if (!/^\d\d:\d\d$/.test(w.start || '') || !/^\d\d:\d\d$/.test(w.end || '')) errors.push(`gpu window ${w.for}: start/end must be HH:MM`);

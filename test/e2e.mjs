@@ -106,6 +106,13 @@ try {
   assert.ok(!JSON.stringify(await get('/api/backups/export')).includes(token));
   step('a deleted service comes back from a backup; exports carry no token');
 
+  // the Computer page on the real machine: everything read-only, plus one backup between two test folders
+  const pc = await until('computer facts', async () => { const o = await get('/api/computer'); return o.mem && o.apps.length ? o : null; }); assert.ok(pc.mem.totalMB > 500);
+  for (const x of ['apps', 'startup', 'network', 'backup', 'power', 'automation', 'cleanup', 'jobs', 'disk']) await get(`/api/computer/${x}`);
+  await call('POST', '/api/computer/run', { kind: 'trash', paths: [code] }, 409); assert.equal((await call('POST', '/api/computer/prepare', { kind: 'trash', paths: [dir] }, 409)).blocked.length, 1, 'its own folder is protected'); assert.ok(fs.existsSync(code));
+  await call('PUT', '/api/computer/settings', { backups: [{ id: 'c', name: 'c', from: code, to: path.join(dir, 'copy') }] }); const plan = await call('POST', '/api/computer/prepare', { kind: 'copy', id: 'c' }); assert.equal(plan.preview.files, 1); assert.ok(!fs.existsSync(path.join(dir, 'copy'))); await call('POST', '/api/computer/run', { id: plan.id }, 202);
+  await until('the backup is done', async () => fs.existsSync(path.join(dir, 'copy', 'thing', 'go.mod'))); await call('POST', '/api/computer/run', { id: plan.id }, 409); step('the Computer page reads the machine, refuses to act without a plan, and backs up a folder');
+
   // only meaningful with a GPU, but must answer either way
   const models = await get('/api/models'); assert.ok(Array.isArray(models.items)); await get('/api/gpu/report?days=1'); assert.match(await get('/metrics'), /localdeck_up 1/);
   await halt(); await boot(); await until('state after a restart', async () => (await get('/api/state')).at);

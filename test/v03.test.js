@@ -15,7 +15,8 @@ import { resolveUnload, isBusy } from '../src/gpu/unload.js';
 import { parseRunning, backend } from '../src/gpu/proxy.js';
 import { scanHf, scanFiles, modelRoots, lastCalls, deleteModel, scanModels } from '../src/models.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ld-v03-'));
+const made = []; process.on('exit', () => { for (const d of made) try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* in use */ } });
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-v03-')); made.push(d); return d; };
 
 function fakeHub() {
   const hub = new EventEmitter();

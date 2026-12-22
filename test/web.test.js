@@ -25,7 +25,7 @@ test('i18n: both languages have the same keys and placeholders', () => {
 
 test('i18n: every literal key used by the pages exists', () => {
   const en = strings().en; const missing = new Set();
-  for (const f of ['app.js', 'features.js']) {
+  for (const f of ['app.js', 'features.js', 'computer.js']) {
     const code = fs.readFileSync(path.join(WEB, f), 'utf8');
     for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) if (!(m[1] in en)) missing.add(`${f}: ${m[1]}`);
   }
@@ -42,6 +42,15 @@ test('i18n: keys built at run time exist too', () => {
   for (const c of ['added', 'removed', 'changed']) need.push(`chg_${c}`);
   for (const p of ['high', 'mid', 'low']) need.push(`prio_${p}`);
   assert.deepEqual(need.filter((k) => !(k in en)), []);
+});
+
+test('i18n: the Computer page has a sentence for every code the server can send', () => {
+  const en = strings().en; const read = (f) => fs.readFileSync(path.join(WEB, '..', 'src', 'computer', f), 'utf8'); const need = new Set(); const all = (text, re, pre) => { for (const m of text.matchAll(re)) need.add(pre + m[1].replace(/-/g, '_')); };
+  all(read('health.js').split('export function diagnose')[0], /add\('([\w-]+)'/g, 'hl_'); all(read('health.js').split('export function diagnose')[1], /add\('([\w-]+)'/g, 'sl_'); all(read('guard.js'), /\bno\('([\w-]+)'/g, 'bl_'); all(read('guard.js'), /code: '([\w-]+)', x/g, 'wn_');
+  all(read('disk.js').split('const RULES')[1].split('export function')[0], /\/i, '([\w-]+)', '/g, 'ab_'); all(read('disk.js').split('const KINDS')[1].split('const KIND_OF')[0], /(\w+): \[/g, 'kd_'); all(read('cleanup.js'), /id: '(\w+)', dirs/g, 'cl_'); all(read('cleanup.js'), /id: '(\w+)', dirs/g, 'cd_'); all(read('network.js').split('const RISKY')[0], /\d: '([\w-]+)'/g, 'pt_'); all(read('apps.js'), /code: '([\w-]+)'/g, 'bl_');
+  for (const x of ['program_running', 'program_closed', 'disk_below', 'ram_below', 'vram_below', 'gpu_hot', 'service_down', 'time']) for (const p of ['wh_', 'wt_', 'wv_']) need.add(p + x); for (const x of ['notify', 'unload', 'stop', 'start', 'mode']) for (const p of ['do_', 'dt_']) need.add(p + x); for (const x of ['scan', 'trash', 'clean', 'bin', 'end', 'update', 'copy']) need.add(`job_${x}`); for (const x of ['home', 'space', 'memory', 'startup', 'updates', 'network', 'backup', 'power', 'auto']) need.add(`pc_${x}`);
+  for (const k of ['wn_service_running', 'wn_service_files', 'wn_has_managed', 'wn_recent']) need.add(k);
+  assert.ok(need.size > 120, String(need.size)); assert.deepEqual([...need].filter((k) => !(k in en)), []);
 });
 
 test('no simplified-only characters in the Traditional Chinese strings', () => {

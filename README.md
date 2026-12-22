@@ -44,6 +44,7 @@ LocalDeck watches all of it:
 - **Plays well with the rest of your homelab.** `/metrics` for Prometheus and Grafana, a JSON endpoint and an embeddable status card for Homepage, Homarr, Uptime Kuma and phone widgets, all behind a separate read-only token. On Windows, a tray icon shows VRAM next to the clock.
 - **Ask it.** A built-in assistant (Claude, any OpenAI-compatible API, or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button.
 - **MCP server.** `localdeck mcp` gives Claude Code, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram`.
+- **The whole computer, not just the GPU.** Why is it slow right now, what takes up the disk (named in plain words, both drives in seconds), caches that are safe to clean, who uses the memory, what starts with the computer, software updates, open ports, folder backups, sleep and shutdown from your phone, and simple "when this, do that" rules. See [Computer](#computer).
 - **Alerts** to ntfy, Telegram, Discord or any webhook.
 - **Plugins.** Drop a `.mjs` file in a folder to add a notification channel, a way to unload a program, or an alert rule.
 - **Undo for settings.** Every change keeps the version before it. Compare, restore, export without secrets.
@@ -172,6 +173,26 @@ curl -X POST localhost:8800/api/gpu/oom -H 'content-type: application/json' -d '
 
 Usage is sampled, not traced: it knows what each update saw (every 8 s), so a spike in between can be higher than the number shown.
 
+## Computer
+
+| ![Why is it slow](docs/screenshots/computer.jpg) | ![What takes up the space](docs/screenshots/space.jpg) |
+|---|---|
+
+- **Health & speed.** "Check now" measures for a few seconds and names the cause: memory, processor, disk, heat, a full system drive. Below it: disk health, failed updates, crashes, blue screens, antivirus and firewall.
+- **Space.** The things that hold the space rather than the folders on the way to them, each with what it is and what to do about it, plus what grew since the last scan, duplicates, and folder-by-folder browsing.
+- **Memory, Startup, Updates, Network, Backup, Power, Automation.** Each is one page with the few things you would want to change.
+
+**Nothing destructive happens without you.** Deleting, cleaning, ending a program, updating and powering off all take two steps: LocalDeck first shows exactly what would be affected, and only that plan can be confirmed, once, within five minutes. There is no API call that skips the first step.
+
+- Files go to the recycle bin. Something too large for the bin, which Windows would silently destroy, is stopped and asked about separately. Deleting for good needs an extra tick.
+- Windows, installed programs, games, virtual disks, other programs' data, personal top-level folders, keys, whatever is in use and LocalDeck itself can't be deleted from here at all. Unpushed projects and files a service needs come with a warning.
+- Everything is checked again right before it is removed; what changed since you looked is left alone.
+- Backups only ever add: nothing is deleted from a copy, and replaced versions are kept.
+- Rules can notify, free VRAM, start or stop a service, or switch a mode. They can't delete, close programs, install or shut down.
+- It runs without administrator rights. A few facts (SSD wear, some temperatures) and startup entries shared by all users need them and are left to Windows.
+
+Set `computer.enabled` to `false` to turn the whole page off. To wake another machine, add its `mac` to its entry in `peers`.
+
 ## Leases from any language
 
 ```bash
@@ -236,6 +257,9 @@ Settings → **Refresh rates** shows how often each part updates, when it last r
 | reservation suggestions | 1 h | `inferMin` |
 | AI used per project, model library | 12 h | `aiScanHours`, `modelsHours` |
 | project disk usage | 24 h | `sizesHours` |
+| computer health | 60 min | `healthMin` |
+| available software updates | 24 h | `updatesHours` |
+| disk space scan | 7 days | `diskHours` |
 
 ## Model library
 
@@ -339,7 +363,7 @@ Windows with NVIDIA is the primary, daily-tested target. The Linux, macOS, AMD a
 
 ## Development
 
-`npm test` runs the unit tests. `npm run e2e` starts a real LocalDeck in a temporary folder with two throwaway programs and walks through setup, dependencies, modes, an out-of-memory error, plugins and backups; it only advises on the GPU and leaves the rest of the machine alone. CI runs both on Windows, Linux and macOS, and starts the container.
+`npm test` runs the unit tests. `npm run e2e` starts a real LocalDeck in a temporary folder with two throwaway programs and walks through setup, dependencies, modes, an out-of-memory error, plugins and backups; it only advises on the GPU and leaves the rest of the machine alone. CI runs both on Windows, Linux and macOS, and starts the container. The parts that really delete, end and switch things on Windows (`test/os-windows.mjs`) run only on CI's throwaway machines.
 
 ## License
 

@@ -9,6 +9,7 @@ import { DEFAULTS, merge, newToken } from './config.js';
 import { Hub } from './hub.js';
 import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
+import { DemoComputer } from './demo-computer.js';
 
 const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -36,7 +37,8 @@ export function demoConfig(stateDir, { gpus = 1 } = {}) {
       { id: 'lecture', name: 'Lecture', unload: ['comfyui', 'ollama'], stop: [], start: ['transcriber'], holdFor: 'transcriber', holdMin: 180 },
       { id: 'images', name: 'Image work', unload: ['ollama'], stop: ['transcriber'], start: ['comfyui'], holdFor: 'comfyui', holdMin: 120 },
     ],
-    peers: [{ name: 'nas', url: 'https://nas.example.ts.net:8800' }, { name: 'laptop', url: 'https://laptop.example.ts.net:8800' }],
+    computer: { backups: [{ id: 'photos', name: 'Photos', from: 'C:\\Users\\demo\\Pictures', to: 'D:\\backup\\photos', everyDays: 7 }], power: { keepAwake: 'busy', sleepAt: [{ at: '02:00', days: [], enabled: true }] }, automations: [{ id: 'emulator', name: 'Free VRAM for the emulator', when: { type: 'program-running', value: 'HD-Player' }, do: { type: 'unload', target: 'ollama' }, enabled: true }, { id: 'low-disk', name: 'Warn me about C:', when: { type: 'disk-below', value: 30, drive: 'C' }, do: { type: 'notify', text: 'C: is getting full' }, enabled: true }] },
+    peers: [{ name: 'nas', mac: '02:00:00:00:00:01', url: 'https://nas.example.ts.net:8800' }, { name: 'laptop', url: 'https://laptop.example.ts.net:8800' }],
     digest: { enabled: false },
   });
 }
@@ -49,7 +51,7 @@ export class DemoHub extends Hub {
     super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
-    this.nGpus = gpus; this.pollMs = 400;
+    this.nGpus = gpus; this.pollMs = 400; this.computer = new DemoComputer(this);
     this.sim = { up: { transcriber: true, comfyui: true, ollama: true, webapp: true, 'notes-api': true, backup: false, localdeck: true }, comfyBusyUntil: 0, ollamaModel: 'qwen3:8b' };
     // the scheduler acts on the simulation only, never on this machine's real programs
     const sim = this.sim;
@@ -174,11 +176,13 @@ export class DemoHub extends Hub {
     const windows = activeWindows(this.config.gpu.windows, now);
     const sched = await this.scheduler.tick({ gpu, gpus, services: this.services, statuses, activeWindows: windows, probes: {} });
     const unclaimedByGpu = second ? { 0: other } : undefined;
+    const mem = { totalMB: 65536, freeMB: 24600 - Math.round(r() * 800) };
+    this.computer.setMem(mem); this.computer.observe({ statuses, disks: this.state.disks || [], gpu, now });
     this.recordUsage({ gpus, primary: gpu, statuses, unclaimedVramMB: other, unclaimedByGpu, now });
     this.trackUptime(statuses, now);
     this.state = {
       ...this.state, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus, mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length, unclaimedByGpu, cpuPct: 18 + Math.round(r() * 20),
-      mem: { totalMB: 65536, freeMB: 30200 - Math.round(r() * 800) }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
+      mem, computer: { on: true, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
       statuses, otherGpuProcesses: [{ pid: 4120, name: 'dwm.exe', dedicatedMB: 410 }, { pid: 9900, name: 'chrome.exe', dedicatedMB: other - 410 }], unclaimedVramMB: other,
       ollama: { ok: true, models: s.up.ollama && s.ollamaModel ? [{ name: s.ollamaModel, vramMB: 5200, sizeMB: 5200 }] : [] }, scheduler: sched, activeWindows: windows,
       tailscale: { ok: true, serve: [{ port: 8899 }, { port: 8188 }], self: { dnsName: 'demo-box.example.ts.net' } },
@@ -263,6 +267,8 @@ export class DemoHub extends Hub {
 }
 
 export async function runDemo({ port = 8899, host = '127.0.0.1', gpus = 1 } = {}) {
+  // demos that were killed leave their folder behind; clear out our own old ones
+  for (const n of fs.readdirSync(os.tmpdir())) if (/^localdeck-demo-\w{6}$/.test(n)) try { const d = path.join(os.tmpdir(), n); if (Date.now() - fs.statSync(d).mtimeMs > 86400000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* not ours to worry about */ }
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdeck-demo-'));
   const config = demoConfig(stateDir, { gpus });
   config.server = { host, port };

@@ -108,7 +108,7 @@ test('parsers: netstat, nvidia-smi, git, tailscale serve', () => {
 
 test('project discovery groups folders of projects', async () => {
   const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-')); process.on('exit', () => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'app')); fs.writeFileSync(path.join(root, 'app', 'package.json'), '{}');
   fs.mkdirSync(path.join(root, 'group', 'a'), { recursive: true }); fs.writeFileSync(path.join(root, 'group', 'a', 'README.md'), '');
   fs.mkdirSync(path.join(root, '_archive', 'old'), { recursive: true }); fs.writeFileSync(path.join(root, '_archive', 'old', 'README.md'), '');

@@ -1,5 +1,6 @@
 import { t, setLang, getLang } from './i18n.js';
 import { loadReport, reportView, loadOom, oomView, fitCell, loadModes, modeCard, modeBar, editModes, loadBackups, loadPlugins, setupStart, setupTick } from './features.js';
+import { computerSkeleton, computerBind, computerUpdate } from './computer.js';
 // features.js imports these back; both sides only use them once everything is loaded.
 export { $, S, html, raw, set, gb, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets };
 
@@ -65,9 +66,9 @@ applyTheme(localStorage.getItem('ld-theme'));
 
 // ---------- app state ----------
 const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, calls: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
-const VIEWS = ['overview', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'];
+const VIEWS = ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'];
 const HIDDEN_VIEWS = ['setup']; // reachable by link, not in the menu
-const NAV_ICON = { overview: '◎', services: '▤', gpu: '▦', ai: '◇', models: '◈', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
+const NAV_ICON = { overview: '◎', computer: '▣', services: '▤', gpu: '▦', ai: '◇', models: '◈', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
 
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
@@ -155,7 +156,7 @@ let raf = 0;
 function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; update(); }); }
 
 function route() {
-  const v = (location.hash || '#overview').slice(1);
+  const v = (location.hash || '#overview').slice(1).split('/')[0];
   S.view = VIEWS.includes(v) || HIDDEN_VIEWS.includes(v) ? v : 'overview';
   document.querySelectorAll('[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === S.view));
   const view = $('#view');
@@ -232,6 +233,7 @@ const SKELETON = {
     <section class="glass card"><h2>${t('machines')}</h2><div id="setPeers"></div></section>
     <div class="grid g-2"><section class="glass card"><h2>${t('backups')}</h2><div id="setBackups"></div></section><section class="glass card"><h2>${t('plugins')}</h2><div id="setPlugins"></div></section></div>
     <div class="grid g-2"><section class="glass card"><h2>${t('model_dirs')}</h2><div id="setModelDirs"></div></section><section class="glass card"><h2>repofolio</h2><div id="setExport"></div></section></div></div>`,
+  computer: () => computerSkeleton(),
   setup: () => html`<section class="glass card setup" id="setupBox"></section>`,
   assistant: () => html`<section class="glass card"><h2>${t('assistant')}<span class="spacer"></span><span id="aiInfo" class="faint"></span></h2>
     <div class="chat" id="chatBox"></div>
@@ -242,6 +244,7 @@ const UPDATE = {
   overview() { modeBar(); vramHero(); schedBox(); tiles(); history(); svcList(); alertList(); machines(); },
   services() { modeCard(); svcCards(); },
   setup() { setupTick(); },
+  computer() { computerUpdate(); },
   gpu() { vramHero(); schedBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
   projects() { projects(); },
   maint() { maint(); },
@@ -255,6 +258,7 @@ const BIND = {
   overview() { bindTableToggle(); digestCard(); loadModes(); },
   services() { svcToolbar(); loadModes(); $('#modeEdit').onclick = () => editModes(); },
   setup() { setupStart(); },
+  computer() { computerBind(); },
   ai() { loadAi(); $('#aiProjRescan').onclick = async () => { await api('/api/ai/projects/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 15000); }; },
   settings() { loadSettings(); },
   models() { loadModels(); $('#modelRescan').onclick = async () => { $('#modelRescan').disabled = true; toast(t('scanning')); const r = await api('/api/models/rescan', { method: 'POST' }); if (r.ok) S.models = r.data; $('#modelRescan').disabled = false; modelsView(); }; },
@@ -367,7 +371,7 @@ function history() {
   areaChart($('#histBox'), (S.gpu?.histories && g ? S.gpu.histories[g.index] : S.gpu?.history) || [], { table: showHistTable, label: t('vram_history') });
 }
 // h: [{ t, used, total, owners, peak? }]. A long pause between points is drawn as a gap.
-function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = false } = {}) {
+function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = false, nameOf = svcName, colorOf = (id) => seriesColor(id === '_other' ? '' : id) } = {}) {
   if (!el) return;
   const when = (ts) => new Date(ts).toLocaleString(getLang(), long ? { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   if (h.length < 2) return set(el, html`<div class="faint">–</div>`);
@@ -378,7 +382,7 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
   if (table) {
     const step = Math.max(1, Math.floor(h.length / 12));
     const rows = h.filter((_, i) => i % step === 0 || i === h.length - 1);
-    return set(el, html`<div class="scroll-x"><table><thead><tr><th>${t('time')}</th>${ids.map((id) => html`<th class="r">${svcName(id)}</th>`)}<th class="r">${t('total')}</th></tr></thead><tbody>
+    return set(el, html`<div class="scroll-x"><table><thead><tr><th>${t('time')}</th>${ids.map((id) => html`<th class="r">${nameOf(id)}</th>`)}<th class="r">${t('total')}</th></tr></thead><tbody>
       ${rows.map((p) => html`<tr><td class="num">${when(p.t)}</td>${ids.map((id) => html`<td class="r num">${gb(p.owners?.[id] || 0)}</td>`)}<td class="r num">${gb(p.used)}</td></tr>`)}</tbody></table></div>`);
   }
   const W = Math.max(320, el.clientWidth || 800); const H = 220; const L = 44; const R = 8; const T = 10; const B = 24;
@@ -393,7 +397,7 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
   const areas = ids.map((id, k) => runs.map((run, ri) => {
     const top = run.map((i) => `${x(h[i].t).toFixed(1)},${y(stacks[i][k][1]).toFixed(1)}`);
     const bot = run.map((i) => `${x(h[i].t).toFixed(1)},${y(stacks[i][k][0]).toFixed(1)}`).reverse();
-    const c = seriesColor(id === '_other' ? '' : id); const a = id === '_other' ? 0.5 : 1;
+    const c = colorOf(id); const a = id === '_other' ? 0.5 : 1;
     // glassy fill: stronger at the top edge, fading down; a crisp 1.5px edge carries the series colour
     return (ri ? '' : `<linearGradient id="${uid}hg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity="${0.62 * a}"/><stop offset="1" stop-color="${c}" stop-opacity="${0.22 * a}"/></linearGradient>`)
       + `<path d="M${top.join('L')}L${bot.join('L')}Z" fill="url(#${uid}hg${k})" stroke="rgba(6,3,12,.55)" stroke-width="1" stroke-linejoin="round"/>`
@@ -402,7 +406,7 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
   const totalLine = runs.map((run) => `<path class="total-line" d="M${run.map((i) => `${x(h[i].t).toFixed(1)},${y(h[i].used).toFixed(1)}`).join('L')}"/>`).join('');
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(total * f)}" y2="${y(total * f)}"/><text class="axis-text" x="${L - 6}" y="${y(total * f) + 4}" text-anchor="end">${(total * f / 1024).toFixed(0)}G</text>`).join('');
   const tl = [t0, (t0 + t1) / 2, t1].map((tt, i) => `<text class="axis-text" x="${x(tt)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${esc(long ? new Date(tt).toLocaleString(getLang(), { month: 'numeric', day: 'numeric', hour: '2-digit' }) : new Date(tt).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' }))}</text>`).join('');
-  set(el, html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${seriesColor(id === '_other' ? '' : id)}"></i>${svcName(id)}</span>`)}<span><i class="sw" style="background:#fff;height:2px"></i>${t('used')}</span></div>
+  set(el, html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span>`)}<span><i class="sw" style="background:#fff;height:2px"></i>${t('used')}</span></div>
     <div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${ticks}${areas}${totalLine}${tl}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`)}<div class="tip" hidden></div></div>`);
   const svg = el.querySelector('svg'); const tip = el.querySelector('.tip'); const cross = el.querySelector('.cross');
   const move = (ev) => {
@@ -411,7 +415,7 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
     let i = 0; let best = Infinity; h.forEach((p, k) => { const d = Math.abs(p.t - tt); if (d < best) { best = d; i = k; } });
     const p = h[i];
     cross.setAttribute('x1', x(p.t)); cross.setAttribute('x2', x(p.t)); cross.setAttribute('visibility', 'visible');
-    set(tip, html`<div class="faint small">${when(p.t)}</div>${ids.slice().reverse().map((id) => html`<div class="r"><span><i class="sw" style="background:${seriesColor(id === '_other' ? '' : id)}"></i>${svcName(id)}</span><b class="num">${gb(p.owners?.[id] || 0)}</b></div>`)}<div class="r"><span>${t('used')}</span><b class="num">${gb(p.used)} / ${gb(p.total)}</b></div>${p.peak && p.peak > p.used ? html`<div class="r"><span>${t('util_peak')}</span><b class="num">${gb(p.peak)}</b></div>` : ''}`);
+    set(tip, html`<div class="faint small">${when(p.t)}</div>${ids.slice().reverse().map((id) => html`<div class="r"><span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span><b class="num">${gb(p.owners?.[id] || 0)}</b></div>`)}<div class="r"><span>${t('used')}</span><b class="num">${gb(p.used)} / ${gb(p.total)}</b></div>${p.peak && p.peak > p.used ? html`<div class="r"><span>${t('util_peak')}</span><b class="num">${gb(p.peak)}</b></div>` : ''}`);
     tip.hidden = false;
     const left = (x(p.t) / W) * r.width; tip.style.left = `${Math.min(r.width - 170, left + 12)}px`; tip.style.top = '8px';
   };
@@ -967,9 +971,9 @@ function sourcesView() {
 }
 
 // ---------- settings: refresh rates ----------
-const RF_KEYS = ['tickSec', 'gpuSampleMs', 'tailscaleSec', 'peersSec', 'projectsMin', 'repofolioMin', 'inferMin', 'aiScanHours', 'modelsHours', 'sizesHours'];
-const RF_JOB = { projectsMin: 'projects', repofolioMin: 'repofolio', inferMin: 'infer', aiScanHours: 'aiScan', modelsHours: 'models', sizesHours: 'sizes', peersSec: 'peers' };
-const RF_LAST = { tickSec: 'tick', tailscaleSec: 'tailscale', ...RF_JOB };
+const RF_KEYS = ['tickSec', 'gpuSampleMs', 'tailscaleSec', 'peersSec', 'projectsMin', 'repofolioMin', 'inferMin', 'aiScanHours', 'modelsHours', 'sizesHours', 'healthMin', 'updatesHours', 'diskHours'];
+const RF_JOB = { projectsMin: 'projects', repofolioMin: 'repofolio', inferMin: 'infer', aiScanHours: 'aiScan', modelsHours: 'models', sizesHours: 'sizes', peersSec: 'peers', healthMin: 'health' };
+const RF_LAST = { tickSec: 'tick', tailscaleSec: 'tailscale', updatesHours: 'updates', diskHours: 'disk', ...RF_JOB };
 const RF_DEF = { tickSec: 8, gpuSampleMs: 1000, tailscaleSec: 64, peersSec: 15, projectsMin: 5, repofolioMin: 10, inferMin: 60, aiScanHours: 12, modelsHours: 12, sizesHours: 24 };
 const unitOf = (k) => t(k.endsWith('Ms') ? 'unit_ms' : k.endsWith('Sec') ? 'unit_sec' : k.endsWith('Min') ? 'unit_min' : 'unit_hours');
 function refreshView() {

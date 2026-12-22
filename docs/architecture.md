@@ -125,3 +125,15 @@ It is accepted as `Authorization: Bearer` or `?key=`. Every other route still ne
 - **Dependencies and modes** (`modes.js`, `hub.runMode`). "Up" for a dependency means its ports accept a connection and its health check passes, checked directly rather than on the next tick. A mode's progress is in `state.mode` and `.state/mode.json`; after a restart of LocalDeck an unfinished mode is marked as such and the rest of its VRAM hold is taken again. Services stopped by a mode or the scheduler don't raise "down" alerts.
 - **Config writes.** `saveConfig` treats `null` as "remove, use the default again" and every write first copies the old file to `.state/backups` (30 kept, identical ones skipped). Restore and import keep `auth`, `server` and any secret the file lacks.
 - **Windows autostart** has a second trigger every 5 minutes. The wrapper loop restarts a crashed server, but nothing restarted the wrapper when the task itself was ended.
+
+## 0.6: the Computer page
+
+`src/computer/` holds it all; `sys.js` is the only file that touches the machine, so tests and the demo swap that one object.
+
+- **Two steps** (`confirm.js`, `index.js`). `prepare(kind)` builds a plan: a payload that stays on the server and a preview for the page. `run(id)` takes the plan once. Irreversible plans (delete forever, empty the bin, force-end) also need `ack: true`. Each runner checks its targets again: paths are resolved and guarded a second time and must not have grown or changed; process ids must still have the same name and exe.
+- **Guard** (`guard.js`). Pure rules for what may be deleted: system folders, program folders, shared and per-user program data, home and its top-level folders, other users, key stores, anything LocalDeck runs from, anything a running process or service lives in, and anything `explain()` says another program manages. Links are resolved before the rules run.
+- **Recycle bin.** `SHFileOperation` with "allow undo" destroys what doesn't fit without saying so, so the bin's capacity and the "don't use the bin" setting are read first; drives without a bin are treated as capacity 0.
+- **Disk scan** (`disk.js`). On Windows a small C# walker around `FindFirstFileEx` gets sizes with the listing (about 400,000 files in 10 to 20 s); elsewhere a Node walker. Folders over 20 MB and files over 50 MB are kept, which is enough to drill down, compare with the previous scan, and update after a deletion without scanning again. `biggest` keeps opening the largest entry until it reaches something known, a file, or a folder without a dominant child. Cloud-only files count as 0 and links are not followed.
+- **Cleanup** (`cleanup.js`). Only caches that rebuild themselves. A target can require that a program is closed, or that nothing touched an entry for some days; entries named on a running command line are kept.
+- **Automation** (`automation.js`). The list of actions is the safety boundary: there is no destructive verb to configure. A condition must hold for two looks in a row and fires once until it clears.
+- **Backups** (`copies.js`). Copy to a temporary name, move the version being replaced aside, then rename. Nothing is deleted.

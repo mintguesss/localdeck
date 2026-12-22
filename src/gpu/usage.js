@@ -9,7 +9,7 @@ const pad = (n) => String(n).padStart(2, '0');
 export const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 
 export class UsageLog {
-  constructor({ stateDir, keepDays = 30 }) { this.dir = path.join(stateDir, 'vram'); this.keepDays = keepDays; this.open = new Map(); this.pruned = null; }
+  constructor({ stateDir, keepDays = 30, name = 'vram' }) { this.dir = path.join(stateDir, name); this.keepDays = keepDays; this.open = new Map(); this.pruned = null; }
 
   add({ t, index = 0, used, total, util, owners = {} }) {
     const m = Math.floor(t / MIN) * MIN;

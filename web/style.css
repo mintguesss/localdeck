@@ -336,3 +336,38 @@ code.path { word-break: break-all; }
 .steps li::before { content: counter(s) "  "; font-variant-numeric: tabular-nums; }
 .steps li.on { color: var(--text); } .steps li.past { color: var(--text-2); }
 @media (max-width: 520px) { .heat { grid-template-columns: 26px repeat(24, minmax(0, 1fr)); gap: 1px; } .heat > i { height: 14px; border-radius: 2px; } .it.oom { flex-wrap: wrap; } }
+
+/* ---------- 0.6: the Computer page ---------- */
+.subtabs { display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; }
+.subtabs a { padding: 7px 14px; border-radius: 12px; color: var(--text-2); text-decoration: none; font-size: 13px; white-space: nowrap; }
+.subtabs a:hover { color: var(--text); background: rgba(255,255,255,.05); }
+.subtabs a.on { color: var(--text); background: var(--glass-strong); }
+.plainlink { color: inherit; text-decoration: none; }
+.stats4.glass > a { padding: 14px 16px; border-left: 1px solid var(--hair); min-width: 0; }
+.stats4.glass > a:first-child { border-left: 0; } .stats4.glass > a:hover { background: rgba(255,255,255,.04); }
+.stats4 .meter { margin: 3px 0 8px; }
+.path { word-break: break-all; }
+.row.nowrap { flex-wrap: nowrap; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 500; cursor: pointer; text-align: left; word-break: break-all; text-decoration: underline; text-decoration-color: var(--hair); text-underline-offset: 3px; }
+.linkbtn:hover { text-decoration-color: var(--accent); }
+.crumbs { flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+table.files td { vertical-align: middle; } table.files .name { font-weight: 500; }
+.cb { width: 17px; height: 17px; accent-color: var(--accent-strong); flex: none; }
+label.it { cursor: pointer; }
+.confirm .path { font-size: 11px; }
+.confirm .list.short { max-height: 260px; }
+.ackline { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; padding: 12px; border: 1px solid var(--critical); border-radius: 12px; cursor: pointer; }
+.ackline input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--critical); flex: none; }
+.spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--hair); border-top-color: var(--accent); animation: spin 1s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
+select, input[type=time], .row > input { background: rgba(0,0,0,.25); border: 1px solid var(--edge); border-radius: 10px; color: var(--text); padding: 6px 9px; }
+@media (max-width: 1180px) { .tabs a { padding: 6px 11px; } }
+@media (max-width: 620px) {
+  /* one block per item: name, what it is, then size and button side by side */
+  table.files thead { display: none; } table.files, table.files tbody { display: block; }
+  table.files tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 11px 0; border-top: 1px solid var(--hair); }
+  table.files td { display: block; border: 0; padding: 0; } table.files td:first-child { grid-column: 1 / -1; } table.files td:has(> .meter) { min-width: 0 !important; }
+  table.files.big td:nth-child(2) { grid-column: 1 / -1; } table.files td:last-child { grid-column: 1 / -1; text-align: left; } table.files td:last-child:empty { display: none; }
+  .stats4.glass { grid-template-columns: 1fr 1fr; }
+}

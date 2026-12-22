@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { saveConfig } from '../config.js';
 import { validate } from '../config.js';
 import { extraRoutes } from './routes-extra.js';
+import { computerRoutes } from './routes-computer.js';
 import { widgetData, metricsText } from './widgets.js';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'web');
@@ -74,7 +75,7 @@ export function publicConfig(cfg) {
     services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, dependsOn: s.dependsOn, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes, self: Boolean(s.self), restart: s.restart, deploy: s.deploy ? { steps: s.deploy.steps || [] } : undefined })),
     gpu: cfg.gpu, rules: cfg.rules, maintenance: cfg.maintenance,
     notify: { minLevel: cfg.notify.minLevel, channels: (cfg.notify.channels || []).map((c) => ({ type: c.type, enabled: c.enabled !== false })) },
-    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo), setupDone: Boolean(cfg.setupDone),
+    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo), setupDone: Boolean(cfg.setupDone), computer: { enabled: cfg.computer?.enabled !== false },
   };
 }
 
@@ -189,6 +190,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         return send(res, 200, { ok: true, gpu: config.gpu });
       }
       const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
+      if (await computerRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (await extraRoutes({ req, res, p, url, hub, config, send, body, actor, rebuildAssistant })) return;
       if (p === '/api/assistant' && req.method === 'POST') {
         if (!hub.assistant) return send(res, 503, { error: 'assistant not configured' });

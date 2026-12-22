@@ -19,6 +19,7 @@ export function toolList({ allowActions }) {
       description: 'Ask the VRAM scheduler before loading a model on the GPU. Returns a lease (release it when done) or "wait" with the shortfall. May unload lower-priority models to make room.',
       inputSchema: obj({ client: { type: 'string', description: 'Who is asking, e.g. "my-script"' }, mb: { type: 'integer', minimum: 1 }, priority: { type: 'integer', description: 'Optional; higher wins. Default 30.' }, ttlSec: { type: 'integer' } }, ['client', 'mb']),
     },
+    { name: 'localdeck_computer', description: 'Health of this computer: problems found, disk space, memory and the programs using most of it, pending updates. Read-only.', inputSchema: obj() },
     { name: 'localdeck_release_vram', description: 'Release a VRAM lease.', inputSchema: obj({ leaseId: { type: 'string' } }, ['leaseId']) },
   ];
   if (allowActions) {
@@ -65,6 +66,7 @@ export async function callTool(api, name, a = {}, { allowActions }) {
     case 'localdeck_projects': return (await api('GET', '/api/projects')).data;
     case 'localdeck_maintenance': return (await api('GET', '/api/maintenance')).data;
     case 'localdeck_request_vram': return (await api('POST', '/api/gpu/lease', pick(a, ['client', 'mb', 'priority', 'ttlSec', 'gpu']))).data;
+    case 'localdeck_computer': { const { data } = await api('GET', '/api/computer'); return pick(data, ['enabled', 'mem', 'cpuPct', 'disks', 'health', 'slow', 'updates', 'atRisk', 'uptimeDays', 'apps']); }
     case 'localdeck_release_vram':
       if (!/^[\w-]+$/.test(a.leaseId || '')) throw new Error('bad lease id');
       return (await api('DELETE', `/api/gpu/lease/${a.leaseId}`)).data;
