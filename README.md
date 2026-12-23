@@ -41,7 +41,8 @@ LocalDeck watches all of it:
 - **Projects you can work from.** A to-do list per project, its latest commits, unfinished files and GitHub checks, with buttons to push, update, or open the folder, a terminal or VS Code. The first page collects every open to-do and everything that needs a hand. Pushing shows the commits first; updating only fast-forwards; nothing is ever committed, merged or reset for you.
 - **See a project before it is deployed.** "Open it here" finds how a project runs (npm scripts, FastAPI, Flask, Streamlit, Django, or plain pages), starts it on this computer and opens localhost. Other devices on your tailnet get their own address, which works only with the key in the link and closes with the preview. It stops by itself after 4 hours. Keys typed into LocalDeck are not passed on.
 - **Hand work to an AI.** Claude Code, Codex, Grok, Antigravity or Gemini CLI looks at a crash, a to-do or an outdated model and shows you a plan. If you agree, it works in a copy; you see every changed line before it goes into the project, and can take it out again. See [AI helpers](#ai-helpers).
-- **Which AI is waiting for you.** Open AI sessions by project, busy, idle or waiting for an answer, also on the overview.
+- **Back to a conversation with one click.** Every open AI conversation, busy, idle or waiting for you. A click takes you to it: the Claude desktop app, the right VS Code window, or the terminal tab it runs in; from your phone it opens on claude.ai.
+- **A list for when the limit is used up.** Write down what should change, for each conversation. As soon as your 5-hour limit has room again, it is sent, one after the other. See [conversations](#conversations-and-waiting-work).
 - **AI at a glance.** Which models each project uses and in which file, Claude, GPT, Gemini and Grok models that are outdated or being retired (from the vendors' public lists), provider status, the AI tools and MCP servers on this computer (names only), and a box to ask two local models the same question.
 - **Make it yours.** Colours, light or dark, five backgrounds or your own picture, glass, corners and typeface, with eight ready-made looks. Text stays readable for any colour you pick. A look can be copied as a short code.
 - **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
@@ -370,7 +371,27 @@ Each job is limited in minutes, steps, jobs per day and jobs at once (AI page, L
 "agents": { "minutes": 15, "turns": 40, "perDay": 20, "parallel": 2, "workDir": "" }
 ```
 
-**Open sessions.** The AI page and the overview show which AI sessions are open, in which project, and which one waits for you. Claude Code is asked directly (`claude agents --json`); the others report through a hook that "Connect" adds. Only the tool, folder, title and state are kept, never what was said.
+### Conversations and waiting work
+
+![Open conversations on the left, what is waiting for them on the right](docs/screenshots/talk.jpg)
+
+The AI page lists the conversations that are open, in which project, and which one waits for you, and the ones closed in the last two weeks. Claude Code is asked directly (`claude agents --json`); the others report through a hook that "Connect" adds. Only the tool, folder, title and state are kept, never what was said.
+
+**Opening one.** On the computer itself a click goes to the Claude desktop app, to the VS Code (or Cursor, Windsurf) window with that folder, or brings the terminal window and tab to the front. From another device it opens on claude.ai, if Remote Control is on for that conversation. For the other tools you get the command that continues it.
+
+**Waiting work.** Write something down for a conversation, or for a new one in a project. It is sent by itself once there is room, one piece at a time; or keep it until you press *Send now*. How it gets there depends on the conversation:
+
+| The conversation is | What happens |
+|---|---|
+| open, and connected to LocalDeck | The text goes into the conversation itself. It works with the permissions it has there and still asks you where it would ask you. Claude is told that the message comes from LocalDeck's list, so it never counts as your answer to a question. |
+| closed | It is continued in the background; open it and the result is there. |
+| open, but started before you pressed *Connect* | A copy that knows the whole conversation does the work. Restart Claude once, and the original can be reached. |
+
+In the background you choose how far it may go: edit files and run tests, let Claude decide what is safe (auto mode), or look only. Deleting files, `git reset --hard` and forced pushes are refused in every case. If the limit runs out halfway, the same conversation finishes the work later. Nothing is sent twice: what was under way when LocalDeck stopped waits for you.
+
+**How it knows there is room.** Claude Code answers `/usage` without using anything up, and Codex reports its limits through its app server. LocalDeck asks every few minutes, only while something is waiting or the page is open, and shows how full the 5-hour and weekly limits are. You set where it stops (80% by default) to keep the rest for yourself. Grok, Antigravity and Gemini CLI do not say, so LocalDeck tries, and waits when it is refused.
+
+Tried for real: Claude Code on Windows, all three ways, and opening the desktop app, VS Code and Windows Terminal. The other tools, and bringing a terminal to the front on macOS (Terminal, iTerm2) and Linux (`wmctrl`), follow the documentation and have not been run.
 
 ## MCP
 

@@ -3,6 +3,7 @@
 // for the QR code. Either one signs in exactly one device, within three
 // minutes. Only one pairing exists at a time, and too many wrong codes end it.
 import crypto from 'node:crypto';
+import os from 'node:os';
 
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // nothing that looks like something else
 export const TTL_MS = 3 * 60000;
@@ -51,4 +52,10 @@ export function isDirectLocal(req) {
   const loop = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
   const forwarded = Object.keys(req.headers).some((k) => k === 'x-forwarded-for' || k === 'forwarded' || k.startsWith('tailscale-'));
   return loop && !forwarded;
+}
+// The page is open on this computer itself, also when it came in through this
+// computer's own tailnet address.
+export function isHere(req, own = os.networkInterfaces) {
+  if (isDirectLocal(req)) return true; const a = String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''); if (a !== '127.0.0.1' && a !== '::1') return false; const from = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return Boolean(from) && Object.values(own()).flat().some((x) => x && x.address === from);
 }

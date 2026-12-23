@@ -147,6 +147,7 @@ export function projectsPick() {
 }
 async function load(id) { watch(id); const r = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`); if (r.ok) { W.detail[id] = r.data; if (W.sel === id) projects(); } }
 export function projects() {
+  if (!S.st) return; // drawn as soon as the first state is here
   if (!$('#pjMain') || !S.projects.length) return; drawList();
   const p = W.sel && S.projects.find((x) => x.id === W.sel); paint($('#pjMain'), p ? one(p) : overview());
 }

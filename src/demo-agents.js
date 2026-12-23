@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Jobs, limitsOf } from './agents/jobs.js';
 import { AGENTS } from './agents/tools.js';
+import { Outbox } from './agents/outbox.js';
 
 const zh = (l) => /^zh/.test(l || '');
 const FOUND = { claude: '2.1.353', codex: '0.98.0', grok: '1.4.2' };
@@ -59,10 +60,31 @@ export function demoJobs({ stateDir, hub, onChange }) {
     add({ words: 'why', kind: 'service', code: 'jb_service', title: 'ComfyUI', project: null, plan: false, canChange: false, at: at(190), look: look('codex', 190, 'why', [['other', 'localdeck_service_log'], ['other', 'localdeck_gpu']]), seen: true });
     onChange(null); }, 300); wait.unref?.();
   // the prepared jobs follow the language of whoever is looking
-  j.speak = (l) => { for (const x of j.map.values()) { if (x.words) x.lang = l; if (x.words === 'todo') { x.title = x.task = WORDS.todo[zh(l) ? 0 : 1]; x.look.answer = say('plan', l); if (x.change?.state === 'done') x.change.answer = say('done', l); } if (x.words === 'why') x.look.answer = say('why', l); } };
+  j.speak = (l) => { hub.demoLang = l; hub.outbox.speak?.(); for (const x of j.map.values()) { if (x.words) x.lang = l; if (x.words === 'todo') { x.title = x.task = WORDS.todo[zh(l) ? 0 : 1]; x.look.answer = say('plan', l); if (x.change?.state === 'done') x.change.answer = say('done', l); } if (x.words === 'why') x.look.answer = say('why', l); } };
   return j;
 }
+// conversations, what waits for them, and a limit that is nearly used up
+const TALK = { d1: ['修好匯出按鈕', 'Fix the export button'], d2: ['API 改用新的資料表', 'Move the API to the new table'], d3: ['整理 shell 別名', 'Tidy up the shell aliases'], d4: ['字幕時間軸對不上', 'Subtitles drift out of sync'], d5: ['首頁改版', 'New front page'], d6: ['匯入舊筆記', 'Import the old notes'] };
+const WAITING = [
+  ['d5', '手機上選單會蓋住標題，改成點了才展開。改完在 375 寬的畫面看一次。', 'On phones the menu covers the title. Open it only on a tap, and check it at 375 wide.', 40],
+  ['d5', '頁尾的年份改成自動帶今年。', 'Let the footer show the current year by itself.', 38],
+  ['d3', '把沒用到的別名列出來，先不要刪。', 'List the aliases nobody uses. Do not delete them yet.', 12],
+];
+const SAID = ['時間軸已經對上了。\n\n問題在 `server/export.py`：每段字幕都用四捨五入後的秒數往下加，越後面差越多。現在改成每段都從原始時間算。\n\n補了一個一小時長的測試，最後一句的誤差從 3.8 秒變成 0。', 'The subtitles line up now.\n\nThe cause was in `server/export.py`: every line was added to a rounded time, so the error grew. Each line is now worked out from the original time.\n\nA test with one hour of speech covers it. The last line was 3.8 seconds off and is now exact.'];
+const word = (hub, l) => l[zh(hub.demoLang) ? 0 : 1];
 export function demoSessionList(hub) {
-  const id = (n) => hub.projects?.find((p) => p.name === n)?.id || null; const t = Date.now(); const m = 60000;
-  return [{ key: 'd1', ai: 'claude', title: 'Fix the export button', state: 'waiting', needs: 'ok', where: 'desktop', since: t - 3 * m, startedAt: t - 50 * m, project: id('side-webapp'), folder: 'side-webapp', job: null }, { key: 'd2', ai: 'codex', title: '', state: 'busy', needs: null, where: null, since: t - 6 * m, startedAt: t - 20 * m, project: id('notes-api'), folder: 'notes-api', job: null }, { key: 'd3', ai: 'claude', title: 'Tidy up the shell aliases', state: 'idle', needs: null, where: 'VS Code', since: t - 5 * 1440 * m, startedAt: t - 6 * 1440 * m, project: id('dotfiles'), folder: 'dotfiles', job: null }];
+  const id = (n) => hub.projects?.find((p) => p.name === n)?.id || null; const now = Date.now(); const m = 60000;
+  return [['d1', 'claude', 'waiting', 'ok', 'desktop', 3, 'side-webapp'], ['d2', 'claude', 'busy', null, 'terminal', 6, 'notes-api'], ['d5', 'claude', 'idle', null, 'VS Code', 95, 'side-webapp'], ['d3', 'claude', 'idle', null, 'desktop', 900, 'dotfiles']].map(([key, ai, state, needs, where, ago, folder]) => ({ key, ai, title: word(hub, TALK[key]), state, needs, where, since: now - ago * m, startedAt: now - (ago + 50) * m, project: id(folder), folder, job: null, own: false, linked: key !== 'd3', go: { how: 'link', app: '#ai', web: null } }));
+}
+export const demoRecentList = (hub) => [['d4', 200, 'lecture-transcriber'], ['d6', 2900, 'notes-api']].map(([key, ago, folder]) => ({ key, ai: 'claude', title: word(hub, TALK[key]), state: 'closed', needs: null, where: 'desktop', since: Date.now() - ago * 60000, startedAt: null, project: hub.projects?.find((p) => p.name === folder)?.id || null, folder, cwd: '/demo', job: null, go: { how: 'link', app: '#ai', web: null } }));
+export function demoQuota(hub) {
+  const until = Date.now() + 96 * 60000; const week = Date.now() + 3.4 * 86400000; const v = () => (limitsOf(hub.config.agents).stopAt > 84 ? { state: 'ok' } : { state: 'wait', until, why: '5h' });
+  return { verdict: v, check: async () => v(), learn() {}, block() {}, free() {}, all: () => ({ claude: { ...v(), windows: [{ id: '5h', used: 84, resetsAt: until }, { id: 'week', used: 46, resetsAt: week }], at: Date.now() } }) };
+}
+export function demoOutbox({ stateDir, hub, onChange }) {
+  const askImpl = ({ onEvent }) => { let halt = false; return { stop: () => { halt = true; }, promise: (async () => { for (const [kind, what] of [['look', 'menu'], ['read', 'src/ui/menu.ts'], ['edit', 'src/ui/menu.ts']]) { await new Promise((r) => setTimeout(r, 1100)); if (halt) return { state: 'stopped', answer: '', error: '', session: null }; onEvent({ type: 'step', kind, tool: kind, what }); } await new Promise((r) => setTimeout(r, 900)); return { state: 'done', answer: word(hub, ['改好了。這是示範，沒有真的動到任何檔案。', 'Done. This is a demo; no file was touched.']), error: '', session: null }; })() }; };
+  const b = new Outbox({ stateDir, workDir: stateDir, toolbox: { find: () => ({ file: 'demo', pre: [] }) }, book: { raw: (k) => demoSessionList(hub).find((s) => s.key === k) || null }, quota: hub.aiQuota, askImpl, exists: () => true, onChange }); b.wayFor = () => ({ way: 'resume' }); b.linkedTo = (k) => k !== 'd3' || null; const now = Date.now();
+  const make = (x) => b.items.push({ id: Math.random().toString(16).slice(2, 14).padEnd(12, '0'), ai: 'claude', fresh: false, cwd: '/demo', where: 'desktop', auto: true, can: 'edit', lang: 'en', state: 'waiting', at: new Date(now).toISOString(), ...x });
+  for (const [key, a, e, ago] of WAITING) make({ key, words: [a, e], at: new Date(now - ago * 60000).toISOString() }); make({ key: 'd4', words: ['字幕越後面越慢，找出原因修好。', 'The subtitles get later and later. Find out why and fix it.'], state: 'done', way: 'resume', endedAt: now - 170 * 60000, said: SAID });
+  b.speak = () => { for (const x of b.items) { if (x.words) x.text = word(hub, x.words); if (x.said) x.answer = word(hub, x.said); if (x.key) x.title = word(hub, TALK[x.key] || [x.title, x.title]); } }; b.speak(); return b;
 }

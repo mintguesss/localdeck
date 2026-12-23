@@ -120,7 +120,7 @@ test('a job: limits, missing tools, folders without git, and a restart', async (
   assert.equal((await jobs({ toolbox: { find: () => null } }).start(task(d), { ai: 'grok' })).code, 'not-installed'); assert.equal((await jobs({ toolbox: { find: fakeFor, list: [{ id: 'claude', signedIn: false }] } }).start(task(d), { ai: 'claude' })).code, 'not-signed-in');
   const k = jobs({ limits: () => limitsOf({ parallel: 1 }) }); const one = await k.start(task(d, { task: 'WAIT', title: 'WAIT' }), { ai: 'codex' }); const two = await k.start(task(d), { ai: 'codex' }); assert.equal(k.view(two.id).look.state, 'queued'); assert.ok(k.stop(two.id).ok); assert.equal(k.view(two.id).phase, 'stopped'); k.save(true);
   const again = new Jobs({ toolbox: fakeBox, stateDir: k.stateDir, workDir: k.workDir }); assert.equal(again.view(one.id).phase, 'stopped'); assert.match(again.view(one.id).look.error, /restart/); k.stop(one.id); v = await settle(k, one.id); assert.equal(v.phase, 'stopped'); j.save(true); clearTimeout(again.t);
-  assert.equal(phase({ plan: false, look: { state: 'done' } }), 'answer'); assert.deepEqual(limitsOf({ minutes: 9999, turns: 'x', perDay: -1 }), { minutes: 120, turns: 40, perDay: 20, parallel: 2 });
+  assert.equal(phase({ plan: false, look: { state: 'done' } }), 'answer'); assert.deepEqual(limitsOf({ minutes: 9999, turns: 'x', perDay: -1 }), { minutes: 120, turns: 40, perDay: 20, parallel: 2, stopAt: 80, sendMinutes: 60 });
 });
 
 test('timed jobs: valid ones only, once on their day, a little late is fine', () => {

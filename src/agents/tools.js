@@ -17,6 +17,8 @@ const str = (v, n = 160) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0,
 // Files with secrets stay closed, whatever the task says.
 const SECRET_FILES = ['.env', '.env.*', '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/secrets.json', '**/credentials*.json'];
 const TESTS = ['npm test', 'npm test *', 'npm run test', 'npm run test *', 'npm run lint', 'npm run lint *', 'npm run build', 'node --test', 'node --test *', 'pytest', 'pytest *', 'python -m pytest *', 'cargo test', 'cargo test *', 'go test *', 'dotnet test *'];
+// Nobody is there to confirm a deletion, so there is none.
+const DELETES = [...['rm', 'rmdir', 'del', 'rd', 'shred', 'git clean', 'git reset --hard', 'git push --force', 'git push -f'].map((c) => `Bash(${c} *)`), 'Bash(git reset --hard)', ...['Remove-Item', 'ri', 'rm', 'rmdir', 'del', 'rd', 'erase', 'Clear-Content', 'git clean', 'git reset --hard', 'git push --force', 'git push -f'].map((c) => `PowerShell(${c} *)`)];
 
 // What one step looks like on the page: a kind (for the icon and the wording)
 // and the thing it was done to.
@@ -47,8 +49,16 @@ export const AGENTS = [
     parse(e) {
       if (e.type === 'system' && e.subtype === 'init') return [{ type: 'session', id: e.session_id, model: e.model }];
       if (e.type === 'assistant') return (e.message?.content || []).map((b) => (b.type === 'text' ? { type: 'text', text: b.text } : b.type === 'tool_use' ? step(b.name.replace(/^mcp__localdeck__/, ''), b.input) : null)).filter(Boolean);
+      if (e.type === 'rate_limit_event') return [{ type: 'quota', info: e.rate_limit_info }];
       if (e.type === 'result') { const cut = e.subtype === 'error_max_turns'; return [e.is_error && !cut ? { type: 'error', message: str(e.result || e.errors?.[0] || e.subtype, 400) } : { type: 'final', text: e.result || '', cut }]; }
       return [];
+    },
+    // one more turn in a conversation that exists: with everything it had, and
+    // nobody there to be asked, so whatever would ask is refused
+    carry({ resume, fork, can, turns, session, model }) {
+      const a = ['-p', '--output-format', 'stream-json', '--verbose', '--max-turns', String(turns), ...(resume ? ['--resume', resume, ...(fork ? ['--fork-session'] : [])] : ['--session-id', session])]; if (model) a.push('--model', model);
+      a.push('--permission-mode', can === 'look' ? 'dontAsk' : can === 'auto' ? 'auto' : 'acceptEdits'); if (can !== 'look') a.push('--allowedTools', ...TESTS.flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`]));
+      a.push('--disallowedTools', ...(can === 'look' ? ['Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell'] : DELETES), ...SECRET_FILES.flatMap((s) => [`Read(${s})`, `Edit(${s})`])); return { args: a, stdin: 'text' };
     },
     resume: (id) => `claude --resume ${id}`,
   },
@@ -71,6 +81,7 @@ export const AGENTS = [
       if (e.type === 'turn.completed') return [{ type: 'final', text: '' }];
       return [];
     },
+    carry({ resume, can, cwd, model }) { return { args: ['exec', '--json', '--skip-git-repo-check', '--sandbox', can === 'look' ? 'read-only' : 'workspace-write', '-C', cwd, ...(model ? ['-m', model] : []), ...(resume ? ['resume', resume] : []), '-'], stdin: 'text' }; },
     resume: (id) => `codex resume ${id}`,
   },
   {
@@ -93,7 +104,7 @@ export const AGENTS = [
       if (e.type === 'end') return [{ type: 'session', id: e.sessionId }, { type: 'final', text: '', cut: e.stopReason === 'max_turn_requests' }];
       return [];
     },
-    resume: (id) => `grok --resume ${id}`,
+    again: (id) => ['--resume', id], resume: (id) => `grok --resume ${id}`,
   },
   {
     // Google moved personal accounts from Gemini CLI to this one in June 2026
@@ -109,7 +120,7 @@ export const AGENTS = [
       if (e.event === 'result') return [e.result?.status === 'SUCCESS' || e.result?.status === 'WAITING' ? { type: 'final', text: e.result.response || '' } : { type: 'error', message: str(e.result?.error || e.result?.status, 400) }];
       return [];
     },
-    resume: (id) => `agy --conversation ${id}`,
+    again: (id) => ['--conversation', id], resume: (id) => `agy --conversation ${id}`,
   },
   {
     id: 'gemini', name: 'Gemini CLI', by: 'Google (Gemini)', bin: 'gemini', npm: '@google/gemini-cli', models: [], hardRead: true, tests: false,
@@ -123,9 +134,11 @@ export const AGENTS = [
       if (e.type === 'result') return [e.status === 'error' ? { type: 'error', message: str(e.error?.message, 400) } : { type: 'final', text: '' }];
       return [];
     },
-    resume: () => 'gemini --resume latest',
+    again: (id) => ['--resume', id], resume: (id) => `gemini --resume ${id}`,
   },
 ];
+// flags for carrying a conversation on (or, without one, for starting it)
+export const carryArgs = (agent, o) => { if (agent.carry) return agent.carry(o); const p = agent.args({ ...o, mode: o.can === 'look' ? 'look' : 'change', tests: agent.tests }); return { ...p, args: [...p.args, ...(o.resume ? agent.again(o.resume) : [])] }; };
 export const agentOf = (id) => AGENTS.find((a) => a.id === id) || null;
 // LocalDeck's own read-only tools (src/mcp/server.js)
 export const LOOKUPS = ['localdeck_status', 'localdeck_gpu', 'localdeck_service_log', 'localdeck_projects', 'localdeck_maintenance', 'localdeck_computer', 'localdeck_todos'];

@@ -3,7 +3,7 @@ import { loadReport, reportView, loadOom, oomView, loadModes, modeCard, modeBar,
 import { loginForm, pairFromLink, pairCard } from './signin.js';
 import { leadBox, nowBox, pulse, svcTiles, svcCards, fold } from './pages.js';
 import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from './projects.js';
-import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton } from './agents.js';
+import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton, toolsBind, toolsSkeleton } from './agents.js';
 import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint, maintBind, maintSkeleton } from './library.js';
 import { icon } from './icons.js';
 import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
@@ -221,7 +221,7 @@ const SKELETON = {
     <section class="glass card">${fold('g-wl', t('workloads'), html`<div class="scroll-x" id="wlBox"></div>`)}${fold('g-proc', t('per_process'), html`<div class="scroll-x" id="procBox"></div>`)}${fold('g-lease', t('leases'), html`<div id="leaseBox"></div>`)}${fold('g-log', t('sched_log'), html`<div class="list" id="logBox"></div>`)}</section></div>`,
   projects: () => projectsSkeleton(),
   maint: () => maintSkeleton(),
-  ai: () => { const [, a, b] = location.hash.split('/'); if (a === 'job' && b) return html`<div class="stack">${aiTabs('')}${jobSkeleton()}</div>`; const tab = ['use', 'keys'].includes(a) ? a : 'help'; return html`<div class="stack">${aiTabs(tab)}${tab === 'use' ? aiSkeleton() : tab === 'keys' ? aiKeysSkeleton() : agentsSkeleton()}</div>`; },
+  ai: () => { const [, a, b] = location.hash.split('/'); if (a === 'job' && b) return html`<div class="stack aip">${aiTabs('jobs')}${jobSkeleton()}</div>`; const tab = ['jobs', 'use', 'keys'].includes(a) ? a : 'talk'; return html`<div class="stack aip">${aiTabs(tab)}${tab === 'use' ? aiSkeleton() : tab === 'keys' ? html`${toolsSkeleton()}${aiKeysSkeleton()}` : agentsSkeleton(tab)}</div>`; },
   models: () => modelsSkeleton(),
   settings: () => {
     const f = (id, title, box, extra = '') => fold(`set-${id}`, title, html`<div id="${box}"></div>`, { note: extra });
@@ -257,7 +257,7 @@ const BIND = {
   services() { svcToolbar(); loadModes(); $('#modeEdit').onclick = () => editModes(); },
   setup() { setupStart(); },
   computer() { computerBind(); },
-  ai() { const [, a, b] = location.hash.split('/'); if (!['use', 'keys'].includes(a)) return agentsBind(a === 'job' ? b : null); loadAi(); if ($('#aiProjRescan')) $('#aiProjRescan').onclick = async () => { await api('/api/ai/projects/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 15000); }; },
+  ai() { const [, a, b] = location.hash.split('/'); if (!['use', 'keys'].includes(a)) return agentsBind(a === 'job' ? b : null); if (a === 'keys') toolsBind(); loadAi(); if ($('#aiProjRescan')) $('#aiProjRescan').onclick = async () => { await api('/api/ai/projects/rescan', { method: 'POST' }); toast(t('scanning')); setTimeout(loadAi, 15000); }; },
   settings() { loadSettings(); },
   models() { modelsBind(); loadModels(); },
   projects() { projectsBind(); },

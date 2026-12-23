@@ -11,7 +11,7 @@ import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
 import { DemoComputer } from './demo-computer.js';
 import { groupModels } from './ai/model-use.js';
-import { demoJobs, demoSessionList, demoToolList } from './demo-agents.js';
+import { demoJobs, demoOutbox, demoQuota, demoRecentList, demoSessionList, demoToolList } from './demo-agents.js';
 import { command, plan } from './agents/connect.js';
 
 const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
@@ -55,6 +55,7 @@ export class DemoHub extends Hub {
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
     this.nGpus = gpus; this.pollMs = 400; this.computer = new DemoComputer(this); this.aiJobs = demoJobs({ stateDir: config.stateDir, hub: this, onChange: () => this.emit('ai', null) });
+    this.demoLang = 'en'; this.aiQuota = demoQuota(this); this.outbox = demoOutbox({ stateDir: config.stateDir, hub: this, onChange: () => this.emit('ai', null) });
     this.sim = { up: { transcriber: true, comfyui: true, ollama: true, webapp: true, 'notes-api': true, backup: false, localdeck: true }, comfyBusyUntil: 0, ollamaModel: 'qwen3:8b' };
     // the scheduler acts on the simulation only, never on this machine's real programs
     const sim = this.sim;
@@ -155,6 +156,8 @@ export class DemoHub extends Hub {
   demoPreview(p, way) { const w = this.demoWays(p).find((x) => x.id === way) || this.demoWays(p)[0]; if (!w) return { ok: false, message: 'nothing to open here' }; const x = { way: w, state: 'starting', at: new Date().toISOString(), log: [`> ${w.label}`, 'VITE ready in 412 ms', '  Local: http://localhost:5173/'], port: null, path: '/' }; this.previews.map.set(p.id, x); setTimeout(() => { if (x.state === 'starting') { x.state = 'up'; x.port = 5173; } }, 1800); return { ok: true, message: 'starting' }; }
   demoTools2() { return demoToolList({ claude: { mcp: true, hooks: null } }); }
   demoSessions() { return demoSessionList(this); }
+  demoRecent() { return demoRecentList(this); }
+  aiTarget({ key, project }) { const s = [...this.demoSessions(), ...this.demoRecent()].find((x) => x.key === key); if (s) return { ...s, cwd: '/demo' }; const p = this.projects.find((x) => x.id === project); return p ? { key: null, title: p.name, cwd: p.path, where: 'desktop', project: p.id } : null; }
   demoLink(id) { return plan(id, { home: process.platform === 'win32' ? 'C:\\Users\\demo' : '/home/demo', cmd: command({ bin: '/path/to/localdeck/bin/localdeck.js' }) }); }
   demoTools() { return [{ id: 'claude-code', name: 'Claude Code', mcp: ['localdeck', 'github'] }, { id: 'cursor', name: 'Cursor', mcp: ['github'] }]; }
   async tryModel(model) { await new Promise((r) => setTimeout(r, 1500)); return { ok: true, text: model.includes('gemma') ? 'A lease is a promise to give something back. A program says how much memory it wants and for how long; when it is done, or time runs out, the memory is free again.' : 'Think of a library card: you borrow the graphics card\'s memory, use it, and return it so the next program can load. If someone more important asks first, you wait.', ms: model.includes('gemma') ? 5200 : 2100, loadMs: 900 }; }

@@ -1,21 +1,22 @@
 // AI helpers: hand a job to an AI tool on this computer, read its plan, let it
-// change a copy, and decide what happens with the changes. Beside it: which AI
-// sessions are open and which one waits, and jobs at a set time. The tools and
-// their connection to LocalDeck are in agent-tools.js.
+// change a copy, and decide what happens with the changes. Beside it: jobs at a
+// set time. The conversations and what waits for them are in talk.js, the tools
+// and their connection to LocalDeck in agent-tools.js.
 import { t, getLang } from './i18n.js';
 import { $, S, html, raw, set, ago, toast, api, dialog } from './app.js';
 import { fold } from './pages.js';
-import { homeOf, paint } from './projects.js';
+import { paint } from './projects.js';
 import { icon } from './icons.js';
 import { md, patchFiles } from './md.js';
 import { cmdBox, copy, installBox, toolClick, tools } from './agent-tools.js';
+import { placeName, talkBind, talkSkeleton, talkView } from './talk.js';
 
 const has = (k) => t(k) !== k;
 const A = { open: null, job: null, patch: null, draft: '', where: '', busy: '', notes: '', tests: false, who: '', model: '' }; // what this page remembers
 const saved = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
 export const AI_NAME = { claude: 'Claude', codex: 'Codex', grok: 'Grok', antigravity: 'Antigravity', gemini: 'Gemini' };
-const ready = (x) => x.found && x.signedIn !== false;
+export const isReady = (x) => x.found && x.signedIn !== false; const ready = isReady;
 const usable = () => (S.ag?.tools || []).filter(ready);
 const pick = () => { const l = usable(); return l.find((x) => x.id === saved('ld-ai')) || l[0] || null; };
 export async function loadAgents(fresh = false) { const r = await api(`/api/agents?lang=${getLang()}${fresh ? '&fresh=1' : ''}`); if (r.ok) { S.ag = r.data; agentsView(); aiBar(); } return S.ag; }
@@ -26,37 +27,39 @@ const PH_ICON = { you: 'eye', done: 'check', off: 'stop', bad: 'alert' };
 const PLAIN = ['health', 'weekly']; // these have no title of their own
 const jobTitle = (j) => (j.title && !PLAIN.includes(j.kind) ? j.title : t(j.code));
 const kindOf = (j) => (j.title && !PLAIN.includes(j.kind) && j.kind !== 'ask' ? t(j.code) : '');
-const stepWord = (s) => { if (!s) return ''; if (s.kind === 'say') return s.what; if (/^localdeck_/.test(s.tool || '')) return t('as_deck'); if (s.kind === 'other') return t('as_other', { x: s.tool }); return s.what ? t(`as_${s.kind}`, { x: s.what }) : t(`as_${s.kind}_any`); };
+export const stepWord = (s) => { if (!s) return ''; if (s.kind === 'say') return s.what; if (/^localdeck_/.test(s.tool || '')) return t('as_deck'); if (s.kind === 'other') return t('as_other', { x: s.tool }); return s.what ? t(`as_${s.kind}`, { x: s.what }) : t(`as_${s.kind}_any`); };
 const STEP_ICON = { read: 'file', look: 'search', edit: 'code', run: 'terminal', say: 'chat', other: 'part' };
 const failWord = (e = '') => (e === 'timeout' ? t('jf_timeout', { n: S.ag?.limits?.minutes || 15 }) : e === 'LocalDeck restarted' ? t('jf_restart') : /not logged in|log ?in|unauthorized|\b401\b|authentication/i.test(e) ? t('jf_login') : /usage limit|rate limit|quota|\b429\b|credit/i.test(e) ? t('jf_quota') : '');
 export const codeWord = (r) => { const k = r.code && `jc_${r.code.replace(/-/g, '_')}`; return k && has(k) ? t(k) : r.message || r.error || t('failed'); };
 const took = (ms) => (ms < 90000 ? t('n_sec', { n: Math.max(1, Math.round(ms / 1000)) }) : t('n_min', { n: Math.round(ms / 60000) }));
 
 // ---------- the page ----------
-const TABS = ['help', 'use', 'keys'];
-export const aiTabs = (cur) => html`<nav class="subtabs glass" aria-label="AI">${TABS.map((x) => html`<a href="#ai${x === 'help' ? '' : `/${x}`}" class="${x === cur ? 'on' : ''}" ${x === cur ? raw('aria-current="page"') : ''}>${t(`ai_tab_${x}`)}</a>`)}</nav>`;
-export const agentsSkeleton = () => html`<section class="glass card load" id="agAsk"></section>
-  <div class="grid ai2"><section class="glass card"><h2>${t('jobs_t')}</h2><div class="load" id="agJobs"></div></section>
-    <div class="stack"><section class="glass card"><h2>${t('ses_t')}</h2><div class="load" id="agSes"></div></section>
-      <section class="glass card"><h2>${t('sch_t')}<span class="spacer"></span><button class="btn sm" id="schAdd">${icon('plus')} ${t('add')}</button></h2><div class="load" id="agSch"></div></section></div></div>
-  <section class="glass card"><h2>${t('con_t')}<span class="spacer"></span><button class="btn sm" id="agFresh">${icon('refresh')} ${t('con_check')}</button></h2><div class="load" id="agTools"></div></section>`;
-export const jobSkeleton = () => html`<section class="glass detail load" id="agJob"></section>`;
+const TABS = ['talk', 'jobs', 'use', 'keys'];
+export const aiTabs = (cur) => html`<nav class="subtabs glass" aria-label="AI">${TABS.map((x) => html`<a href="#ai${x === 'talk' ? '' : `/${x}`}" class="${x === cur ? 'on' : ''}" ${x === cur ? raw('aria-current="page"') : ''}>${t(`ai_tab_${x}`)}${x === 'jobs' && (S.ag?.jobs || S.st?.ai?.jobs || []).some((j) => PH[j.phase] === 'you' && !j.seen) ? html`<i class="new"></i>` : ''}</a>`)}</nav>`;
+export const agentsSkeleton = (tab) => (tab === 'jobs' ? html`<section class="glass card calm load" id="agAsk"></section>
+  <div class="grid ai2"><section class="glass card calm"><h2>${t('jobs_t')}</h2><div class="load" id="agJobs"></div></section>
+    <section class="glass card calm"><h2>${t('sch_t')}<span class="spacer"></span><button class="btn sm" id="schAdd">${icon('plus')} ${t('add')}</button></h2><div class="load" id="agSch"></div></section></div>` : talkSkeleton());
+export const toolsSkeleton = () => html`<section class="glass card calm"><h2>${t('con_t')}<span class="spacer"></span><button class="btn sm" id="agFresh">${icon('refresh')} ${t('con_check')}</button></h2><div class="load" id="agTools"></div></section>`;
+export const jobSkeleton = () => html`<section class="glass detail calm load" id="agJob"></section>`;
 
+export function toolsBind() {
+  A.open = null; loadAgents(); $('#agTools').onclick = toolClick; $('#agFresh').onclick = async (e) => { e.currentTarget.disabled = true; await loadAgents(true); const b = $('#agFresh'); if (b) b.disabled = false; };
+}
 export function agentsBind(jobId) {
   A.open = jobId || null;
   if (jobId) {
     if (A.job?.id !== jobId) Object.assign(A, { job: null, patch: null, notes: '', who: '', model: '', tests: false });
     const el = $('#agJob'); el.onclick = jobClick; el.onchange = jobChange; loadJob(); loadAgents(); return;
   }
-  loadAgents(); $('#schAdd').onclick = () => editSchedule(); $('#agTools').onclick = toolClick;
-  $('#agFresh').onclick = async (e) => { e.currentTarget.disabled = true; await loadAgents(true); const b = $('#agFresh'); if (b) b.disabled = false; };
+  if ($('#tkList')) return talkBind(); loadAgents(); $('#schAdd').onclick = () => editSchedule();
   $('#agSch').onclick = schClick; $('#agSch').onchange = schToggle; $('#agAsk').onsubmit = askSubmit;
 }
 
 // a message from the server: something moved
 export function agentsPush(brief) {
   if (S.st) S.st.ai = brief;
-  if (S.ag) Object.assign(S.ag, { sessions: brief.sessions, jobs: [...brief.jobs, ...S.ag.jobs.filter((j) => !brief.jobs.some((x) => x.id === j.id))].slice(0, 40) });
+  const gone = S.ag?.sessions.some((s) => !brief.sessions.some((x) => x.key === s.key)); if (gone && $('#tkList')) setTimeout(loadAgents, 400); // it is among the closed ones now
+  if (S.ag) Object.assign(S.ag, { sessions: brief.sessions, outbox: brief.outbox, quota: brief.quota, jobs: [...brief.jobs, ...S.ag.jobs.filter((j) => !brief.jobs.some((x) => x.id === j.id))].slice(0, 40) });
   if (A.open && $('#agJob')) { const b = brief.jobs.find((j) => j.id === A.open); if (b && b.rev !== A.job?.rev) loadJob(); }
   agentsView(); aiBar();
 }
@@ -67,7 +70,7 @@ const modelSelect = (id, cur = '') => { const m = modelsOf(id); return m.length 
 const projectSelect = (cur) => html`<select name="project" aria-label="${t('project')}"><option value="">${t('no_project')}</option>${[...S.projects].sort((a, b) => a.name.localeCompare(b.name)).map((p) => html`<option value="${p.id}" ${p.id === cur ? raw('selected') : ''}>${p.name}</option>`)}</select>`;
 
 export function agentsView() {
-  if (!S.ag || S.view !== 'ai') return; if ($('#agJob')) return jobView(); if (!$('#agAsk')) return;
+  if (!S.ag || S.view !== 'ai') return; if ($('#agJob')) return jobView(); if ($('#agTools')) return tools(); if ($('#tkList')) return talkView(); if (!$('#agAsk')) return;
   const g = S.ag; const who = pick();
   paint($('#agAsk'), who
     ? html`<form class="hand"><div class="hand-t"><b>${t('hand_t')}</b><span class="muted">${t('hand_s')}</span></div><textarea name="text" rows="2" maxlength="4000" placeholder="${t('hand_ph')}" aria-label="${t('hand_t')}">${A.draft}</textarea><div class="hand-b">${projectSelect(A.where)}${aiSelect(who.id)}<span class="grow"></span><span class="faint">${t('used_today', { n: g.usedToday, m: g.limits.perDay })}</span><button class="btn primary">${t('hand_go')}</button></div></form>`
@@ -77,32 +80,22 @@ export function agentsView() {
   paint($('#agJobs'), g.jobs.length
     ? html`${group('jobs_you', need)}${group('jobs_run', run)}${group('jobs_past', rest.slice(0, 8))}${rest.length > 8 ? fold('ag-old', t('and_more', { n: rest.length - 8 }), rest.slice(8).map(jobRow)) : ''}`
     : html`<div class="how"><p>${t('jobs_none')}</p><ol>${['jobs_how1', 'jobs_how2', 'jobs_how3'].map((k) => html`<li>${t(k)}</li>`)}</ol></div>`);
-  sessions(); schedules(); tools();
+  schedules();
 }
 function jobRow(j) {
   const k = PH[j.phase] || 'off'; const under = k === 'run' && j.step ? stepWord(j.step) : [j.projectName, kindOf(j) || AI_NAME[j.ai]].filter(Boolean).join(' · ');
   return html`<a class="job ${k}" href="#ai/job/${j.id}"><span class="job-i">${k === 'run' ? html`<span class="spin"></span>` : icon(PH_ICON[k])}</span><span class="job-m"><b class="ellipsis">${jobTitle(j)}</b><span class="job-s ellipsis">${under}</span></span><span class="job-p">${t(`ph_${j.phase}`)}<small>${ago(j.last)}</small></span></a>`;
 }
 
-// ---------- who is working where ----------
-const placeName = (s) => { const p = S.projects.find((x) => x.id === s.project); return p ? homeOf(p.name) || p.name : s.folder; };
-const lasted = (since) => { const m = (Date.now() - since) / 60000; return m < 1 ? t('d_now') : m < 60 ? t('d_min', { n: Math.round(m) }) : m < 2880 ? t('d_hour', { n: Math.round(m / 60) }) : t('d_day', { n: Math.round(m / 1440) }); };
-function sesRow(s) {
-  const facts = [AI_NAME[s.ai], s.where ? t(`at_${s.where.replace(/ /g, '_').toLowerCase()}`) : '', s.state === 'waiting' ? t(s.needs === 'ok' ? 'ses_ok' : 'ses_answer') : t(`ses_${s.state}`), lasted(s.since)];
-  return html`<div class="ses ${s.state}"><i></i><div class="grow"><div class="ellipsis"><b>${s.project || !s.title ? placeName(s) : s.title}</b>${s.title && s.project ? html` <span class="muted">${s.title}</span>` : ''}</div><div class="faint">${facts.filter(Boolean).join(' · ')}</div></div></div>`;
-}
-function sessions() {
-  const l = S.ag.sessions.filter((s) => !s.job); const of = (k) => l.filter((s) => s.state === k); const w = of('waiting'); const b = of('busy'); const i = of('idle'); const old = i.filter((s) => Date.now() - s.since > 3 * 86400000);
-  const sum = [w.length ? t('ses_n_wait', { n: w.length }) : '', b.length ? t('ses_n_busy', { n: b.length }) : '', i.length ? t('ses_n_idle', { n: i.length }) : ''].filter(Boolean).join(getLang() === 'en' ? ', ' : '，');
-  paint($('#agSes'), l.length ? html`<p class="ses-n">${sum}</p>${[...w, ...b, ...i.slice(0, 3)].map(sesRow)}${i.length > 3 ? fold('ag-idle', t('and_more', { n: i.length - 3 }), i.slice(3).map(sesRow)) : ''}${old.length ? html`<p class="faint">${t('ses_old', { n: old.length })}</p>` : ''}` : html`<p class="muted">${t('ses_none')}</p>`);
-}
+// ---------- how long ----------
+export const lasted = (since) => { const m = (Date.now() - since) / 60000; return m < 1 ? t('d_now') : m < 60 ? t('d_min', { n: Math.round(m) }) : m < 2880 ? t('d_hour', { n: Math.round(m / 60) }) : t('d_day', { n: Math.round(m / 1440) }); };
 
 // ---------- overview: only when something needs a look ----------
 export function aiBar() {
   const el = $('#aiBar'); const a = S.st?.ai; if (!el) return;
-  const wait = (a?.sessions || []).filter((s) => s.state === 'waiting' && !s.job); const you = (a?.jobs || []).filter((j) => PH[j.phase] === 'you' && !j.seen); const run = (a?.jobs || []).filter((j) => PH[j.phase] === 'run');
-  el.hidden = !(wait.length || you.length || run.length); if (el.hidden) return;
-  paint(el, html`<div class="aib">${wait.map((s) => html`<span class="aib-i wait"><i></i><b>${AI_NAME[s.ai]}</b> ${t('bar_wait', { x: placeName(s) })}</span>`)}${you.slice(0, 3).map((j) => html`<a class="aib-i you" href="#ai/job/${j.id}">${icon('eye')}<b class="ellipsis">${jobTitle(j)}</b><span>${t(`ph_${j.phase}`)}</span></a>`)}${run.slice(0, 2).map((j) => html`<a class="aib-i" href="#ai/job/${j.id}"><span class="spin"></span><span class="ellipsis">${jobTitle(j)}</span></a>`)}</div>`);
+  const wait = (a?.sessions || []).filter((s) => s.state === 'waiting' && !s.job); const you = (a?.jobs || []).filter((j) => PH[j.phase] === 'you' && !j.seen); const run = (a?.jobs || []).filter((j) => PH[j.phase] === 'run'); const box = (a?.outbox || []).filter((x) => x.state === 'waiting' && x.auto).length;
+  el.hidden = !(wait.length || you.length || run.length || box); if (el.hidden) return;
+  paint(el, html`<div class="aib">${wait.map((s) => html`<a class="aib-i wait" href="#ai" data-goto="${s.key}"><i></i><span><b>${s.title || placeName(s)}</b> ${t('bar_wait')}</span></a>`)}${you.slice(0, 3).map((j) => html`<a class="aib-i you" href="#ai/job/${j.id}">${icon('eye')}<b class="ellipsis">${jobTitle(j)}</b><span>${t(`ph_${j.phase}`)}</span></a>`)}${run.slice(0, 2).map((j) => html`<a class="aib-i" href="#ai/job/${j.id}"><span class="spin"></span><span class="ellipsis">${jobTitle(j)}</span></a>`)}${box ? html`<a class="aib-i" href="#ai">${icon('clock')}<span>${t('bar_box', { n: box })}</span></a>` : ''}</div>`);
 }
 
 // ---------- hand something over (from any page) ----------
@@ -119,7 +112,7 @@ async function askSubmit(e) {
 // b: { kind, service | project + item | projects: [{ id, name, models }] }
 export async function handOver(b) {
   if (!S.ag) await loadAgents();
-  if (!usable().length) { const x = S.ag?.tools?.[0]; if (await dialog(html`<h3>${t('hand_none')}</h3><p class="muted">${t('hand_none_s')}</p>${x ? installBox(x) : ''}`, [{ label: t('cancel'), value: false }, { label: t('hand_see'), value: true, cls: 'primary' }])) location.hash = '#ai'; return; }
+  if (!usable().length) { const x = S.ag?.tools?.[0]; if (await dialog(html`<h3>${t('hand_none')}</h3><p class="muted">${t('hand_none_s')}</p>${x ? installBox(x) : ''}`, [{ label: t('cancel'), value: false }, { label: t('hand_see'), value: true, cls: 'primary' }])) location.hash = '#ai/keys'; return; }
   const { projects: many, ...first } = b; let job = many ? { ...first, project: many[0].id, models: many[0].models } : first; let who = pick().id; let model = ''; let text = '';
   const choice = dialog(html`<h3>${t(`ho_${job.kind}`)}</h3><div class="form" id="hoForm"><p class="muted" id="hoWhat"></p>
     ${job.kind === 'ask' ? html`<textarea name="text" rows="3" maxlength="4000" placeholder="${t('hand_ph')}" aria-label="${t('hand_t')}"></textarea>` : ''}
@@ -141,7 +134,7 @@ export async function handOver(b) {
 // ---------- one job ----------
 async function loadJob() {
   const id = A.open; const r = await api(`/api/agents/jobs/${id}`); if (A.open !== id) return;
-  if (!r.ok) { A.job = null; return set($('#agJob'), html`<a class="backlink on" href="#ai">${icon('back')} ${t('jobs_all')}</a><p class="muted">${t('job_gone')}</p>`); }
+  if (!r.ok) { A.job = null; return set($('#agJob'), html`<a class="backlink on" href="#ai/jobs">${icon('back')} ${t('jobs_all')}</a><p class="muted">${t('job_gone')}</p>`); }
   const was = A.job; A.job = r.data;
   if (!r.data.change?.hasPatch) A.patch = null; else if (!A.patch || was?.rev !== r.data.rev) { const p = await api(`/api/agents/jobs/${id}/patch`); if (p.ok) A.patch = patchFiles(p.data.patch); }
   jobView();
@@ -179,7 +172,7 @@ function jobView() {
   else if (L.state !== 'done') main = html`${failBox(L)}<div class="d-a"><button class="btn" data-j="again">${t('job_again')}</button></div>`;
   else main = html`<section class="d-s">${answer(L)}</section>${nextStep(j)}`;
   const by = (r, k) => html`<p><b>${r.aiName}</b> <span class="muted">${t(k)}${r.ms ? ` · ${took(r.ms)}` : ''}</span></p>`; const did = [...L.steps, ...(C && !live(C) ? C.steps : [])].filter((s) => s.kind !== 'say'); const resume = !live(L) && !live(C) && (C?.resume || L.resume);
-  paint(el, html`<a class="backlink on" href="#ai">${icon('back')} ${t('jobs_all')}</a>
+  paint(el, html`<a class="backlink on" href="#ai/jobs">${icon('back')} ${t('jobs_all')}</a>
     <header class="d-h"><div class="grow"><h1>${jobTitle(j)}</h1><p>${head}</p></div><span class="phase ${PH[j.phase]}">${t(`ph_${j.phase}`)}</span></header>
     ${clash ? note('bad', 'alert', t(clash[1] ? 'clash_undo' : 'clash_t'), t('clash_s', { x: clash[2] || '–' })) : j.message ? note('bad', 'alert', '', j.message) : ''}
     <div class="d-c job-c"><div>${main}</div><aside><section class="d-s"><h3>${t('who_did')}</h3>${by(L, 'did_look')}${C ? by(C, 'did_change') : ''}</section>
@@ -195,7 +188,7 @@ async function jobClick(e) {
   const b = e.target.closest('button'); const j = A.job; if (!b || !j) return; if ('copy' in b.dataset) return copy(b.parentElement.querySelector('code').textContent);
   const op = b.dataset.j; if (!op) return;
   if (op === 'again') {
-    if (j.kind === 'ask' || j.kind === 'model') { A.draft = j.task; A.where = j.project || ''; location.hash = '#ai'; return; }
+    if (j.kind === 'ask' || j.kind === 'model') { A.draft = j.task; A.where = j.project || ''; location.hash = '#ai/jobs'; return; }
     return send({ kind: j.kind, project: j.project || undefined, service: j.ref, item: j.ref, file: j.ref }, j.look.ai, '');
   }
   if (op === 'drop' && !await sure(t('drop_q'), t('drop_s'), t('rev_drop'))) return;
@@ -207,7 +200,7 @@ async function jobClick(e) {
   const body = op === 'approve' ? { ai: A.who || j.look.ai, model: A.model, notes: $('#jNotes')?.value || '', tests: Boolean($('#jTests')?.checked) } : {};
   A.busy = op; b.disabled = true; const r = await api(`/api/agents/jobs/${j.id}/${op}`, { method: 'POST', body }); A.busy = '';
   if (!r.ok && r.data.code !== 'conflict') toast(`✕ ${codeWord(r.data)}`, 7000);
-  if (op === 'remove' && r.ok) { if (S.ag) S.ag.jobs = S.ag.jobs.filter((x) => x.id !== j.id); location.hash = '#ai'; return; }
+  if (op === 'remove' && r.ok) { if (S.ag) S.ag.jobs = S.ag.jobs.filter((x) => x.id !== j.id); location.hash = '#ai/jobs'; return; }
   if (op === 'approve' && r.ok) { A.notes = ''; document.activeElement?.blur?.(); }
   loadJob();
 }

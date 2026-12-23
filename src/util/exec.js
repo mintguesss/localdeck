@@ -2,10 +2,10 @@
 // so nothing from the network ever becomes part of a command line string.
 import { execFile, spawn } from 'node:child_process';
 
-export function run(file, args = [], { timeout = 20000, cwd, input, env } = {}) {
+export function run(file, args = [], { timeout = 20000, cwd, input, env, envOnly = false } = {}) {
   return new Promise((resolve) => {
     const child = execFile(file, args, {
-      timeout, cwd, env: env ? { ...process.env, ...env } : process.env,
+      timeout, cwd, env: env ? (envOnly ? env : { ...process.env, ...env }) : process.env,
       windowsHide: true, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8',
     }, (err, stdout, stderr) => {
       resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '', error: err ? String(err.message || err) : null });

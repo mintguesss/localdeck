@@ -10,7 +10,7 @@ import { agentOf } from './tools.js';
 import { canCopy, changesOf, defaultWorkDir, makeCopy, putChanges, removeCopy } from './copies.js';
 import { changePrompt, lookPrompt } from './tasks.js';
 
-export const LIMITS = { minutes: { def: 15, min: 1, max: 120 }, turns: { def: 40, min: 3, max: 200 }, perDay: { def: 20, min: 1, max: 200 }, parallel: { def: 2, min: 1, max: 4 } };
+export const LIMITS = { minutes: { def: 15, min: 1, max: 120 }, turns: { def: 40, min: 3, max: 200 }, perDay: { def: 20, min: 1, max: 200 }, parallel: { def: 2, min: 1, max: 4 }, stopAt: { def: 80, min: 10, max: 100 }, sendMinutes: { def: 60, min: 5, max: 240 } };
 export const limitsOf = (a = {}) => Object.fromEntries(Object.entries(LIMITS).map(([k, s]) => { const v = Math.round(Number(a[k])); return [k, v > 0 ? Math.min(s.max, Math.max(s.min, v)) : s.def]; }));
 const LIVE = ['queued', 'running']; const KEEP = 40; const MAX_PATCH = 20 * 1048576;
 const no = (message, code) => ({ ok: false, message, ...(code ? { code } : {}) });
@@ -25,8 +25,8 @@ export function phase(j) {
 }
 
 export class Jobs {
-  constructor({ toolbox, stateDir, workDir = defaultWorkDir(), limits = () => limitsOf(), hide = () => [], mcp = () => null, audit = () => {}, onChange = () => {}, askImpl = ask, copies = { canCopy, makeCopy, changesOf, putChanges, removeCopy }, env = process.env, logger = console }) {
-    Object.assign(this, { toolbox, stateDir, workDir, limits, hide, mcp, audit, onChange, askImpl, copies, env, logger }); this.dir = path.join(stateDir, 'jobs'); this.map = new Map(); this.running = new Map(); this.queue = []; this.left = [];
+  constructor({ toolbox, stateDir, workDir = defaultWorkDir(), limits = () => limitsOf(), hide = () => [], mcp = () => null, audit = () => {}, onQuota = () => {}, onChange = () => {}, askImpl = ask, copies = { canCopy, makeCopy, changesOf, putChanges, removeCopy }, env = process.env, logger = console }) {
+    Object.assign(this, { toolbox, stateDir, workDir, limits, hide, mcp, audit, onQuota, onChange, askImpl, copies, env, logger }); this.dir = path.join(stateDir, 'jobs'); this.map = new Map(); this.running = new Map(); this.queue = []; this.left = [];
     let l = []; try { l = JSON.parse(fs.readFileSync(path.join(stateDir, 'jobs.json'), 'utf8')); } catch { /* none yet */ }
     // what was running when LocalDeck stopped is over
     for (const j of Array.isArray(l) ? l : []) { for (const r of [j.look, j.change]) if (r && LIVE.includes(r.state)) { if (r.pid) this.left.push({ pid: r.pid, ai: r.ai }); Object.assign(r, { state: 'stopped', error: 'LocalDeck restarted', pid: null }); } this.map.set(j.id, j); }
@@ -67,7 +67,7 @@ export class Jobs {
   async ask(j, r, { mode, cwd, prompt }) {
     const found = this.toolbox.find(r.ai); if (!found) throw new Error('not installed any more'); const l = this.limits(); const slot = this.running.get(j.id); const uuid = r.ai === 'claude' ? crypto.randomUUID() : ''; if (uuid) r.session = uuid;
     const h = this.askImpl({ id: r.ai, found, mode, cwd, prompt, model: r.model, minutes: l.minutes, turns: l.turns, tests: Boolean(r.tests), session: uuid, mcp: mode === 'change' ? null : this.mcp(), env: this.env, hide: this.hide(), tmp: this.workDir, onPid: (pid) => { r.pid = pid; this.save(true); },
-      onEvent: (e) => { const s = e.type === 'step' ? { kind: e.kind, tool: e.tool, what: e.what } : { kind: 'say', what: e.text.replace(/\s+/g, ' ').slice(0, 200) }; const p = r.steps.at(-1); if (p && p.kind === s.kind && p.what === s.what) return; r.steps.push({ ...s, at: Date.now() }); if (r.steps.length > 150) r.steps.splice(1, 1); this.touch(j); } });
+      onEvent: (e) => { if (e.type === 'quota') return this.onQuota(r.ai, e.info); const s = e.type === 'step' ? { kind: e.kind, tool: e.tool, what: e.what } : { kind: 'say', what: e.text.replace(/\s+/g, ' ').slice(0, 200) }; const p = r.steps.at(-1); if (p && p.kind === s.kind && p.what === s.what) return; r.steps.push({ ...s, at: Date.now() }); if (r.steps.length > 150) r.steps.splice(1, 1); this.touch(j); } });
     slot.stop = h.stop; if (slot.wanted) h.stop(); const out = await h.promise; const state = out.state === 'timeout' ? 'failed' : out.state; Object.assign(r, { answer: out.answer.slice(0, 60000), error: out.state === 'timeout' ? 'timeout' : out.error, session: out.session, cut: out.cut, ms: out.ms });
     const p = r.steps.at(-1); if (p?.kind === 'say' && r.answer.replace(/\s+/g, ' ').startsWith(p.what.slice(0, 120))) r.steps.pop(); // the closing words are the answer
     return state; // the caller sets it when its own part is done too

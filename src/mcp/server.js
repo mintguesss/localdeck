@@ -3,6 +3,7 @@
 // what the dashboard sees. Service actions are off unless mcp.allowActions is true.
 import fs from 'node:fs';
 import readline from 'node:readline';
+import { listen } from './inbox.js';
 
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version; } catch { return '0'; } })();
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -39,12 +40,12 @@ export function toolList({ allowActions }) {
 export function makeClient(config, fetchImpl = fetch) {
   const host = ['0.0.0.0', '::'].includes(config.server.host) ? '127.0.0.1' : config.server.host;
   const base = process.env.LOCALDECK_URL || `http://${host.includes(':') ? `[${host}]` : host}:${config.server.port}`;
-  return async (method, path, body) => {
+  return async (method, path, body, stop) => {
     const r = await fetchImpl(base + path, {
       method,
       headers: { authorization: `Bearer ${config.auth.token}`, 'x-localdeck': '1', 'x-localdeck-client': 'mcp', ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(60000),
+      signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000),
     });
     const data = await r.json().catch(() => ({}));
     return { status: r.status, data };
@@ -121,7 +122,7 @@ export function createHandler(config, api) {
 }
 
 export async function runMcp(config) {
-  const handle = createHandler(config, makeClient(config));
+  const api = makeClient(config); const handle = createHandler(config, api); const over = new AbortController(); listen(api, { signal: over.signal }).catch(() => {});
   const rl = readline.createInterface({ input: process.stdin });
   const write = (o) => { if (o) process.stdout.write(`${JSON.stringify(o)}\n`); };
   for await (const line of rl) {
@@ -131,4 +132,5 @@ export async function runMcp(config) {
     const batch = Array.isArray(msg) ? msg : [msg];
     for (const m of batch) handle(m).then(write, (e) => write({ jsonrpc: '2.0', id: m.id ?? null, error: { code: -32603, message: e.message } }));
   }
+  over.abort();
 }

@@ -34,7 +34,11 @@ src/agents/run.js        starts one tool for one question; clean environment, ti
 src/agents/jobs.js       look -> plan -> change a copy -> put in / take out; queue, limits, timed jobs
 src/agents/copies.js     the copy of a project, and moving changes in and out to the byte
 src/agents/tasks.js      what each kind of job tells the AI, with keys blanked out
-src/agents/sessions.js   open AI sessions: claude agents --json, hooks for the others
+src/agents/sessions.js   open AI sessions: claude agents --json, hooks for the others; lately closed ones from Claude's files (title, folder)
+src/agents/open.js       back to a conversation: links for the apps, bringing a terminal window and tab forward
+src/agents/quota.js      is there room: Claude's /usage, Codex's app server, or what a refusal says
+src/agents/outbox.js     work that waits for a conversation: when it goes, which way, and never twice
+src/mcp/inbox.js         runs inside a conversation (part of `localdeck mcp`) and hands it the waiting text
 src/agents/connect.js    adds and removes LocalDeck in a tool's settings; `localdeck hook`
 src/look.js              checks a saved look, keeps the background picture (web/look.js works out the colours)
 src/workbench.js         to-dos, commits, push / fast-forward pull and openers for the Projects page

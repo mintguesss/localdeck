@@ -29,6 +29,9 @@ import { TodoBook, weekly } from './workbench.js';
 import { Previews } from './preview.js';
 import { Landscape } from './ai/landscape.js';
 import { Toolbox } from './agents/tools.js';
+import { Quota, canRead, fromEvent } from './agents/quota.js';
+import { Outbox } from './agents/outbox.js';
+import { openConversation } from './agents/open.js';
 import { SessionBook } from './agents/sessions.js';
 import { Jobs, dayKey, dueNow, limitsOf } from './agents/jobs.js';
 import { describeTask, troubles } from './agents/tasks.js';
@@ -93,8 +96,11 @@ export class Hub extends EventEmitter {
     this.todos = new TodoBook({ load: () => this.loadJson('todos.json', {}), save: (d) => this.saveJson('todos.json', d) }); this.weeks = {};
     // AI tools on this computer: what is open, and work handed to them
     this.toolbox = new Toolbox(); this.workDir = config.agents?.workDir || defaultWorkDir(); this.ranSchedules = this.loadJson('ai-schedules.json', {});
-    this.aiSessions = new SessionBook({ exec: run, find: (id) => this.toolbox.find(id) });
-    this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), logger: this.logger });
+    this.aiSessions = new SessionBook({ exec: run, find: (id) => this.toolbox.find(id), load: () => this.loadJson('ai-told.json', []), save: (l) => this.saveJson('ai-told.json', l) });
+    const lent = () => this.keys?.lent?.() || []; const said = () => this.emit('ai', null);
+    this.aiQuota = new Quota({ find: (id) => this.toolbox.find(id), exec: run, dir: this.workDir, hide: lent, stopAt: () => limitsOf(this.config.agents).stopAt, onChange: said });
+    this.outbox = new Outbox({ stateDir: config.stateDir, workDir: this.workDir, toolbox: this.toolbox, book: this.aiSessions, quota: this.aiQuota, limits: () => limitsOf(this.config.agents), hide: lent, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: said, logger: this.logger });
+    this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), logger: this.logger });
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.userStopped = new Set();
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
@@ -175,7 +181,7 @@ export class Hub extends EventEmitter {
   }
 
   stop() {
-    this.stopped = true; this.previews.stopAll().catch(() => {}); this.aiJobs.stopAll().catch(() => {}); clearInterval(this.aiTimer);
+    this.stopped = true; this.previews.stopAll().catch(() => {}); this.aiJobs.stopAll().catch(() => {}); this.outbox.stopAll().catch(() => {}); clearInterval(this.aiTimer);
     clearTimeout(this.timer); for (const t of ['saveTimer', 'digestTimer']) clearInterval(this[t]); for (const t of Object.values(this.jobTimers || {})) clearInterval(t);
     this.sampler?.stop();
     try { this.calls.save(); this.saveJson('uptime.json', this.uptime); this.usage.flush(); this.computer.stop(); } catch { /* best effort */ }
@@ -282,7 +288,7 @@ export class Hub extends EventEmitter {
       peers: Object.values(this.peers), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };
     this.prevStatuses = resolved.services;
-    if (n === 1) { await this.resumeHold(); await this.previews.reap(this.snap?.processes || []); await this.aiJobs.reap(this.snap?.processes || []); }
+    if (n === 1) { await this.resumeHold(); await this.previews.reap(this.snap?.processes || []); await this.aiJobs.reap(this.snap?.processes || []); await this.outbox.reap(this.snap?.processes || []); }
     this.emit('state', this.state);
   }
 
@@ -719,10 +725,23 @@ export class Hub extends EventEmitter {
 
   // ---- AI tools ----
   mcpCommand() { if (this.config.demo) return null; const c = command({ config: this.config.__file || '' }); return { command: c.node, args: c.args(['mcp']) }; }
-  aiSessionList() { return this.demoSessions ? this.demoSessions() : this.aiSessions.list({ projects: this.projects, jobs: this.aiJobs.sessions(), workDir: this.workDir }); }
-  aiBrief() { const l = this.aiSessionList(); return { sessions: l.slice(0, 30), jobs: this.aiJobs.list().slice(0, 12) }; }
+  aiSessionList() { return this.demoSessions ? this.demoSessions() : this.aiSessions.list({ projects: this.projects, jobs: this.aiJobs.sessions(), workDir: this.workDir, doing: this.outbox.doing() }).map((s) => ({ ...s, linked: Boolean(this.outbox.linkedTo(s.key)) })); }
+  aiRecent() { return this.demoRecent ? this.demoRecent() : this.aiSessions.recent({ projects: this.projects, workDir: this.workDir }); }
+  aiBrief() { const l = this.aiSessionList(); return { sessions: l.slice(0, 30), jobs: this.aiJobs.list().slice(0, 12), outbox: this.outbox.list(), quota: this.aiQuota.all() }; }
+  // look again at how much is left, for whoever is looking at the page
+  askQuota() { if (!this.config.demo) for (const t of this.toolbox.list) if (canRead(t.id) && this.toolbox.usable(t.id)) this.aiQuota.check(t.id, { maxAge: 180000 }).catch(() => {}); }
+  // where a piece of work goes: an open or closed conversation, or a new one in a project
+  aiTarget({ key, project }) {
+    if (key) { const s = this.aiSessions.raw(key); const l = s ? null : this.aiRecent().find((x) => x.key === key); if (!s && !l) return null; const row = s ? this.aiSessionList().find((x) => x.key === key) || {} : l; const o = s || l; return { ai: o.ai, key, title: row.title || '', cwd: o.cwd, where: o.where, host: o.host || null, project: row.project || null }; }
+    const p = this.projects.find((x) => x.id === project); return p ? { key: null, title: p.name, cwd: p.path, where: this.aiSessions.appIndex().size ? 'desktop' : null, project: p.id } : null;
+  }
+  async openAi({ key, item }) {
+    const x = item ? this.outbox.get(item) : null; if (item && !x) return { ok: false, code: 'gone' }; const id = x ? x.session || x.key : key; const s = this.aiSessions.raw(id); const l = s ? null : this.aiRecent().find((y) => y.key === id); if (!s && !l && !x) return { ok: false, code: 'gone' };
+    const o = s ? { ...s, open: true } : { ...(l || {}), ai: x?.ai || 'claude', key: id, where: l?.where || x?.where, host: l?.host || null, cwd: l?.cwd || x?.cwd, open: false }; return openConversation(s?.attach && s.where === 'background' ? { ...o, key: s.attach } : o, { found: this.toolbox.find(o.ai), processes: this.snap?.processes || [] });
+  }
   async watchAi(now = new Date()) {
     if (this.config.demo || this.config.agents?.enabled === false) return; if (await this.aiSessions.refresh()) { const s = JSON.stringify(this.aiSessionList().map((x) => [x.key, x.state])); if (s !== this.aiSig) { this.aiSig = s; this.emit('ai', null); } }
+    this.outbox.tick().catch((e) => this.logger.warn(`outbox: ${e.message}`)); // may take a while: it asks how much is left
     for (const s of dueNow(this.config.agents?.schedules, this.ranSchedules, now)) await this.runSchedule(s, now);
   }
   async runSchedule(s, now = new Date(), { byHand = false } = {}) {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { run } from '../util/exec.js';
-import { agentOf } from './tools.js';
+import { agentOf, carryArgs } from './tools.js';
 
 const isWin = process.platform === 'win32';
 export async function killTree(pid) { if (isWin) return run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { timeout: 15000 }); try { process.kill(-pid, 'SIGTERM'); } catch { /* gone */ } return { ok: true }; }
@@ -22,10 +22,10 @@ export function cleanEnv(env, hide = []) {
 export const MAX_PROMPT = 24000; // Antigravity takes the question as an argument, and Windows limits those
 
 // -> { promise, stop } ; the promise gives { state, answer, error, session, cut, ms }
-export function ask({ id, found, mode, cwd, prompt, model = '', minutes = 15, turns = 40, tests = false, session = '', mcp = null, env = process.env, hide = [], tmp, onEvent = () => {}, onPid = () => {} }) {
+export function ask({ id, found, mode, cwd, prompt, model = '', minutes = 15, turns = 40, tests = false, session = '', mcp = null, carry = null, env = process.env, hide = [], tmp, onEvent = () => {}, onPid = () => {} }) {
   const agent = agentOf(id); const text = String(prompt).slice(0, MAX_PROMPT); const t0 = Date.now();
   let promptFile = null; if (id === 'grok') { fs.mkdirSync(tmp, { recursive: true }); promptFile = path.join(tmp, `prompt-${t0.toString(36)}-${Math.random().toString(36).slice(2, 8)}.txt`); fs.writeFileSync(promptFile, text, { mode: 0o600 }); }
-  const plan = agent.args({ mode, cwd, prompt: text, model, minutes, turns, tests, session, mcp, promptFile });
+  const o = { mode, cwd, prompt: text, model, minutes, turns, tests, session, mcp, promptFile }; const plan = carry ? carryArgs(agent, { ...o, ...carry }) : agent.args(o);
   let child; let state = null; let timer; let killed; const said = []; let open = ''; let final = null; let err = ''; let error = ''; let sid = session || null; let cut = false;
   // paths as the project sees them; the folder may be reached through a link
   const roots = [path.resolve(cwd)]; try { roots.push(fs.realpathSync(cwd)); } catch { /* the program will say so */ }
@@ -34,7 +34,7 @@ export function ask({ id, found, mode, cwd, prompt, model = '', minutes = 15, tu
   const handle = (o) => {
     let l; try { l = agent.parse(o) || []; } catch { return; }
     for (const e of l) {
-      if (e.type === 'session') { if (e.id) sid = e.id; } else if (e.type === 'delta') open += e.text || ''; else if (e.type === 'break') close(); else if (e.type === 'text') { close(); if (e.text?.trim()) { said.push(e.text.trim()); onEvent({ type: 'text', text: e.text.trim() }); } } else if (e.type === 'cut') cut = true; else if (e.type === 'error') error = e.message || 'failed'; else if (e.type === 'final') { final = e.text || ''; cut ||= Boolean(e.cut); } else if (e.type === 'step') { close(); onEvent(e.kind === 'run' ? e : { ...e, what: near(e.what) }); }
+      if (e.type === 'session') { if (e.id) sid = e.id; } else if (e.type === 'delta') open += e.text || ''; else if (e.type === 'break') close(); else if (e.type === 'text') { close(); if (e.text?.trim()) { said.push(e.text.trim()); onEvent({ type: 'text', text: e.text.trim() }); } } else if (e.type === 'cut') cut = true; else if (e.type === 'quota') onEvent(e); else if (e.type === 'error') error = e.message || 'failed'; else if (e.type === 'final') { final = e.text || ''; cut ||= Boolean(e.cut); } else if (e.type === 'step') { close(); onEvent(e.kind === 'run' ? e : { ...e, what: near(e.what) }); }
     }
   };
   const promise = new Promise((resolve) => {
