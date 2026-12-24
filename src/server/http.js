@@ -217,7 +217,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         if (req.method === 'DELETE') return send(res, 200, picture.remove());
       }
       if (p === '/api/state') return send(res, 200, hub.state);
-      if (p === '/api/config') return send(res, 200, publicConfig(config));
+      if (p === '/api/config') return send(res, 200, { ...publicConfig(config), battery: hub.battery ?? null });
       if (p === '/api/projects') return send(res, 200, hub.projects);
       if (p === '/api/projects/groups') return send(res, 200, config.projectGroups || {});
       if (p === '/api/maintenance') return send(res, 200, hub.maintenance());
@@ -261,7 +261,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if (p === '/api/assistant' && req.method === 'POST') {
         if (!hub.assistant) return send(res, 503, { error: 'assistant not configured' });
         const b = await body(req, 512 * 1024);
-        return send(res, 200, await hub.assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : []));
+        return send(res, 200, await hub.assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : [], { where: b.where }));
       }
       if (p === '/api/assistant/info') return send(res, 200, hub.assistant ? hub.assistant.info() : { available: false });
       if (p === '/api/events') {

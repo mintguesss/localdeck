@@ -10,7 +10,7 @@ import { Fleet, PeerLog, brief, index, repoKey } from '../src/fleet.js';
 import { Updater, supervised } from '../src/update.js';
 import { parseGitStatus } from '../src/collectors/projects.js';
 import { DemoHub, demoConfig } from '../src/demo.js';
-import { needsOf, sameProjects, search } from '../web/compare.js';
+import { asksSomething, needsOf, sameProjects, search } from '../web/compare.js';
 
 test('the same repository, however its address is written', () => {
   for (const u of ['https://github.com/Me/App.git', 'git@github.com:me/app.git', 'ssh://git@github.com/me/app', 'https://github.com/me/app/', 'https://token@github.com/me/app.git', 'ssh://git@github.com:22/me/app.git']) assert.equal(repoKey(u), 'github.com/me/app', u);
@@ -22,7 +22,7 @@ test('demo: nothing of the real computer is in it', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-demo-')); const hub = new DemoHub(demoConfig(dir)); try { await hub.refreshProjects(); await hub.tick(); const all = JSON.stringify([await hub.fleet.all(), await hub.fleet.find(), hub.demoSetup(''), hub.demoSetup('laptop'), hub.links.name()]).toLowerCase(); assert.ok(all.includes('demo-box')); for (const real of [os.hostname(), os.userInfo().username]) if (real.length > 3) assert.ok(!all.includes(real.toLowerCase()), real); } finally { hub.stop(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 });
 
-const hubOf = (o = {}) => ({ config: { peers: [] }, services: [{ id: 'web', name: 'Web', ports: [80] }, { id: 'db', name: 'DB' }, { id: 'x', optional: true }], state: { host: 'desk', statuses: { web: { up: true } }, alerts: [{ key: 'a', level: 'warn', title: 'T', body: 'B', secret: 'no' }] }, links: { name: () => 'desk' }, peers: {},
+const hubOf = (o = {}) => ({ config: { peers: [] }, services: [{ id: 'web', name: 'Web', ports: [80] }, { id: 'db', name: 'DB' }, { id: 'x', optional: true }], state: { at: '2026-12-25T00:00:00Z', host: 'desk', statuses: { web: { up: true } }, alerts: [{ key: 'a', level: 'warn', title: 'T', body: 'B', secret: 'no' }] }, links: { name: () => 'desk' }, peers: {},
   projects: [{ id: 'app', name: 'App', path: 'C:\\secret\\path', git: { isRepo: true, remote: 'https://github.com/me/app', head: 'aa', branch: 'main', ahead: 0, behind: 2, changed: 1, untracked: 1, lastCommitSubject: 'fix' } }, { id: 'plain', name: 'Plain', path: 'C:\\p', git: { isRepo: false } }],
   todos: { all: () => ({ app: [{ id: 't1', text: 'write docs', at: 'x' }, { id: 't2', text: 'old', doneAt: 'x' }] }) }, aiSessionList: () => [{ key: 'k', title: 'Talk', state: 'waiting', needs: 'ok', cwd: 'C:\\secret' }, { key: 'j', job: 'x', state: 'busy' }], aiRecent: () => [{ key: 'k', title: 'Talk' }, { key: 'r', title: 'Older' }], models: { groups: [{ id: 'm1', name: 'flux' }] }, ...o });
 
@@ -75,4 +75,13 @@ test('updating itself: forward only, never over own changes', async () => {
     fs.renameSync(up, `${up}x`); assert.equal((await u.check({ force: true })).why, 'offline'); assert.equal((await new Updater({ root, docker: false }).check()).why, 'no-git'); assert.equal((await new Updater({ root: me, docker: true }).check()).why, 'docker');
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
   assert.equal(supervised({ platform: 'win32', ppid: 7, processes: [{ pid: 7, name: 'powershell.exe', cmd: 'powershell.exe -NoProfile -EncodedCommand AAA' }] }), true); assert.equal(supervised({ platform: 'win32', ppid: 7, processes: [{ pid: 7, name: 'cmd.exe', cmd: 'cmd' }] }), false); assert.equal(supervised({ platform: 'linux', env: { INVOCATION_ID: 'x' } }), true); assert.equal(supervised({ platform: 'darwin', ppid: 1 }), true); assert.equal(supervised({ platform: 'linux', env: {} }), false);
+});
+
+test('a computer that has only just started does not call its services stopped', () => {
+  const hub = { state: { statuses: {} }, services: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] }; assert.deepEqual(brief(hub).services, { up: 0, total: 0, down: [] });
+  hub.state = { at: '2026-12-25T00:00:00Z', statuses: { a: { up: true } } }; assert.deepEqual(brief(hub).services, { up: 1, total: 2, down: [{ id: 'b', name: 'B' }] });
+});
+
+test('the search box tells a question from a name', () => {
+  for (const q of ['為什麼 ComfyUI 這麼吃顯存', '磁碟快滿了嗎', '誰在用顯卡？', 'why is it slow', 'Which model fits?', '幫我看一下']) assert.ok(asksSomething(q), q); for (const q of ['localdeck', 'ComfyUI', '顯存排程', 'whisper-large-v3', 'is', 'how', '專案', 'island app']) assert.ok(!asksSomething(q), q);
 });

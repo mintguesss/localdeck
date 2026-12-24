@@ -297,6 +297,16 @@ export class DemoHub extends Hub {
   audit(entry) { (this.auditLog ||= []).unshift({ at: new Date().toISOString(), ...entry }); this.auditLog.length = Math.min(this.auditLog.length, 150); super.audit(entry); }
 }
 
+// Answers from the made-up state, in the language of the question. No model is asked.
+export const demoAssistant = (hub) => ({
+  info: () => ({ available: true, provider: 'Demo', model: '' }), complete: async () => '',
+  async chat(messages) {
+    const q = String(messages.at(-1)?.content || ''); const zh = /[\u4e00-\u9fff]/.test(q); const st = hub.state; const g = st.gpu; const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`; const by = hub.services.map((s) => ({ s, mb: st.statuses?.[s.id]?.vramMB || 0 })).filter((x) => x.mb).sort((a, b) => b.mb - a.mb); const low = [...by].sort((a, b) => (a.s.gpu?.priority || 0) - (b.s.gpu?.priority || 0))[0]; await new Promise((r) => setTimeout(r, 900));
+    const list = by.map((x) => `- **${x.s.name}**: ${gb(x.mb)}`).join('\n'); const reply = zh ? `顯存用了 **${gb(g.usedMB)} / ${gb(g.totalMB)}**，還有 ${gb(g.totalMB - g.usedMB)}：\n${list}\n\n優先順序最低的是 ${low.s.name}，要騰出空間可以先停它。（示範資料）` : `VRAM: **${gb(g.usedMB)} of ${gb(g.totalMB)}** in use, ${gb(g.totalMB - g.usedMB)} free:\n${list}\n\n${low.s.name} has the lowest priority; stop it first to make room. (Demo data)`;
+    return { reply, steps: [{ tool: 'get_overview' }], proposals: [{ service: low.s.id, action: 'stop', why: zh ? `可以多出 ${gb(low.mb)}` : `Frees ${gb(low.mb)}` }] };
+  },
+});
+
 export async function runDemo({ port = 8899, host = '127.0.0.1', gpus = 1 } = {}) {
   // demos that were killed leave their folder behind; clear out our own old ones
   for (const n of fs.readdirSync(os.tmpdir())) if (/^localdeck-demo-\w{6}$/.test(n)) try { const d = path.join(os.tmpdir(), n); if (Date.now() - fs.statSync(d).mtimeMs > 86400000) fs.rmSync(d, { recursive: true, force: true }); } catch { /* not ours to worry about */ }
@@ -305,7 +315,7 @@ export async function runDemo({ port = 8899, host = '127.0.0.1', gpus = 1 } = {}
   config.server = { host, port };
   config.services.find((s) => s.self).ports = [port];
   const hub = new DemoHub(config, { gpus });
-  hub.assistant = null;
+  hub.assistant = demoAssistant(hub);
   const server = createServer({ hub, config });
   await hub.start();
   hub.stop = ((orig) => () => { orig.call(hub); fs.rmSync(stateDir, { recursive: true, force: true }); })(hub.stop);

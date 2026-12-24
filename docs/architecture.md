@@ -49,6 +49,7 @@ src/agents/outbox.js     work that waits for a conversation: when it goes, which
 src/mcp/inbox.js         runs inside a conversation (part of `localdeck mcp`) and hands it the waiting text
 src/agents/connect.js    adds and removes LocalDeck in a tool's settings; `localdeck hook`
 src/look.js              checks a saved look, keeps the background picture (web/look.js works out the colours)
+web/rig/                 the rig style: kit.js (modelling), things.js (the models), gl.js (WebGL2: light, haze, mirror, finishes), stage.js (camera, labels, colours, when to draw), scenes.js (which numbers move what), panels.js (what opens beside a part one goes up to), rig.css
 src/workbench.js         to-dos, commits, push / fast-forward pull and openers for the Projects page
 src/ai/model-use.js      groups weight files into models and finds which project uses each
 src/server/pair.js       one-time codes and QR links that sign in another device
@@ -57,6 +58,7 @@ src/server/http.js       JSON API, SSE, auth, static UI; routes-agents.js for AI
 src/ai/assistant.js      chat with read-only tools + action proposals
 src/mcp/server.js        stdio MCP server that proxies the HTTP API
 web/                     no-build UI (ES modules, one stylesheet)
+web/ask.js               the assistant's panel, on every page
 ```
 
 ## One tick (every `tickSeconds`, default 8)

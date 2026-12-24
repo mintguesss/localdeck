@@ -4,10 +4,11 @@ import { $, S, html, set } from './app.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
 import { AT } from './base.js';
-import { search } from './compare.js';
+import { asksSomething, search } from './compare.js';
+import { openAsk } from './ask.js';
 
-const W = { list: [], at: 0, hits: [], i: 0 }; const IC = { page: 'list', project: 'folder', service: 'server', talk: 'chat', todo: 'check', model: 'part' };
-const PAGES = () => ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'].map((v) => ({ k: 'page', n: t(v), h: v, w: v, c: '' })).concat(S.cfg?.linked ? [{ k: 'page', n: t('all_t'), h: 'all', w: 'all', c: '' }] : [], [['jobs', 'ai/jobs'], ['use', 'ai/use'], ['keys', 'ai/keys']].map(([k, h]) => ({ k: 'page', n: `${t('ai')} · ${t(`ai_tab_${k}`)}`, h, w: k, c: '' })));
+const W = { list: [], at: 0, hits: [], i: 0 }; const IC = { page: 'list', project: 'folder', service: 'server', talk: 'chat', todo: 'check', model: 'part', ask: 'spark' };
+const PAGES = () => ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'].map((v) => ({ k: 'page', n: t(v), h: v, w: v, c: '' })).filter((x) => x.h !== 'assistant').concat(S.cfg?.linked ? [{ k: 'page', n: t('all_t'), h: 'all', w: 'all', c: '' }] : [], [['jobs', 'ai/jobs'], ['use', 'ai/use'], ['keys', 'ai/keys']].map(([k, h]) => ({ k: 'page', n: `${t('ai')} · ${t(`ai_tab_${k}`)}`, h, w: k, c: '' })));
 const here = () => $('#findBox');
 
 export async function openFind() {
@@ -20,12 +21,12 @@ export async function openFind() {
   if (Date.now() - W.at > 15000) { const r = await fetch('/api/all/find', { credentials: 'same-origin' }).then((x) => (x.ok ? x.json() : null)).catch(() => null); if (r) { W.list = r.list; W.here = r.here; W.at = Date.now(); if (here()) draw(); } }
 }
 function draw() {
-  const q = $('#fdIn').value.trim(); W.hits = search([...PAGES(), ...W.list], q); W.i = Math.min(W.i, Math.max(0, W.hits.length - 1)); const many = new Set(W.list.map((x) => x.c)).size > 1;
-  set($('#fdList'), !q ? html`<p class="muted">${t('fd_hint')}</p>` : W.hits.length ? W.hits.map((x, i) => html`<button type="button" class="fd-i ${i === W.i ? 'on' : ''}" role="option" aria-selected="${i === W.i}" data-i="${i}">${icon(IC[x.k] || 'part')}<span class="grow"><b class="ellipsis">${x.n}</b><small class="ellipsis">${[t(`fd_${x.k}`), x.s].filter(Boolean).join(' · ')}</small></span>${many && x.k !== 'page' ? html`<span class="tag al-t">${x.c || W.here}</span>` : ''}</button>`) : html`<p class="muted">${t('fd_none')}</p>`);
+  const q = $('#fdIn').value.trim(); W.hits = search([...PAGES(), ...W.list], q); if (q.length > 1) { const ask = { k: 'ask', n: q, c: '' }; W.hits = asksSomething(q) ? [ask, ...W.hits] : [...W.hits, ask]; } W.i = Math.min(W.i, Math.max(0, W.hits.length - 1)); const many = new Set(W.list.map((x) => x.c)).size > 1;
+  set($('#fdList'), !q ? html`<p class="muted">${t('fd_hint')}</p>` : W.hits.length ? W.hits.map((x, i) => html`<button type="button" class="fd-i ${i === W.i ? 'on' : ''}" role="option" aria-selected="${i === W.i}" data-i="${i}">${icon(IC[x.k] || 'part')}<span class="grow"><b class="ellipsis">${x.n}</b><small class="ellipsis">${[t(`fd_${x.k}`), x.s].filter(Boolean).join(' · ')}</small></span>${many && !['page', 'ask'].includes(x.k) ? html`<span class="tag al-t">${x.c || W.here}</span>` : ''}</button>`) : html`<p class="muted">${t('fd_none')}</p>`);
   $('#fdList .on')?.scrollIntoView({ block: 'nearest' });
 }
 function go(i) {
-  const x = W.hits[i]; if (!x) return; here().close(); const page = x.k === 'page' && AT && x.h !== 'all'; const base = page ? '' : x.c ? `/at/${encodeURIComponent(x.c)}/` : '/';
+  const x = W.hits[i]; if (!x) return; here().close(); if (x.k === 'ask') return openAsk(x.n); const page = x.k === 'page' && AT && x.h !== 'all'; const base = page ? '' : x.c ? `/at/${encodeURIComponent(x.c)}/` : '/';
   if (page || base === (AT ? `/at/${encodeURIComponent(AT)}/` : '/')) location.hash = `#${x.h}`; else location.href = `${base}#${x.h}`;
 }
 document.addEventListener('keydown', (e) => { if (!S.cfg) return; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable; if ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); openFind(); } });

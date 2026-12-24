@@ -25,7 +25,7 @@ test('i18n: both languages have the same keys and placeholders', () => {
 
 test('i18n: every literal key used by the pages exists', () => {
   const en = strings().en; const missing = new Set();
-  for (const f of ['app.js', 'features.js', 'computer.js', 'signin.js', 'pages.js', 'projects.js', 'library.js', 'look-panel.js', 'agents.js', 'agent-tools.js']) {
+  for (const f of ['app.js', 'features.js', 'computer.js', 'signin.js', 'pages.js', 'projects.js', 'library.js', 'look-panel.js', 'agents.js', 'agent-tools.js', 'ask.js', 'find.js', 'all.js', 'rig/stage.js', 'rig/scenes.js']) {
     const code = fs.readFileSync(path.join(WEB, f), 'utf8');
     for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) if (!(m[1] in en)) missing.add(`${f}: ${m[1]}`);
   }
@@ -72,4 +72,9 @@ test('i18n: the AI helpers have words for every state, step and refusal', () => 
   for (const x of ['service', 'todo', 'model', 'guide', 'ask']) need.add(`ho_${x}`); for (const x of ['health', 'weekly', 'ask']) need.add(`sk_${x}`).add(`sk_${x}_s`); for (const x of ['vs_code', 'desktop', 'terminal', 'script', 'background']) need.add(`at_${x}`); for (const x of ['talk', 'jobs', 'use', 'keys']) need.add(`ai_tab_${x}`);
   all('src/agents/outbox.js', /no\('[^']*', '([a-z-]+)'\)/g, 'jc_'); all('src/agents/outbox.js', /why: '([a-z-]+)'/g, 'why_'); all('src/agents/outbox.js', /why: '([a-z-]+)'/g, 'jc_'); all('src/agents/outbox.js', /code: '((?:interrupted|no-reaction))'/g, 'wx_'); all('src/agents/outbox.js', /action: '(ai-[a-z]+)'/g, 'hs_'); for (const x of ['timeout', 'stopped']) need.add(`wx_${x}`); for (const x of ['live', 'resume', 'copy', 'new', 'close_first']) need.add(`way_${x}`); for (const x of ['edit', 'auto', 'look']) need.add(`can_${x}`); all('src/agents/open.js', /ok: false, code: '([a-z-]+)'/g, 'jc_'); for (const x of ['new', 'deleted', 'binary']) need.add(`fk_${x}`); for (const x of ['minutes', 'perDay', 'turns', 'parallel']) need.add(`lim_${x}`); for (const x of ['anthropic', 'openai', 'google', 'xai', 'ollama', 'tool', 'auto', 'off']) need.add(`prov_${x}`);
   assert.ok(need.size > 60, String(need.size)); assert.deepEqual([...need].filter((k) => !(k in en)), []);
+});
+
+test('the menu: every page has a place in it, a tab, or an icon', () => {
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8'); const nav = [.../const NAV = (\[\[.*?\]\]);/.exec(app)[1].matchAll(/\['([a-z]+)',/g)].map((m) => m[1]); assert.deepEqual(nav, ['home', 'computer', 'services', 'gpu', 'ai', 'projects']); const views = [.../const VIEWS = \[([^\]]+)\]/.exec(app)[1].matchAll(/'([a-z]+)'/g)].map((m) => m[1]); const place = Object.fromEntries([.../const PLACE = \{([^}]+)\}/.exec(app)[1].matchAll(/([a-z]+): '([a-z]+)'/g)].map((m) => [m[1], m[2]]));
+  for (const v of views) assert.ok(nav.includes(place[v] || v) || ['settings', 'setup'].includes(v), v); assert.match(app, /v === 'maint'/); assert.match(app, /v === 'assistant'/); // addresses from before still lead somewhere
 });

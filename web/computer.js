@@ -3,7 +3,8 @@
 // server what exactly would happen, shows it, and only then runs that plan.
 import { t, getLang } from './i18n.js';
 import { $, S, html, raw, set, gb, ago, pill, toast, api, svcName, areaChart } from './app.js';
-import { fold, lead } from './pages.js';
+import { fold } from './pages.js';
+import { maintBind, maintSkeleton } from './library.js';
 
 // 1 GB = 1024³ here, so the numbers match what Windows Explorer shows
 const bytes = (b) => (b == null ? '–' : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.ceil(b / 1024))} KB`);
@@ -21,9 +22,10 @@ const fill = (d) => { const p = d.freeGB / ((d.usedGB + d.freeGB) || 1) * 100; r
 const row = (left, right, cls = '') => html`<div class="it ${cls}"><div class="grow">${left}</div>${right}</div>`;
 
 // ================= shell =================
-export const computerSkeleton = () => html`<div class="stack"><nav class="subtabs glass" id="pcTabs" aria-label="${t('computer')}"></nav><div id="pcJobs"></div><div id="pcBody" class="stack"></div></div>`;
+const tabNow = () => { const x = location.hash.split('/')[1]; return TABS.includes(x) ? x : 'home'; };
+export const computerSkeleton = () => html`<nav class="subtabs glass" id="pcTabs" aria-label="${t('computer')}"></nav><div class="stack"><div id="pcJobs"></div>${tabNow() === 'home' ? maintSkeleton() : ''}<div id="pcBody" class="stack"></div></div>`;
 export function computerBind() {
-  const want = location.hash.split('/')[1]; C.tab = TABS.includes(want) ? want : 'home';
+  C.tab = tabNow(); if (C.tab === 'home') maintBind();
   set($('#pcTabs'), TABS.map((x) => html`<a href="#computer/${x}" class="${x === C.tab ? 'on' : ''}" ${x === C.tab ? raw('aria-current="page"') : ''}>${t(`pc_${x}`)}</a>`));
   $('#pcTabs .on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   set($('#pcBody'), html`<div class="faint">${t('pc_loading')}</div>`); load(); pollJobs();
@@ -109,12 +111,11 @@ async function home() {
   const slow = d.slow; const f = h?.findings || [];
   const need = f.filter((x) => x.level !== 'info'); const note = f.filter((x) => x.level === 'info');
   const hrow = (x) => row(html`<div class="name">${t(`hl_${x.code.replace(/-/g, '_')}`, x)}</div><div class="muted">${tx(`hf_${x.code.replace(/-/g, '_')}`)}</div>${x.list?.length ? html`<div class="faint small">${x.list.join(' · ')}</div>` : ''}`, x.level === 'info' ? '' : pill(LEVEL[x.level], t(`lv_${x.level}`)));
-  body(card('', lead(f.some((x) => x.level === 'error') ? 'critical' : need.length ? 'warning' : 'good', need.length ? t('pc_lead_n', { n: need.length }) : t('pc_lead_ok'), html`${(d.disks || []).map((x) => html`<span>${t('disk')} ${x.name} ${t('free')} ${Math.round(x.freeGB)} GB</span>`).flatMap((x, i) => (i ? [' · ', x] : [x]))}${m ? ` · ${t('ram')} ${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}` : ''}${d.uptimeDays != null ? ` · ${t('uptime_days', { n: d.uptimeDays })}` : ''}`,
-      html`<div class="row mt">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div>`)),
+  body(card(t('pc_now'), html`<p class="pc-f">${(d.disks || []).map((x) => html`<span>${t('disk')} ${x.name} ${t('free')} ${Math.round(x.freeGB)} GB</span>`).flatMap((x, i) => (i ? [' · ', x] : [x]))}${m ? ` · ${t('ram')} ${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}` : ''}${d.uptimeDays != null ? ` · ${t('uptime_days', { n: d.uptimeDays })}` : ''}</p><div class="row mt">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div>`),
     card(t('slow_title'), html`<p class="muted small" style="margin-top:0">${t('slow_hint')}</p><div class="row"><button class="btn primary" id="slowGo">${t('slow_go')}</button>${slow ? html`<span class="faint small">${ago(slow.at)}</span>` : ''}</div>
       <div id="slowBox">${slow ? html`${slow.causes.some((c) => c.weight >= 30) ? '' : html`<div class="mt">${pill('good', t('slow_none'))}</div>`}${slow.causes.length ? html`<div class="list mt">${slow.causes.map(cause)}</div>` : ''}
         <div class="chips mt small faint num">CPU ${slow.facts.cpuPct}% · ${t('ram')} ${Math.round(100 - slow.facts.memFreeMB / slow.facts.memTotalMB * 100)}%${slow.facts.diskBusyPct != null ? ` · ${t('disk_busy')} ${slow.facts.diskBusyPct}%` : ''} · ${(slow.facts.cpuTop || []).slice(0, 3).map((c) => `${c.name} ${c.pct}%`).join(', ')}</div>` : ''}</div>`),
-    card(t('health_title'), html`${!h ? html`<div class="muted">${t('health_wait')}</div>` : html`${need.length ? html`<div class="list">${need.map(hrow)}</div>` : html`<div>${pill('good', t('health_ok'))}</div>`}${note.length ? html`<div class="mt">${fold('pc-notes', t('pc_notes'), html`<div class="list">${note.map(hrow)}</div>`, { note: String(note.length) })}</div>` : ''}`}`, html`<span class="faint plain">${h ? ago(h.at) : ''}</span><button class="btn" id="hlGo">${t('rescan')}</button>`));
+    card(t('health_title'), html`${!h ? html`<div class="muted">${t('health_wait')}</div>` : html`${need.length ? html`<div class="list">${need.map(hrow)}</div>` : html`<div>${pill('good', t('health_ok'))}</div>`}${note.length ? html`<div class="mt">${fold('pc-notes', t('pc_notes'), html`<div class="list">${note.map(hrow)}</div>`, { note: String(note.length) })}</div>` : ''}`}`, html`<span class="faint plain">${h ? ago(h.at) : ''}</span><button class="btn" id="hlGo">${t('rescan')}</button>`, 'pcHealth'));
   $('#slowGo').onclick = async (e) => { e.target.disabled = true; e.target.textContent = t('slow_measuring'); await api('/api/computer/slow', { method: 'POST', body: {} }); home(); };
   $('#hlGo').onclick = async (e) => { e.target.disabled = true; await api('/api/computer/health', { method: 'POST', body: {} }); home(); };
 }

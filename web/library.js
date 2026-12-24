@@ -15,7 +15,7 @@ const has = (k) => t(k) !== k; const tx = (k, v, or = '') => (has(k) ? t(k, v) :
 
 // ================= models =================
 const M = { sel: null, q: '', fit: false };
-const okNow = (x) => ['loaded', 'now', 'after'].includes(x.fit?.verdict);
+export const okNow = (x) => ['loaded', 'now', 'after'].includes(x.fit?.verdict);
 const groups = () => { const m = S.models; const by = new Map((m?.items || []).map((x) => [x.id, x])); return (m?.groups || []).map((g) => ({ ...g, items: g.ids.map((i) => by.get(i)).filter(Boolean) })).filter((g) => g.items.length); };
 const nice = (n) => String(n).split('/').pop().replace(/[-_](onnx|gguf|ct2)$/i, '');
 const ownerOf = (g) => g.uses?.[0]?.project || ''; const mainOf = (g) => g.items.find((x) => x.fit) || g.items[0];
@@ -116,20 +116,20 @@ function tryBox() {
 
 // ================= upkeep =================
 export const maintSkeleton = () => html`<div class="grid up"><section class="glass card load" id="upChecks"></section><section class="glass card"><h2>${t('history_t')}</h2><div class="load" id="upLog"></div></section></div>`;
-export function maintBind() { api('/api/backups').then((r) => { if (r.ok) { S.backups = r.data; maint(); } }); api('/api/computer/overview').then((r) => { if (r.ok) { S.pc = r.data; maint(); } }); if (!S.groups) api('/api/projects/groups').then((r) => { if (r.ok) S.groups = r.data; }); }
+export function maintBind() { $('#upChecks').onclick = (e) => { const to = e.target.closest('[data-to]')?.dataset.to; if (to) $(`#${to}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }; api('/api/backups').then((r) => { if (r.ok) { S.backups = r.data; maint(); } }); api('/api/computer/overview').then((r) => { if (r.ok) { S.pc = r.data; maint(); } }); if (!S.groups) api('/api/projects/groups').then((r) => { if (r.ok) S.groups = r.data; }); }
 export function maint() {
   const m = S.maint; if (!m || !$('#upChecks')) return; const nm = (id) => S.projects.find((p) => p.id === id)?.name || id; const of = (k) => m.findings.filter((f) => f.kind === k).map((f) => nm(f.project));
   const push = of('unpushed'); const alone = [...of('no-remote'), ...of('no-git')]; const space = m.cleanup.reduce((a, c) => a + c.bytes, 0); const crashes = m.crashes || []; const pc = (S.pc?.health?.findings || []).filter((f) => f.level !== 'info'); const bk = Array.isArray(S.backups) ? S.backups : S.backups?.items || []; const newest = bk.map((b) => b.at).sort().pop();
   const C = [
     { ic: 'pulse', ok: !crashes.length, t: t('ck_stable'), s: crashes.length ? `${listText(crashes.sort((a, b) => b.n - a.n).slice(0, 3).map((c) => t('ck_crash', { x: svcName(c.id), n: c.n })))}${getLang() === 'en' ? '. ' : '。'}${t('ck_stable_dev')}` : t('ck_stable_ok'), a: crashes.length ? ['#services', t('ck_see_services')] : null },
     { ic: 'branch', ok: !push.length && !alone.length, t: t('ck_copy'), s: [push.length ? t('ck_push', { x: listText(push) }) : '', alone.length ? t('ck_alone', { x: listText(alone) }) : ''].filter(Boolean).join(' ') || t('ck_copy_ok'), a: push.length ? [push.length === 1 ? `#projects/${m.findings.find((f) => f.kind === 'unpushed').project}` : '#projects', t('ck_go_push')] : null },
-    { ic: 'server', ok: !pc.length, t: t('ck_pc'), s: pc.length ? listText(pc.map((f) => t(`hl_${f.code.replace(/-/g, '_')}`, f))) : t('ck_pc_ok'), a: ['#computer', t('ck_go_pc')], hide: !S.pc },
+    { ic: 'server', ok: !pc.length, t: t('ck_pc'), s: pc.length ? listText(pc.map((f) => t(`hl_${f.code.replace(/-/g, '_')}`, f))) : t('ck_pc_ok'), a: ['pcHealth', t('ck_go_pc')], hide: !S.pc },
     { ic: 'shield', ok: !m.exposure.length, t: t('ck_ports'), s: m.exposure.length ? m.exposure.map((e) => e.text).join('；') : t('ck_ports_ok', { x: listText((m.freePorts || []).slice(0, 3)) }), a: ['#computer/network', t('ck_go_net')] },
     { ic: 'list', ok: !m.drift.length, t: t('ck_reg'), s: m.drift.length ? m.drift.map((e) => e.text).join('；') : t('ck_reg_ok'), hide: !m.registry },
     { ic: 'trash', ok: !space, t: t('ck_space'), s: space ? t('ck_space_s', { x: bytes(space), y: listText([...new Set(m.cleanup.map((c) => nm(c.project)))]) }) : t('ck_space_ok'), a: ['#computer/space', t('ck_go_space')] },
     { ic: 'gear', ok: Boolean(bk.length), t: t('ck_backup'), s: bk.length ? t('ck_backup_s', { x: ago(newest), n: bk.length }) : t('ck_backup_no'), a: ['#settings', t('ck_go_set')], hide: !S.backups },
-  ].filter((c) => !c.hide).sort((a, b) => a.ok - b.ok); const bad = C.filter((c) => !c.ok).length;
-  paint($('#upChecks'), html`<div class="ck-h"><div class="ck-n num">${C.length - bad}<small>/ ${C.length}</small></div><div><b>${bad ? t('ck_some', { n: bad }) : t('ck_all')}</b><div class="ck-d">${C.map((c) => html`<i class="${c.ok ? 'ok' : 'no'}"></i>`)}</div></div></div>${C.map((c) => html`<div class="ck ${c.ok ? 'ok' : 'no'}"><span class="ck-i">${icon(c.ic)}</span><div class="grow"><b>${c.t}</b><p>${c.s}</p></div>${c.a ? html`<a class="btn sm" href="${c.a[0]}">${c.a[1]}</a>` : ''}</div>`)}`);
+  ].filter((c) => !c.hide).sort((a, b) => a.ok - b.ok); const bad = C.filter((c) => !c.ok).length; S.checks = C;
+  paint($('#upChecks'), html`<div class="ck-h"><div class="ck-n num">${C.length - bad}<small>/ ${C.length}</small></div><div><b>${bad ? t('ck_some', { n: bad }) : t('ck_all')}</b><div class="ck-d">${C.map((c) => html`<i class="${c.ok ? 'ok' : 'no'}"></i>`)}</div></div></div>${C.map((c) => html`<div class="ck ${c.ok ? 'ok' : 'no'}"><span class="ck-i">${icon(c.ic)}</span><div class="grow"><b>${c.t}</b><p>${c.s}</p></div>${!c.a ? '' : c.a[0][0] === '#' ? html`<a class="btn sm" href="${c.a[0]}">${c.a[1]}</a>` : html`<button type="button" class="btn sm" data-to="${c.a[0]}">${c.a[1]}</button>`}</div>`)}`);
   timeline();
 }
 const HI = { lease: 'chip', chat: 'chat', login: 'key', pair: 'key', settings: 'gear', config: 'gear', 'gpu-settings': 'gear', start: 'up', stop: 'down', restart: 'refresh', deploy: 'up', oom: 'alert', 'git-push': 'up', 'git-pull': 'down', 'model-delete': 'trash', mode: 'list', 'mode-end': 'list', preview: 'play', 'preview-stop': 'stop', 'preview-share': 'phone', 'ai-look': 'spark', 'ai-change': 'spark', 'ai-take': 'down', 'ai-undo': 'back', 'ai-drop': 'stop', 'ai-link': 'spark', 'ai-unlink': 'spark', 'ai-queue': 'clock', 'ai-send': 'up', 'ai-sent': 'check' };

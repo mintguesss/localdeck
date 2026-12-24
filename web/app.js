@@ -4,12 +4,14 @@ import { loginForm, pairFromLink, pairCard } from './signin.js';
 import { leadBox, nowBox, pulse, svcTiles, svcCards, fold } from './pages.js';
 import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from './projects.js';
 import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton, toolsBind, toolsSkeleton } from './agents.js';
-import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint, maintBind, maintSkeleton } from './library.js';
+import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint } from './library.js';
 import { icon } from './icons.js';
 import { AT, ROOT } from './base.js';
 import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
-import { click as lookClick, openLook, presetRow, startLook } from './look-panel.js';
+import { click as lookClick, openLook, presetRow, startLook, styleRow } from './look-panel.js';
 import { copy } from './agent-tools.js';
+import { askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
+import { rig, sceneLook, scenePlace, sceneUpdate } from './scene.js';
 import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
 import { allBind, allSkeleton, allView } from './all.js';
 import { openFind } from './find.js';
@@ -77,13 +79,17 @@ if (stored()) applyLook(stored()); // before the first paint, the sign-in page i
 const SIZES = { normal: 14.5, large: 16, larger: 18 };
 const textSize = () => (SIZES[localStorage.getItem('ld-size')] ? localStorage.getItem('ld-size') : 'normal');
 function applySize() { document.documentElement.style.fontSize = `${SIZES[textSize()]}px`; }
-applySize();
+applySize(); document.documentElement.addEventListener('ld-look', () => sceneLook());
 
 // ---------- app state ----------
 const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, calls: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
-const VIEWS = ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'];
-const HIDDEN_VIEWS = ['setup', 'all']; // reachable by link, not in the menu
-const NAV_ICON = { all: '❖', overview: '◎', computer: '▣', services: '▤', gpu: '▦', ai: '◇', models: '◈', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
+const VIEWS = ['all', 'overview', 'computer', 'services', 'gpu', 'ai', 'projects', 'models', 'settings', 'setup'];
+// The menu: six places. Pages that belong together share one, with tabs of their own.
+const NAV = [['home', 'home'], ['computer', 'screen'], ['services', 'server'], ['gpu', 'chip'], ['ai', 'chat'], ['projects', 'folder']]; const PLACE = { all: 'home', overview: 'home', models: 'projects' }; const placeOf = (v) => PLACE[v] || v;
+const homeLink = () => (S.cfg.linked && !AT ? '#all' : '#overview'); const navName = (k) => t({ home: 'nav_home', gpu: 'nav_gpu' }[k] || k);
+const tabsOf = (label, list) => html`<nav class="subtabs glass" aria-label="${label}">${list.map(([href, text, on]) => html`<a href="${href}" class="${on ? 'on' : ''}" ${on ? raw('aria-current="page"') : ''}>${text}</a>`)}</nav>`;
+const homeTabs = (cur) => (S.cfg.linked || AT ? tabsOf(t('nav_home'), [[AT ? '/#all' : '#all', t('all_t'), cur === 'all'], ['#overview', AT || t('home_one'), cur === 'overview']]) : '');
+const projectTabs = (cur) => tabsOf(t('projects'), [['#projects', t('projects'), cur === 'projects'], ['#models', t('models'), cur === 'models']]);
 
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
@@ -121,26 +127,26 @@ function showLogin(error) {
 }
 
 function shell() {
-  const nav = (cls) => [...(S.cfg.linked ? ['all'] : []), ...VIEWS].map((v) => html`<a href="${v === 'all' && AT ? '/' : ''}#${v}" data-v="${v}" class="${cls}">${cls === 'bn' ? html`<div aria-hidden="true">${NAV_ICON[v]}</div>` : ''}${t(v === 'all' ? 'all_s' : v)}</a>`);
+  const nav = (cls) => NAV.map(([k, pic]) => html`<a href="${k === 'home' ? homeLink() : `#${k}`}" data-v="${k}" class="${cls}">${cls === 'bn' ? icon(pic) : ''}${navName(k)}</a>`);
   set($('#app'), html`<div class="shell">
     <header class="top glass">
       <div class="brand"><img src="icon.svg" alt=""><span class="word">LocalDeck</span><button type="button" class="hostb" id="hostBtn" title="${t('sw_title')}" aria-haspopup="true" aria-expanded="false"><span id="hostName"></span><i aria-hidden="true"></i></button></div>
       <div class="hmenu" id="hostMenu" hidden></div>
-      <nav class="tabs" aria-label="views">${nav('tb')}</nav>
+      <nav class="tabs" aria-label="${t('nav_l')}">${nav('tb')}</nav>
       <div class="top-right"><span class="live off" id="live"><i></i><span>${t('disconnected')}</span></span>
         <button class="btn sm" id="findBtn" title="${t('fd_t')} (Ctrl+K)" aria-label="${t('fd_t')}">${icon('search')}</button>
+        <button class="btn sm" id="askBtn" title="${t('assistant')} (Ctrl+J)" aria-label="${t('assistant')}" aria-expanded="false">${icon('spark')}</button>
         <button class="btn sm" id="lookBtn" title="${t('lk_title')}" aria-label="${t('lk_title')}">${icon('palette')}</button>
-        <button class="btn sm" id="langBtn" title="language">${getLang() === 'en' ? '中' : 'EN'}</button>
-        <button class="btn sm" id="logoutBtn">${t('logout')}</button></div>
+        <a class="btn sm" href="#settings" data-v="settings" title="${t('settings')}" aria-label="${t('settings')}">${icon('gear')}</a></div>
     </header>
     <div class="demo-bar glass" id="demoBar" hidden>${t('demo_banner')}</div>
     <main id="view"></main>
-    <nav class="bottomnav glass" aria-label="views">${nav('bn')}</nav></div>`);
-  $('#lookBtn').onclick = openLook; $('#findBtn').onclick = openFind; hostBind(); hostBox();
-  $('#langBtn').onclick = () => { setLang(getLang() === 'en' ? 'zh-TW' : 'en'); shell(); route(); if (S.demo) loadAgents(); };
+    <nav class="bottomnav glass" aria-label="${t('nav_l')}">${nav('bn')}</nav></div>`);
+  $('#lookBtn').onclick = openLook; $('#findBtn').onclick = openFind; $('#askBtn').onclick = toggleAsk; hostBind(); hostBox();
   setLive(S.live); // redrawing the shell (language switch) doesn't change the connection
-  $('#logoutBtn').onclick = async () => { await fetch('/api/logout', { method: 'POST', headers: { 'x-localdeck': '1' } }); if (AT) location.href = '/'; else location.reload(); };
 }
+const speak = (l) => { setLang(l); shell(); closeAsk(); route(true); if (S.demo) loadAgents(); };
+const signOut = async () => { await fetch('/api/logout', { method: 'POST', headers: { 'x-localdeck': '1' } }); if (AT) location.href = '/'; else location.reload(); };
 
 function connect() {
   if (S.es) S.es.close();
@@ -166,10 +172,10 @@ function setLive(on) {
 
 async function loadSide() {
   const jobs = [api('/api/gpu').then((r) => { if (r.ok) S.gpu = r.data; })];
-  if (['projects', 'maint'].includes(S.view) || !S.projects.length) jobs.push(api('/api/projects').then((r) => { if (r.ok) S.projects = r.data; }));
+  const checks = Boolean($('#upChecks')); if (S.view === 'projects' || checks || !S.projects.length) jobs.push(api('/api/projects').then((r) => { if (r.ok) S.projects = r.data; }));
   if (S.view === 'overview') jobs.push(api('/api/projects/todos').then((r) => { if (r.ok) { S.todos = r.data.todos; S.here = r.data.local; } }));
   if (S.view === 'projects' || (S.view === 'overview' && !S.repo)) jobs.push(api('/api/ai/projects').then((r) => { if (r.ok) S.aiProjects = r.data; }), api('/api/repofolio').then((r) => { if (r.ok) S.repo = r.data; }), api('/api/projects/groups').then((r) => { if (r.ok) S.groups = r.data; }));
-  if (S.view === 'maint') jobs.push(api('/api/maintenance').then((r) => { if (r.ok) S.maint = r.data; }), api('/api/audit').then((r) => { if (r.ok) S.audit = r.data; }));
+  if (checks) jobs.push(api('/api/maintenance').then((r) => { if (r.ok) S.maint = r.data; }), api('/api/audit').then((r) => { if (r.ok) S.audit = r.data; }));
   await Promise.allSettled(jobs);
   schedule();
 }
@@ -177,33 +183,36 @@ async function loadSide() {
 // The opening animation stays until there is something to show, but never blocks for long.
 function ready() { const el = $('#splash'); if (!el || el.classList.contains('bye')) return; const wait = Math.max(0, 700 - performance.now()); setTimeout(() => { el.classList.add('bye'); setTimeout(() => el.remove(), 600); }, wait); }
 
+S.redraw = () => { if ($('#view')) route(true); };
 let raf = 0;
 function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; update(); }); }
 
 const PICK = { projects: () => projectsPick(), models: () => modelsPick() }; // pages where the address also says which item is open
-function route() {
-  const before = S.view; const v = (location.hash || (S.cfg.linked && !AT && !S.demo ? '#all' : '#overview')).slice(1).split('/')[0]; if (v === 'all' && AT) { location.href = '/#all'; return; }
-  S.view = VIEWS.includes(v) || HIDDEN_VIEWS.includes(v) ? v : 'overview';
-  document.querySelectorAll('[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === S.view));
-  if (S.view === before && PICK[S.view] && $('#view .split')) return PICK[S.view]();
+function route(anew = false) {
+  const before = S.view; let v = (location.hash || (S.cfg.linked && !AT && !S.demo ? '#all' : '#overview')).slice(1).split('/')[0]; if (v === 'all' && AT) { location.href = '/#all'; return; }
+  // addresses from before these moved: upkeep is on the computer's first tab, the assistant opens over any page
+  if (v === 'maint') { window.history.replaceState(null, '', '#computer'); v = 'computer'; } if (v === 'assistant') { const back = $('#view')?.childElementCount && before ? before : homeLink().slice(1); window.history.replaceState(null, '', `#${back}`); openAsk(); if ($('#view')?.childElementCount) return; v = back; }
+  S.view = VIEWS.includes(v) ? v : 'overview';
+  document.querySelectorAll('.shell a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === placeOf(S.view)));
+  if (anew !== true && S.view === before && ((PICK[S.view] && $('#view .split')) || (S.view === 'overview' && rig() && $('#leadBox')))) { PICK[S.view]?.(); askTick(); return sceneUpdate(); }
   const view = $('#view'); view.onclick = null;
   set(view, SKELETON[S.view]()); view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
   BIND[S.view]?.();
   loadSide();
-  update();
+  update(); scenePlace(); askTick();
 }
 
 function update() {
   if (!S.st || !$('#view')) return;
   hostBox();
   const demo = $('#demoBar'); if (demo) demo.hidden = !S.demo;
-  UPDATE[S.view]?.();
+  UPDATE[S.view]?.(); sceneUpdate();
 }
 
 // ================= views =================
 const SKELETON = {
-  all: () => allSkeleton(),
-  overview: () => html`<div class="stack">
+  all: () => html`${homeTabs('all')}${allSkeleton()}`,
+  overview: () => html`${homeTabs('overview')}<div class="stack">
     <section class="glass card slim load" id="leadBox"></section>
     <section class="glass card slim" id="aiBar" hidden></section>
     <section class="glass card slim" id="modeBar" hidden></section>
@@ -228,23 +237,19 @@ const SKELETON = {
     <section class="glass card"><h2>${t('oom_title')}</h2><div id="oomBox"></div></section>
     <section class="glass card"><h2>${t('windows')}</h2><div id="weekBox"></div><div id="nlBox" class="mt"></div><div id="winEditor" class="mt"></div><div id="sugBox" class="mt"></div></section>
     <section class="glass card">${fold('g-wl', t('workloads'), html`<div class="scroll-x" id="wlBox"></div>`)}${fold('g-proc', t('per_process'), html`<div class="scroll-x" id="procBox"></div>`)}${fold('g-lease', t('leases'), html`<div id="leaseBox"></div>`)}${fold('g-log', t('sched_log'), html`<div class="list" id="logBox"></div>`)}</section></div>`,
-  projects: () => projectsSkeleton(),
-  maint: () => maintSkeleton(),
-  ai: () => { const [, a, b] = location.hash.split('/'); if (a === 'job' && b) return html`<div class="stack aip">${aiTabs('jobs')}${jobSkeleton()}</div>`; const tab = ['jobs', 'use', 'keys'].includes(a) ? a : 'talk'; return html`<div class="stack aip">${aiTabs(tab)}${tab === 'use' ? aiSkeleton() : tab === 'keys' ? html`${toolsSkeleton()}${aiKeysSkeleton()}` : agentsSkeleton(tab)}</div>`; },
-  models: () => modelsSkeleton(),
+  projects: () => html`${projectTabs('projects')}${projectsSkeleton()}`,
+  ai: () => { const [, a, b] = location.hash.split('/'); if (a === 'job' && b) return html`${aiTabs('jobs')}<div class="stack aip">${jobSkeleton()}</div>`; const tab = ['jobs', 'use', 'keys'].includes(a) ? a : 'talk'; return html`${aiTabs(tab)}<div class="stack aip">${tab === 'use' ? aiSkeleton() : tab === 'keys' ? html`${toolsSkeleton()}${aiKeysSkeleton()}` : agentsSkeleton(tab)}</div>`; },
+  models: () => html`${projectTabs('models')}${modelsSkeleton()}`,
   settings: () => {
     const f = (id, title, box, extra = '') => fold(`set-${id}`, title, html`<div id="${box}"></div>`, { note: extra });
     return html`<div class="stack">
-    <div class="grid g-2"><section class="glass card"><h2>${t('appearance')}</h2><div id="setLook"></div></section><section class="glass card" id="pairing"><h2>${t('pair_title')}</h2><div id="setPair"></div></section></div>
+    <div class="grid g-2"><section class="glass card"><h2>${t('appearance')}</h2><div id="setLook"></div></section><section class="glass card" id="pairing"><h2>${t('pair_title')}<span class="spacer"></span><button type="button" class="btn sm" id="outBtn">${t('logout')}</button></h2><div id="setPair"></div></section></div>
     <section class="glass card"><h2>${t('set_g_data')}</h2>${f('src', t('project_sources'), 'setSources', t('set_n_src'))}${f('mdir', t('model_dirs'), 'setModelDirs', t('set_n_mdir'))}${f('refresh', t('refresh_rates'), 'setRefresh', t('set_n_refresh'))}</section>
     <section class="glass card"><h2>${t('set_g_talk')}</h2>${f('notify', t('notifications'), 'setNotify', t('set_n_notify'))}${f('digest', t('digest'), 'setDigest', t('set_n_digest'))}${f('ai', t('assistant'), 'setAi', t('set_n_ai'))}</section>
     <section class="glass card"><h2>${t('set_g_link')}</h2>${f('peers', t('machines'), 'setPeers', t('set_n_peers'))}${f('connect', t('connect'), 'setConnect', t('set_n_connect'))}${f('proxy', t('model_proxies'), 'setProxy', t('set_n_proxy'))}${f('export', 'repofolio', 'setExport', t('set_n_export'))}${f('backups', t('backups'), 'setBackups', t('set_n_backups'))}${f('plugins', t('plugins'), 'setPlugins', t('set_n_plugins'))}</section></div>`;
   },
   computer: () => computerSkeleton(),
   setup: () => html`<section class="glass card setup" id="setupBox"></section>`,
-  assistant: () => html`<section class="glass card"><h2>${t('assistant')}<span class="spacer"></span><span id="aiInfo" class="faint"></span></h2>
-    <div class="chat" id="chatBox"></div>
-    <form class="composer mt" id="chatForm"><textarea id="chatIn" rows="2" placeholder="${t('ask_placeholder')}"></textarea><button class="btn primary" type="submit">${t('send')}</button></form></section>`,
 };
 
 const UPDATE = {
@@ -252,11 +257,9 @@ const UPDATE = {
   overview() { leadBox(); aiBar(); modeBar(); nowBox(); vramHero(); schedBox(); history(); svcTiles(); machines(); nextBox(); },
   services() { modeCard(); svcCards(); },
   setup() { setupTick(); },
-  computer() { computerUpdate(); },
+  computer() { computerUpdate(); maint(); },
   gpu() { vramHero(); schedBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
   projects() { projects(); },
-  maint() { maint(); },
-  assistant() {},
   ai() {},
   models() { modelsView(); },
   settings() {},
@@ -272,7 +275,6 @@ const BIND = {
   settings() { loadSettings(); },
   models() { modelsBind(); loadModels(); },
   projects() { projectsBind(); },
-  maint() { maintBind(); },
   gpu() {
     bindTableToggle(); loadReport(); loadOom();
     $('#enforceSw').onchange = async (e) => {
@@ -281,7 +283,6 @@ const BIND = {
     };
     api('/api/gpu').then((r) => { if (r.ok) { S.gpu = r.data; winEditor(); suggestions(); nlWindow(); } });
   },
-  assistant() { chatInit(); },
 };
 
 let showHistTable = false;
@@ -364,16 +365,18 @@ function schedBox() {
 // ---------- stacked area chart with crosshair ----------
 // On the overview the chart grows until its card is as tall as the one beside it.
 function besideHeight() {
-  const n = $('#nowBox'); const c = $('.hero-card'); const h = $('#histBox'); if (!n?.children.length || !c || !h || Math.abs(n.offsetTop - c.offsetTop) > 4) return 0;
-  const cs = getComputedStyle(n); const need = [...n.children].reduce((a, x) => a + x.offsetHeight, 0) + parseFloat(cs.rowGap || 0) * (n.children.length - 1) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  const n = rig() && !$('#nowBox')?.offsetParent ? $('#schedBox')?.closest('section') : $('#nowBox'); const c = $('.hero-card'); const h = $('#histBox'); if (!n?.children.length || !c || !h || Math.abs(n.offsetTop - c.offsetTop) > 4) return 0;
+  const cs = getComputedStyle(n); const need = [...n.children].reduce((a, x) => a + x.offsetHeight, 0) + (parseFloat(cs.rowGap) || 0) * (n.children.length - 1) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   const legend = h.querySelector('.legend')?.offsetHeight || 20; return Math.min(380, need - (h.getBoundingClientRect().top - c.getBoundingClientRect().top) - legend - 10 - parseFloat(getComputedStyle(c).paddingBottom));
 }
 function history() {
+  if (!$('#histBox')?.offsetParent) return; // the rig style shows it beside the graphics card
   const g = curGpu();
   areaChart($('#histBox'), (S.gpu?.histories && g ? S.gpu.histories[g.index] : S.gpu?.history) || [], { table: showHistTable, label: t('vram_history'), tall: besideHeight() });
 }
 // h: [{ t, used, total, owners, peak? }]. A long pause between points is drawn as a gap.
-function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = false, tall = 0, nameOf = svcName, colorOf = (id) => seriesColor(id === '_other' ? '' : id) } = {}) {
+// low: a chart of exactly this height · bare: without the row of names above it
+function areaChart(el, h, { low = 0, bare = false, table = false, label = '', gap = 5 * 60000, long = false, tall = 0, nameOf = svcName, colorOf = (id) => seriesColor(id === '_other' ? '' : id) } = {}) {
   if (!el) return;
   const when = (ts) => new Date(ts).toLocaleString(getLang(), long ? { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   if (h.length < 2) return set(el, html`<div class="faint">–</div>`);
@@ -387,7 +390,7 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
     return set(el, html`<div class="scroll-x"><table><thead><tr><th>${t('time')}</th>${ids.map((id) => html`<th class="r">${nameOf(id)}</th>`)}<th class="r">${t('total')}</th></tr></thead><tbody>
       ${rows.map((p) => html`<tr><td class="num">${when(p.t)}</td>${ids.map((id) => html`<td class="r num">${gb(p.owners?.[id] || 0)}</td>`)}<td class="r num">${gb(p.used)}</td></tr>`)}</tbody></table></div>`);
   }
-  const W = Math.max(320, el.clientWidth || 800); const H = Math.max(210, tall); const L = 46; const R = 6; const T = 8; const B = 26;
+  const W = Math.max(320, el.clientWidth || 800); const H = low || Math.max(210, tall); const L = 46; const R = 6; const T = 8; const B = 26;
   const total = h[h.length - 1].total || Math.max(...h.map((p) => p.used));
   const t0 = h[0].t; const t1 = h[h.length - 1].t;
   const x = (tt) => L + (W - L - R) * ((tt - t0) / Math.max(1, t1 - t0));
@@ -406,9 +409,9 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
       + `<path d="M${top.join('L')}" fill="none" stroke="${c}" stroke-opacity="${a}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }).join('')).join('');
   const totalLine = runs.map((run) => `<path class="total-line" d="M${run.map((i) => `${x(h[i].t).toFixed(1)},${y(h[i].used).toFixed(1)}`).join('L')}"/>`).join('');
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(total * f)}" y2="${y(total * f)}"/><text class="axis-text" x="${L - 6}" y="${y(total * f) + 5}" text-anchor="end">${(total * f / 1024).toFixed(0)}G</text>`).join('');
+  const ticks = (low ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(total * f)}" y2="${y(total * f)}"/><text class="axis-text" x="${L - 6}" y="${y(total * f) + 5}" text-anchor="end">${(total * f / 1024).toFixed(0)}G</text>`).join('');
   const tl = [t0, (t0 + t1) / 2, t1].map((tt, i) => `<text class="axis-text" x="${x(tt)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${esc(long ? new Date(tt).toLocaleString(getLang(), { month: 'numeric', day: 'numeric', hour: '2-digit' }) : new Date(tt).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' }))}</text>`).join('');
-  set(el, html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span>`)}<span><i class="sw" style="background:var(--text);height:2px"></i>${t('used')}</span></div>
+  set(el, html`${bare ? '' : html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span>`)}<span><i class="sw" style="background:var(--text);height:2px"></i>${t('used')}</span></div>`}
     <div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${ticks}${areas}${totalLine}${tl}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`)}<div class="tip" hidden></div></div>`);
   const svg = el.querySelector('svg'); const tip = el.querySelector('.tip'); const cross = el.querySelector('.cross');
   const move = (ev) => {
@@ -544,38 +547,6 @@ function schedLog() {
   const el = $('#logBox'); if (!el || !S.gpu) return;
   const l = (S.gpu.log || []).slice(0, 30);
   set(el, l.length ? l.map((a) => html`<div class="it small"><span class="faint num" style="width:90px">${new Date(a.at).toLocaleString(getLang(), { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</span><div class="grow">${a.type} <b>${a.id || a.client || ''}</b> ${a.mb ? `${a.mb} MB` : ''} <span class="faint">${a.reason || a.message || ''}</span></div>${a.ok === false ? pill('critical', t('failed')) : ''}</div>`) : html`<div class="faint">${t('none')}</div>`);
-}
-
-// ---------- assistant ----------
-async function chatInit() {
-  try { S.chat = JSON.parse(sessionStorage.getItem('ld-chat') || '[]'); } catch { S.chat = []; }
-  const info = await api('/api/assistant/info');
-  S.ai = info.data;
-  set($('#aiInfo'), S.ai?.available ? `${S.ai.provider} · ${S.ai.model}` : '');
-  renderChat();
-  const form = $('#chatForm'); const input = $('#chatIn');
-  input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const text = input.value.trim(); if (!text) return;
-    input.value = '';
-    S.chat.push({ role: 'user', content: text });
-    S.chat.push({ role: 'assistant', content: t('thinking'), pending: true });
-    renderChat();
-    const r = await api('/api/assistant', { method: 'POST', body: { messages: S.chat.filter((m) => !m.pending).map(({ role, content }) => ({ role, content })) } });
-    S.chat.pop();
-    S.chat.push({ role: 'assistant', content: r.ok && !r.data.error ? (r.data.reply || '') : `✕ ${r.data.error || r.status}`, tools: r.data.steps?.map((s) => s.tool) || [], proposals: r.data.proposals || [] });
-    sessionStorage.setItem('ld-chat', JSON.stringify(S.chat.slice(-40)));
-    renderChat();
-  };
-}
-function renderChat() {
-  const el = $('#chatBox'); if (!el) return;
-  if (!S.ai?.available) return set(el, html`<div class="faint">${t('assistant_off')}</div>`);
-  set(el, S.chat.map((m, i) => html`<div class="msg ${m.role}">${m.tools?.length ? html`<div class="tool">⚙ ${m.tools.join(' · ')}</div>` : ''}${m.content}
-    ${m.proposals?.length ? html`<div class="mt small muted">${t('proposed')}</div><div class="row mt">${m.proposals.map((p, k) => html`<button class="btn sm danger" data-prop="${i}:${k}">${t('run_action')}: ${p.action} ${svcName(p.service)}</button>`)}</div>` : ''}</div>`));
-  el.querySelectorAll('[data-prop]').forEach((b) => { b.onclick = () => { const [i, k] = b.dataset.prop.split(':').map(Number); const p = S.chat[i].proposals[k]; act(p.service, p.action); }; });
-  el.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
 }
 
 // ================= added views & widgets =================
@@ -879,8 +850,9 @@ function settingsView() {
     <div class="row"><span class="grow"></span><button class="btn primary sm">${t('save')}</button></div></form>`);
   $('#fPx').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ proxy: { ollama: { enabled: el.en.checked, port: Number(el.port.value), borrow: el.borrow ? el.borrow.checked : px.borrow, lend: el.lend ? el.lend.checked : px.lend }, llamaswap: { enabled: el.lsEn.checked, port: Number(el.lsPort.value), upstream: el.lsUp.value.trim(), defaultMB: Number(el.lsMb.value) } } }); };
 
-  set($('#setLook'), html`<div class="form"><div data-presets>${presetRow()}</div><div class="row"><button type="button" class="btn primary" id="lookOpen">${icon('palette')} ${t('lk_open')}</button><span class="muted">${t('lk_open_s')}</span></div>
+  set($('#setLook'), html`<div class="form"><div class="row"><h4 class="grow">${t('lang_t')}</h4><div class="seg" id="langSeg">${[['zh-TW', '繁體中文'], ['en', 'English']].map(([k, n]) => html`<button type="button" class="${(getLang() === 'en') === (k === 'en') ? 'on' : ''}" data-lang="${k}">${n}</button>`)}</div></div><div data-presets>${styleRow()}${presetRow()}</div><div class="row"><button type="button" class="btn primary" id="lookOpen">${icon('palette')} ${t('lk_open')}</button><span class="muted">${t('lk_open_s')}</span></div>
     <h4>${t('text_size')}</h4><div class="seg" id="sizeSeg">${Object.keys(SIZES).map((k) => html`<button type="button" class="${k === textSize() ? 'on' : ''}" data-size="${k}">${t(`size_${k}`)}</button>`)}</div><div class="row mt"><a class="btn sm" href="#setup">${t('setup_again')}</a></div></div>`);
+  $('#langSeg').onclick = (e) => { const l = e.target.closest('[data-lang]')?.dataset.lang; if (l) speak(l); }; if ($('#outBtn')) $('#outBtn').onclick = signOut;
   $('#setLook [data-presets]').onclick = lookClick; $('#lookOpen').onclick = openLook;
   $('#sizeSeg').querySelectorAll('[data-size]').forEach((b) => { b.onclick = () => { localStorage.setItem('ld-size', b.dataset.size); applySize(); settingsView(); }; });
 

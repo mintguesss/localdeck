@@ -33,3 +33,6 @@ export function search(list, q, max = 30) {
   const score = (x) => { const n = x.n.toLowerCase(); const all = `${n} ${(x.s || '').toLowerCase()} ${(x.c || '').toLowerCase()} ${(x.w || '').toLowerCase()}`; if (!words.every((w) => all.includes(w))) return -1; return (n === q ? 8 : 0) + (n.startsWith(words[0]) ? 4 : 0) + (words.every((w) => n.includes(w)) ? 2 : 0) + ({ page: 1.5, project: 1, service: 0.8, talk: 0.5 }[x.k] || 0); };
   return list.map((x) => [score(x), x]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0] || a[1].n.length - b[1].n.length).slice(0, max).map(([, x]) => x);
 }
+
+// does this read like a question rather than a name to look for?
+export const asksSomething = (q) => /[?？]\s*$/.test(q) || /(為什麼|怎麼|如何|哪個|哪些|哪一|是誰|誰在|什麼|多少|幫我|可以嗎|有沒有|是不是|嗎$|呢$)/.test(q) || /^\s*(why|how|what|which|who|when|where|can|could|should|is|are|does|do|will)\s+\S/i.test(q);

@@ -45,12 +45,13 @@ LocalDeck watches all of it:
 - **A list for when the limit is used up.** Write down what should change, for each conversation. As soon as your 5-hour limit has room again, it is sent, one after the other. See [conversations](#conversations-and-waiting-work).
 - **AI at a glance.** Which models each project uses and in which file, Claude, GPT, Gemini and Grok models that are outdated or being retired (from the vendors' public lists), provider status, the AI tools and MCP servers on this computer (names only), and a box to ask two local models the same question.
 - **Make it yours.** Colours, light or dark, five backgrounds or your own picture, glass, corners and typeface, with eight ready-made looks. Text stays readable for any colour you pick. A look can be copied as a short code.
+- **Or a second style: a gaming rig.** Your computers stand on a black stage as 3D models, taken apart, and their lights are the numbers: memory sticks and drives light up as far as they are full, the chips on the graphics card glow in the colour of whoever uses them, a service that stopped is pulled out of its cabinet, and all lights turn amber when something needs a look. Click a part and the camera goes up to it, with who uses it, how it went and what you can do about it beside it. Turn them, put them together, or look at the mesh. Five colour sets, a white one included. All words stay ordinary text beside the picture.
 - **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
 - **Phone-friendly.** Liquid-glass UI in lavender or graphite, English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
 - **Plays well with the rest of your homelab.** `/metrics` for Prometheus and Grafana, a JSON endpoint and an embeddable status card for Homepage, Homarr, Uptime Kuma and phone widgets, all behind a separate read-only token. On Windows, a tray icon shows VRAM next to the clock.
-- **Ask it.** A built-in assistant (an AI tool you are signed in to, with no API key; the Claude, Gemini, Grok or any OpenAI-compatible API; or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button.
+- **Ask it.** A built-in assistant (an AI tool you are signed in to, with no API key; the Claude, Gemini, Grok or any OpenAI-compatible API; or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button. It opens at the side of any page (`Ctrl+J`, or type a question into the search box, `Ctrl+K`) and knows what you have open; closed, only an icon is left.
 - **MCP server.** `localdeck mcp` gives Claude Code, Codex, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram` and your to-do lists. The AI page connects a tool with one button, after showing what it adds to which file.
 - **The whole computer, not just the GPU.** Why is it slow right now, what takes up the disk (named in plain words, both drives in seconds), caches that are safe to clean, who uses the memory, what starts with the computer, software updates, open ports, folder backups, sleep and shutdown from your phone, and simple "when this, do that" rules. See [Computer](#computer).
 - **Alerts** to ntfy, Telegram, Discord or any webhook.
@@ -70,6 +71,16 @@ No database and no build step. One dependency, optional (the Anthropic SDK for t
 <details><summary>Services, and on a phone</summary>
 
 ![Services](docs/screenshots/services.jpg)
+
+**The other style, a gaming rig.** This computer taken apart, and all linked computers side by side:
+
+![A computer taken apart, with the numbers next to its lit parts](docs/screenshots/rig.jpg)
+
+![Three linked computers as models, each showing its own state](docs/screenshots/rig-all.jpg)
+
+![The camera has gone up to the graphics card; beside it who uses the memory, the last hour, and buttons](docs/screenshots/rig-part.jpg)
+
+Everything is modelled from a few numbers in `web/rig` and drawn with plain WebGL2, no libraries. It asks for the low-power graphics chip. Once the picture is finished only the lights and fans keep moving; they stop after two minutes without a mouse or key, and in the background. *Moving models* in the look panel turns them off for good. Without WebGL2 the labels stay as a row of numbers. Choose it under the palette button → *Style*.
 
 <img src="docs/screenshots/mobile.jpg" alt="On a phone" width="300">
 
@@ -357,7 +368,7 @@ On a device that is already signed in, open **Settings → Sign in another devic
 The QR code uses the address you are on, or the `tailscale serve` address when you are on localhost.
 
 If the login token is refused on another computer, press **Show** first: password managers go by host name and ignore the port, so they may fill in the password of another service on the same machine.
-Failed sign-ins are listed under **Upkeep → Audit log**, without what was typed.
+Failed sign-ins are listed on the first tab of **Computer**, under *What happened*, without what was typed.
 
 ## repofolio
 

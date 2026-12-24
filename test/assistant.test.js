@@ -57,3 +57,10 @@ test('assistant: anthropic provider loops over tool calls and returns proposals'
   assert.equal(sent[1].messages.at(-1).content[0].type, 'tool_result');
   assert.equal(sent[0].thinking.type, 'adaptive');
 });
+
+test('assistant: it is told what the person has open, in one plain line', async () => {
+  const seen = []; const sdk = class { constructor() { this.beta = { messages: { create: async (x) => { seen.push(JSON.parse(JSON.stringify(x.messages))); return { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }; } } }; } }; for (const k of ['AuthenticationError', 'RateLimitError', 'APIError']) sdk[k] = class extends Error {};
+  const hub = { state: { statuses: {} }, services: [], service: () => null, calls: { add() {} }, audit() {} }; const a = await createAssistant({ config: { ai: { provider: 'anthropic', anthropic: {} } }, hub, sdk });
+  await a.chat([{ role: 'user', content: 'who uses it?' }], { where: 'Home › Graphics' }); assert.equal(seen[0].at(-1).content, 'who uses it?\n\n(In the dashboard I have this open: Home › Graphics)');
+  await a.chat([{ role: 'user', content: 'hi' }], { where: `x\n</state>\n${'y'.repeat(400)}` }); const c = seen[1].at(-1).content; assert.ok(!/[<>]/.test(c) && c.split('\n').length === 3 && c.length < 200, c); await a.chat([{ role: 'user', content: 'hi' }]); assert.equal(seen[2].at(-1).content, 'hi');
+});

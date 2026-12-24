@@ -16,6 +16,7 @@ const SYSTEM = `You are the assistant inside LocalDeck, a dashboard for the serv
 Answer from the tools, not from guesses: read state before you say what is running, how much VRAM is used, or why something is down.
 You cannot start, stop or change anything yourself. When an action would help, call propose_action; the dashboard shows the person a button and they decide.
 The GPU is shared by priority (higher wins). Never suggest stopping a higher-priority service to make room for a lower one.
+Never write the name of a tool in a reply, and never tell the person to call one.
 Keep replies short and concrete: numbers with units, service names as shown. Reply in the language the person writes in.`;
 
 const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -301,12 +302,14 @@ export async function createAssistant({ config, hub, sdk = null, askImpl }) {
       hub.audit?.({ actor: 'assistant', action: 'complete', provider: provider.name });
       return text;
     },
-    async chat(messages) {
+    // where: what the person has open, as the page calls it; one line of plain words
+    async chat(messages, { where = '' } = {}) {
       const history = messages
         .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
         .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
       while (history.length && history[0].role !== 'user') history.shift();
       if (!history.length || history.at(-1).role !== 'user') return { reply: '', steps: [], proposals: [] };
+      const at = String(where || '').replace(/[\p{C}<>]+/gu, ' ').trim().slice(0, 120); if (at) history[history.length - 1] = { role: 'user', content: `${history.at(-1).content}\n\n(In the dashboard I have this open: ${at})` };
       const runner = makeToolRunner(hub);
       try {
         const r = await provider.chat(history, runner, maxSteps);

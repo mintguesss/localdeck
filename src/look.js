@@ -4,14 +4,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const MODES = ['dark', 'light']; export const BACKGROUNDS = ['ribbons', 'glow', 'mesh', 'dots', 'plain', 'image']; export const FONTS = ['system', 'serif', 'kai', 'mono'];
-export const LOOK = { mode: 'dark', accent: '#a996f5', tone: null, colour: 60, background: 'ribbons', dim: 30, blur: 0, motion: true, glass: 50, frost: 36, corners: 20, font: 'system', v: '' };
+export const STYLES = ['glass', 'rig']; export const MODES = ['dark', 'light']; export const BACKGROUNDS = ['ribbons', 'glow', 'mesh', 'dots', 'plain', 'studio', 'image']; export const FONTS = ['system', 'serif', 'kai', 'mono'];
+export const LOOK = { style: 'glass', mode: 'dark', accent: '#a996f5', tone: null, colour: 60, background: 'ribbons', dim: 30, blur: 0, motion: true, glass: 50, frost: 36, corners: 20, font: 'system', v: '' };
 const RANGE = { colour: [0, 100], dim: [0, 80], blur: [0, 40], glass: [10, 95], frost: [0, 60], corners: [4, 32] };
 const hex = (v) => (/^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
 
 export function cleanLook(x) {
   if (!x || typeof x !== 'object') return null; const o = { ...LOOK };
-  if (MODES.includes(x.mode)) o.mode = x.mode; if (BACKGROUNDS.includes(x.background)) o.background = x.background; if (FONTS.includes(x.font)) o.font = x.font; if (hex(x.accent)) o.accent = hex(x.accent); o.tone = hex(x.tone); if (typeof x.motion === 'boolean') o.motion = x.motion; if (/^[a-z0-9]{1,16}$/.test(x.v || '')) o.v = x.v; // which picture
+  if (STYLES.includes(x.style)) o.style = x.style; if (MODES.includes(x.mode)) o.mode = x.mode; if (BACKGROUNDS.includes(x.background)) o.background = x.background; if (FONTS.includes(x.font)) o.font = x.font; if (hex(x.accent)) o.accent = hex(x.accent); o.tone = hex(x.tone); if (typeof x.motion === 'boolean') o.motion = x.motion; if (/^[a-z0-9]{1,16}$/.test(x.v || '')) o.v = x.v; // which picture
   for (const [k, [a, b]] of Object.entries(RANGE)) if (Number.isFinite(Number(x[k])) && x[k] !== null && x[k] !== '') o[k] = Math.round(Math.min(b, Math.max(a, Number(x[k]))));
   return o;
 }

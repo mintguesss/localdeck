@@ -78,7 +78,7 @@ export function nowBox() {
 }
 export function pulse() { if (S.view !== 'overview' || !S.pulse) return; setRing('cpu', S.pulse.cpuPct); if (S.st?.gpu) setRing('gpu', S.pulse.gpuPct); const v = $('#memNow'); if (v && S.pulse.usedMB) set(v, big(S.pulse.usedMB / 1024)); }
 
-const FOLDER = { users: 'dn_users', programdata: 'dn_programdata', 'program files': 'dn_programs', 'program files (x86)': 'dn_programs86', 'hiberfil.sys': 'dn_hiber', 'pagefile.sys': 'dn_page', '$recycle.bin': 'dn_bin', windows: 'dn_windows' };
+export const FOLDER = { users: 'dn_users', programdata: 'dn_programdata', 'program files': 'dn_programs', 'program files (x86)': 'dn_programs86', 'hiberfil.sys': 'dn_hiber', 'pagefile.sys': 'dn_page', '$recycle.bin': 'dn_bin', windows: 'dn_windows' };
 function usesBox() {
   const el = $('#usesBox'); const st = S.st; if (!el) return; const m = st.mem; const out = [];
   if (m) {

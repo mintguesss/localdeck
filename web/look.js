@@ -3,11 +3,15 @@
 // space where equal steps look equal, so text stays readable for any choice.
 import { ROOT } from './base.js';
 
-export const LOOK = { mode: 'dark', accent: '#a996f5', tone: null, colour: 60, background: 'ribbons', dim: 30, blur: 0, motion: true, glass: 50, frost: 36, corners: 20, font: 'system', v: '' };
+export const LOOK = { style: 'glass', mode: 'dark', accent: '#a996f5', tone: null, colour: 60, background: 'ribbons', dim: 30, blur: 0, motion: true, glass: 50, frost: 36, corners: 20, font: 'system', v: '' };
 export const PRESETS = {
   violet: {}, graphite: { accent: '#b9b2d8', tone: '#6f7480', colour: 14, background: 'glow', dim: 10 }, sea: { accent: '#5fc9c4', colour: 55, background: 'ribbons' }, rose: { accent: '#f29bb5', colour: 52, background: 'glow', dim: 15 },
   forest: { accent: '#8ccf8f', tone: '#5f8f6f', colour: 45, background: 'mesh', dim: 25 }, amber: { accent: '#f0b45e', tone: '#8a6a4a', colour: 40, background: 'glow', dim: 20 }, day: { mode: 'light', accent: '#7b66d9', colour: 60, background: 'ribbons', dim: 20, glass: 60 }, paper: { mode: 'light', accent: '#b0673a', tone: '#c9a27a', colour: 45, background: 'dots', dim: 0, glass: 75, frost: 10, font: 'serif' },
 };
+// The other style: a gaming rig on a black stage, with looks of its own; every setting works in both.
+export const RIG = { style: 'rig', mode: 'dark', accent: '#a98bff', tone: '#8d80b8', colour: 40, background: 'studio', dim: 0, blur: 0, motion: true, glass: 92, frost: 0, corners: 10, font: 'system' };
+export const RIG_PRESETS = { neon: RIG, lava: { ...RIG, accent: '#ff8a5c', tone: '#a8857a', colour: 30 }, aurora: { ...RIG, accent: '#4fdcae', tone: '#7a9a92', colour: 30 }, sakura: { ...RIG, accent: '#ff8fc7', tone: '#a8809a', colour: 34 }, white: { ...RIG, mode: 'light', accent: '#8f79e0', tone: '#8d84a8', colour: 34 } };
+export const presetsOf = (look) => (look.style === 'rig' ? RIG_PRESETS : PRESETS);
 const FONT = { system: '"Inter", "Segoe UI Variable", "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif', serif: 'Georgia, "Noto Serif TC", "Source Han Serif TC", "Songti TC", PMingLiU, serif', kai: '"Segoe UI", "DFKai-SB", "BiauKai", "Kaiti TC", "KaiTi", serif', mono: '"Cascadia Code", "SF Mono", Consolas, "Noto Sans Mono CJK TC", "Microsoft JhengHei", monospace' };
 
 // ---------- colour: sRGB <-> OKLCH ----------
@@ -27,10 +31,11 @@ function readable(L, C, h, on, want, dir) { for (let l = L; l >= 0 && l <= 1; l 
 
 export function palette(look) {
   const o = { ...LOOK, ...look }; const light = o.mode === 'light'; const [, aC, aH] = toLch(o.accent); const [, tC, tH] = toLch(o.tone || o.accent); const k = o.colour / 60 * Math.min(1, tC / 0.1); const T = (L, C) => hex(L, C * k, tH); const C1 = Math.min(0.17, aC * 1.05);
-  const page = light ? T(0.925, 0.03) : T(0.235, 0.052); const surface = light ? T(0.985, 0.012) : T(0.33, 0.062); const ink = light ? T(0.25, 0.05) : '#ffffff'; const strong = readable(0.57, C1, aH, '#ffffff', 4.5, -1); const [, , sH] = toLch(strong);
+  const deep = o.style === 'rig' && !light; const page = light ? T(0.925, 0.03) : deep ? T(0.15, 0.024) : T(0.235, 0.052); const surface = light ? T(0.985, 0.012) : deep ? T(0.215, 0.032) : T(0.33, 0.062); const ink = light ? T(0.25, 0.05) : '#ffffff'; const strong = readable(0.57, C1, aH, '#ffffff', 4.5, -1); const [, , sH] = toLch(strong);
   return {
     light, page, surface, bg: light ? T(0.95, 0.025) : T(0.275, 0.05), ink, text: light ? T(0.24, 0.045) : T(0.97, 0.01), text2: readable(light ? 0.4 : 0.88, 0.03 * k, tH, surface, 7, light ? -1 : 1), text3: readable(light ? 0.5 : 0.79, 0.045 * k, tH, surface, 4.6, light ? -1 : 1),
-    accent: readable(light ? 0.5 : 0.87, light ? C1 : Math.min(0.07, aC), aH, surface, 4.6, light ? -1 : 1), strong, strong2: hex(toLch(strong)[0] - 0.05, C1, sH), series: hex(light ? 0.6 : 0.7, Math.max(aC, 0.02), aH), tint: light ? T(0.45, 0.09) : hex(0.87, Math.min(0.07, aC), aH), pop: light ? T(0.985, 0.01) : T(0.29, 0.056), hue: tH, k, aH, aC,
+    accent: readable(light ? 0.5 : 0.87, light ? C1 : Math.min(0.07, aC), aH, surface, 4.6, light ? -1 : 1), strong, strong2: hex(toLch(strong)[0] - 0.05, C1, sH), series: hex(light ? 0.6 : 0.7, Math.max(aC, 0.02), aH), tint: light ? T(0.45, 0.09) : hex(0.87, Math.min(0.07, aC), aH), pop: light ? T(0.985, 0.01) : deep ? T(0.2, 0.03) : T(0.29, 0.056), hue: tH, k, aH, aC,
+    rgb: [[0.7, 0.21, 0], [0.72, 0.22, 60], [0.82, 0.15, -95]].map(([L, C, d]) => { const h = (aH + d + 720) % 360; const gold = h > 75 && h < 128; return hex((gold ? 0.85 : L) - (light ? 0.12 : 0), C - (light ? 0.04 : 0), gold ? 82 : h); }), // three colours for LEDs: its own and two that go with it
   };
 }
 
@@ -43,6 +48,7 @@ async function wallpaper(o, p) {
   const a = (c, x) => { const [r, g, b] = rgb(c); return `rgba(${r},${g},${b},${x})`; }; const s = p.light ? 0.55 : 0.75;
   if (o.background === 'image') return `url("${stored() ? '' : ROOT}/api/look/image?v=${encodeURIComponent(o.v || '')}") center / cover no-repeat, ${p.page}`;
   if (o.background === 'plain') return p.page;
+  if (o.background === 'studio') return p.light ? `radial-gradient(64rem 22rem at 50% 24rem, ${hex(0.972, 0.008 * p.k, p.hue)} 0%, ${p.page} 100%)` : `radial-gradient(46rem 26rem at 10% 20rem, ${a(p.rgb[1], 0.09)}, transparent 70%), radial-gradient(46rem 26rem at 90% 18rem, ${a(p.rgb[2], 0.07)}, transparent 70%), ${p.page}`;
   if (o.background === 'dots') return `radial-gradient(circle at 1px 1px, ${a(p.ink === '#ffffff' ? p.tint : p.ink, p.light ? 0.2 : 0.16)} 1.4px, transparent 1.6px) 0 0 / 26px 26px, ${p.page}`;
   if (o.background === 'glow') return `radial-gradient(75% 65% at 78% 8%, ${a(p.series, 0.42 * s)} 0%, transparent 62%), radial-gradient(70% 60% at 8% 95%, ${a(p.strong, 0.45 * s)} 0%, transparent 60%), ${p.page}`;
   if (o.background === 'mesh') { const m = (d, x) => a(hex(p.light ? 0.8 : 0.5, 0.11 * Math.max(0.35, p.k), (p.hue + d + 360) % 360), x * s); return `radial-gradient(55% 60% at 12% 18%, ${m(-38, 0.9)}, transparent 70%), radial-gradient(60% 55% at 88% 12%, ${m(24, 0.85)}, transparent 70%), radial-gradient(65% 60% at 75% 92%, ${m(58, 0.75)}, transparent 70%), radial-gradient(55% 60% at 18% 92%, ${m(0, 0.9)}, transparent 70%), ${p.page}`; }
@@ -50,17 +56,18 @@ async function wallpaper(o, p) {
 }
 
 // ---------- put it on the page ----------
-const VARS = ['--bg', '--surface', '--page', '--glass-tint', '--tint-rgb', '--ink', '--shade', '--text', '--text-2', '--text-3', '--accent', '--accent-strong', '--accent-grad', '--accent-edge', '--accent-soft', '--heading', '--pop', '--s7', '--blur', '--r', '--k-r', '--dim', '--veil', '--bg-blur', '--wallpaper', '--edge', '--edge-hi', '--hair', '--s-other', '--note', '--font'];
+const VARS = ['--bg', '--surface', '--page', '--glass-tint', '--tint-rgb', '--ink', '--shade', '--text', '--text-2', '--text-3', '--accent', '--accent-strong', '--accent-grad', '--accent-edge', '--accent-soft', '--heading', '--pop', '--s7', '--blur', '--r', '--k-r', '--dim', '--veil', '--bg-blur', '--wallpaper', '--edge', '--edge-hi', '--hair', '--s-other', '--note', '--font', '--cl-fill', '--rgb1', '--rgb2', '--rgb3'];
 let turn = 0;
 export async function applyLook(look, root = document.documentElement) {
   const mine = ++turn; const o = { ...LOOK, ...(look || {}) }; const s = root.style; const same = Object.keys(LOOK).every((k) => o[k] === LOOK[k]);
-  if (same) { for (const v of VARS) s.removeProperty(v); root.dataset.mode = 'dark'; root.dataset.motion = 'on'; meta('#241f3a'); return; }
+  root.dataset.style = o.style === 'rig' ? 'rig' : 'glass'; const told = () => root.dispatchEvent(new CustomEvent('ld-look'));
+  if (same) { for (const v of VARS) s.removeProperty(v); root.dataset.mode = 'dark'; root.dataset.motion = 'on'; meta('#241f3a'); return told(); }
   const p = palette(o); const n = (c) => rgb(c).join(','); const set = (k, v) => s.setProperty(k, v); const g = o.glass / 100;
   root.dataset.mode = o.mode; root.dataset.motion = o.motion ? 'on' : 'off'; meta(p.page);
   set('--bg', p.bg); set('--surface', p.surface); set('--page', p.page); set('--ink', n(p.ink)); set('--shade', p.light ? n(hex(0.5, 0.06 * p.k, p.hue)) : '0,0,0'); set('--glass-tint', `rgba(${n(p.light ? '#ffffff' : hex(0.3, 0.062 * p.k, p.hue))},${g})`); set('--tint-rgb', n(p.tint));
   set('--text', p.text); set('--text-2', p.text2); set('--text-3', p.text3); set('--heading', p.text); set('--accent', p.accent); set('--accent-strong', p.strong); set('--accent-grad', `linear-gradient(135deg, ${p.strong}, ${p.strong2})`); set('--accent-edge', `rgba(${n(p.accent)},.45)`); set('--accent-soft', `rgba(${n(p.accent)},.1)`); set('--s7', p.series); set('--pop', p.pop); set('--s-other', p.light ? hex(0.66, 0.02 * p.k, p.hue) : hex(0.62, 0.035 * p.k, p.hue)); set('--note', p.light ? '#8a5a00' : '#fde68a');
   set('--edge', `rgba(${n(p.ink)},${p.light ? 0.12 : 0.1})`); set('--edge-hi', `rgba(${n(p.ink)},.24)`); set('--hair', `rgba(${n(p.ink)},${p.light ? 0.1 : 0.07})`);
-  set('--blur', o.frost ? `blur(${o.frost}px) saturate(125%) brightness(${p.light ? 1.04 : 0.88})` : 'none'); set('--r', `${o.corners}px`); set('--k-r', String(o.corners / 20)); set('--veil', n(p.page)); set('--dim', String(o.dim / 100)); set('--bg-blur', `${o.blur}px`); set('--font', FONT[o.font] || FONT.system);
+  set('--blur', o.frost ? `blur(${o.frost}px) saturate(125%) brightness(${p.light ? 1.04 : 0.88})` : 'none'); set('--r', `${o.corners}px`); set('--k-r', String(o.corners / 20)); set('--veil', n(p.page)); set('--dim', String(o.dim / 100)); set('--bg-blur', `${o.blur}px`); set('--font', FONT[o.font] || FONT.system); set('--cl-fill', p.light ? p.strong : p.series); p.rgb.forEach((c, i) => set(`--rgb${i + 1}`, c)); told();
   const w = await wallpaper(o, p); if (mine === turn) set('--wallpaper', w);
 }
 function meta(c) { document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c); }

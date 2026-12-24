@@ -9,6 +9,7 @@ import { paint } from './projects.js';
 import { alertText } from './signin.js';
 import { needsOf, sameProjects } from './compare.js';
 import { goTo } from './machines.js';
+import { rig, sceneUpdate } from './scene.js';
 import { ACROSS, acrossClick, carryCell, handBtn, waitBind, waitList } from './across.js';
 
 const W = { rows: null, open: [], log: [], up: {}, busy: '', t: null };
@@ -18,22 +19,24 @@ export const post = async (base, path, body) => { if (S.demo && (base || path ==
 export const rowsNow = () => W.rows || [];
 const sep = () => (getLang() === 'en' ? ', ' : '、');
 
+// the rig style has room for the waiting list in a column of its own
+const desk = () => { const wait = html`<div id="alWait"></div><form id="alWrite" class="al-w"></form>`; const talk = html`<section class="glass card calm"><h2>${t('al_talk')}</h2><div class="load" id="alTalk"></div></section>`; return rig() ? html`<div class="grid rg-3"><section class="glass card calm"><h2>${t('al_need')}</h2><div class="load" id="alNeed"></div></section>${talk}<section class="glass card calm"><h2>${t('wt_t')}</h2>${wait}</section></div>` : html`<div class="grid talk"><section class="glass card calm"><h2>${t('al_need')}</h2><div class="load" id="alNeed"></div><h3 class="cv-h">${t('wt_t')}</h3>${wait}</section>${talk}</div>`; };
 export const allSkeleton = () => html`<div class="stack"><section class="glass card slim load" id="alLead"></section><div class="grid al-c" id="alCards"></div>
-  <div class="grid talk"><section class="glass card calm"><h2>${t('al_need')}</h2><div class="load" id="alNeed"></div><h3 class="cv-h">${t('wt_t')}</h3><div id="alWait"></div><form id="alWrite" class="al-w"></form></section><section class="glass card calm"><h2>${t('al_talk')}</h2><div class="load" id="alTalk"></div></section></div>
+  ${desk()}
   <section class="glass card calm" id="alSameC"><h2>${t('al_same')}</h2><p class="muted small">${t('al_same_s')}</p><div class="load" id="alSame"></div></section><section class="glass card calm" id="alLog" hidden></section>
   <section class="glass card calm"><details class="fold" id="alSetup"><summary><span class="fold-t">${t('su_t')}</span><span class="fold-n">${t('su_s')}</span></summary><div class="fold-b form" id="alSetupB"><p class="muted"><span class="spin"></span></p></div></details></section></div>`;
 export function allBind() {
   clearTimeout(W.t); $('#view').onclick = click; load().then(() => { if ($('#alWrite')) waitBind(); });
 }
 export async function load(once = false, fresh = false) {
-  const r = await api(`/api/all${fresh ? '?fresh=1' : ''}`).catch(() => null); if (r?.ok) { W.rows = r.data.rows; W.open = r.data.open; W.log = r.data.log; allView(); } if (once) return; clearTimeout(W.t); W.t = setTimeout(() => { if (S.view === 'all' && !document.hidden) load(); else if (S.view === 'all') W.t = setTimeout(load, 10000); }, 10000);
+  const r = await api(`/api/all${fresh ? '?fresh=1' : ''}`).catch(() => null); if (r?.ok) { W.rows = r.data.rows; W.open = r.data.open; W.log = r.data.log; allView(); sceneUpdate(); } if (once) return; clearTimeout(W.t); W.t = setTimeout(() => { if (S.view === 'all' && !document.hidden) load(); else if (S.view === 'all') W.t = setTimeout(load, 10000); }, 10000);
 }
 
 export function allView() {
   if (!W.rows || !$('#alLead')) return; const rows = W.rows; const nd = needsOf(rows); const off = rows.filter((r) => !r.ok && r.code !== 'old'); const old = rows.filter((r) => r.code === 'old'); const names = (l) => l.map((r) => r.name).join(sep()); const bad = nd.some((x) => x.rank < 3 && x.kind !== 'ai');
   const kind = bad ? 'critical' : nd.length || off.length || old.length ? 'warning' : 'good';
   paint($('#alLead'), html`<div class="status ${kind}"><span class="status-i" aria-hidden="true">${kind === 'good' ? '✓' : '!'}</span><b>${nd.length ? t('al_n', { n: nd.length }) : off.length ? t('al_off', { x: names(off) }) : old.length ? t('al_oldv', { x: names(old) }) : t('al_ok')}</b><span class="muted">${nd.length && off.length ? t('al_off', { x: names(off) }) : t('al_on', { n: rows.length - off.length })}</span></div>`);
-  paint($('#alCards'), rows.map(card)); paint($('#alNeed'), nd.length ? nd.slice(0, 14).map(needRow) : html`<p class="okline">${icon('check')}${t('al_need_none')}</p>`); talks(rows); waitList(rows); same(rows); outages(); todo(rows);
+  paint($('#alCards'), rows.map(rig() ? plate : card)); paint($('#alNeed'), nd.length ? nd.slice(0, 14).map(needRow) : html`<p class="okline">${icon('check')}${t('al_need_none')}</p>`); talks(rows); waitList(rows); same(rows); outages(); todo(rows);
 }
 
 // ---------- one card per computer ----------
@@ -45,6 +48,17 @@ function card(r) {
     ${known ? html`<div class="al-ms">${g ? bar(t('vram'), g.usedMB / g.totalMB * 100, `${gb(g.usedMB)} / ${gb(g.totalMB)}`, g.usedMB / g.totalMB > 0.92) : ''}${m ? bar(t('ram'), (1 - m.freeMB / m.totalMB) * 100, `${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}`, m.freeMB / m.totalMB < 0.1) : ''}${r.cpuPct != null ? bar('CPU', r.cpuPct, `${r.cpuPct}%`) : ''}</div>
       <div class="use-l">${(r.disks || []).map((d) => html`<span>${t('disk')} ${d.name} <b class="num">${Math.round(d.freeGB)} GB</b> ${t('free')}</span>`)}${r.services?.total ? html`<span>${t('services')} <b class="num">${r.services.up}/${r.services.total}</b></span>` : ''}${talk ? html`<span>${t('al_talks', { n: talk })}</span>` : ''}</div>` : ''}
     <div class="row al-v"><span class="faint small">LocalDeck ${r.version || '–'}</span><span class="grow"></span>${upd(r, u)}</div></section>`;
+}
+
+// the same as a plate of gauges, for the rig style: what its model does not show already
+const cells = (n, on, bad = 0) => html`<div class="rg-dots" aria-hidden="true">${Array.from({ length: Math.min(n, 24) }, (_, i) => html`<i class="${i < on ? 'on' : i < on + bad ? 'no' : ''}"></i>`)}</div>`;
+function plate(r) {
+  const known = Boolean(r.version); const u = W.up[r.name]; const s = r.services; const ai = r.ai || []; const wait = ai.filter((x) => x.state === 'waiting').length; const busy = ai.filter((x) => x.state === 'busy').length; const p = known ? null : (S.st?.peers || []).find((x) => x.name === r.name && x.ok); const sv = s || p?.services; const kind = r.ok ? (r.alerts?.length || s?.down.length ? 'warning' : 'good') : r.code === 'old' ? 'warning' : 'critical'; const m = r.mem;
+  return html`<section class="glass card al-k rg-pc ${kind} ${r.ok ? '' : 'off'}"><header class="row"><i class="hm-d ${kind}"></i><b class="mc-n">${r.name}</b><span class="faint small">${r.here ? t('al_here') : ''}</span><span class="grow"></span>${r.here ? '' : html`<button class="btn sm" data-go="${r.name}">${t('sw_go')}</button>`}</header>
+    ${r.ok ? '' : html`<p class="small muted">${t(`peer_${r.code}`, { x: '' })}${r.at ? html` ${t('al_old', { x: ago(r.at) })}` : ''}</p>`}
+    <div class="rg-g">${m ? html`<div class="rg-c rg-n"><span>${t('ram')} ${t('free')}</span><b class="num">${gb(m.freeMB)}</b></div>` : ''}${(r.disks || []).map((d) => { const v = d.usedGB / (d.usedGB + d.freeGB || 1); return html`<div class="rg-c ${v > 0.96 ? 'bad' : v > 0.9 ? 'warn' : ''}"><span>${t('disk')} ${d.name}</span><b class="num">${Math.round(d.freeGB)}<small>GB ${t('free')}</small></b><div class="rg-m" role="img" aria-label="${Math.round(v * 100)}%"><i style="width:${(v * 100).toFixed(1)}%"></i></div></div>`; })}
+      ${sv?.total ? html`<div class="rg-c"><span>${t('services')}</span><b class="num">${sv.up}<small>/ ${sv.total}</small></b>${cells(sv.total, sv.up, sv.total - sv.up)}</div>` : ''}${ai.length ? html`<div class="rg-c"><span>${t('cl_talks')}</span><b class="num">${ai.length}<small>${wait ? t('rg_wait', { n: wait }) : busy ? t('rg_busy', { n: busy }) : t('rg_idle')}</small></b><div class="rg-dots" aria-hidden="true">${ai.slice(0, 24).map((x) => html`<i class="${x.state === 'waiting' ? 'ask' : x.state === 'busy' ? 'on' : ''}"></i>`)}</div></div>` : ''}</div>
+    <footer class="row al-v"><span class="faint small">LocalDeck ${r.version || '–'}</span><span class="grow"></span>${upd(r, u)}</footer></section>`;
 }
 
 // ---------- keeping them up to date ----------

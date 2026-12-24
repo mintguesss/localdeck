@@ -20,7 +20,7 @@ export function brief(hub) {
     v: 1, version: VERSION, name: hub.links?.name() || st.host || '', platform: st.platform || '', at: st.at || null, battery: hub.battery ?? null,
     gpu: g ? { name: g.name, usedMB: g.usedMB, totalMB: g.totalMB, utilPct: g.utilPct ?? null } : null, cpuPct: st.cpuPct ?? null, mem: st.mem || null, disks: st.disks || [], mode: st.mode?.name || null,
     alerts: (st.alerts || []).map(({ key, level, title, body, tk, bk, v, since }) => ({ key, level, title, body, tk, bk, v, since })),
-    services: { up: must.filter(isUp).length, total: must.length, down: must.filter((s) => !isUp(s)).map((s) => ({ id: s.id, name: s.name || s.id })) },
+    services: st.at ? { up: must.filter(isUp).length, total: must.length, down: must.filter((s) => !isUp(s)).map((s) => ({ id: s.id, name: s.name || s.id })) } : { up: 0, total: 0, down: [] }, // not measured yet is not "stopped"
     ai: (hub.aiSessionList?.() || []).filter((s) => !s.job).map(({ key, ai, title, state, needs, where, since, project, folder, own }) => ({ key, ai, title, state, needs, where, since, project, folder, own })),
     tools: (hub.toolbox?.list || []).filter((x) => hub.toolbox.usable(x.id)).map((x) => x.id), quota: hub.aiQuota?.all?.() || {}, outbox: hub.outbox?.list?.() || [], todos,
     projects: (hub.projects || []).filter((p) => p.git?.isRepo).map((p) => ({ id: p.id, name: p.name, key: repoKey(p.git.remote), branch: p.git.branch || '', head: p.git.head || '', upstream: Boolean(p.git.upstream), ahead: p.git.ahead || 0, behind: p.git.behind || 0, dirty: (p.git.changed || 0) + (p.git.untracked || 0), work: p.git.work || null, lastCommitAt: p.git.lastCommitAt || null, lastCommitSubject: p.git.lastCommitSubject || '' })),
