@@ -15,6 +15,8 @@ import { run } from './util/exec.js';
 
 const QUIET = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_OPTIONAL_LOCKS: '0', GIT_LFS_SKIP_SMUDGE: '1' };
 const git = (dir, args, env = {}) => run('git', ['-C', dir, ...args], { timeout: 60000, env: { ...QUIET, ...env } });
+// a path that leaves the project or reaches into .git; the same answer on every system, in every way Windows can spell it
+export const outside = (rel) => /^([a-z]:|[\\/])/i.test(rel) || rel.split(/[\\/]/).some((x) => /^(\.\.[ .]*|\.git[ .]*(:.*)?|git~\d+)$/i.test(x));
 const bytesOf = (dir, args) => new Promise((ok) => { execFile('git', ['-C', dir, ...args], { encoding: 'buffer', maxBuffer: 64 * 1048576, windowsHide: true, env: { ...process.env, ...QUIET } }, (e, out) => ok(e ? null : out)); });
 const list = (r) => (r.ok ? r.stdout.split('\0').filter(Boolean) : []); const no = (code, message = code) => ({ ok: false, code, message });
 export const MAX_ONE = 5 * 1048576; export const MAX_ALL = 12 * 1048576; const MAX_FILES = 400; const KEEP = 20;
@@ -71,7 +73,7 @@ export class Carried {
     const id = crypto.randomBytes(6).toString('hex'); const keep = this.place(id); const files = []; await fsp.mkdir(keep, { recursive: true });
     try {
       for (const f of p.files) {
-        const rel = String(f.path || ''); if (!rel || path.isAbsolute(rel) || rel.split(/[\\/]/).some((x) => x === '..' || x.toLowerCase() === '.git') || isSecret(rel)) { await this.wipe(id); return no('bad'); }
+        const rel = String(f.path || ''); if (!rel || outside(rel) || isSecret(rel)) { await this.wipe(id); return no('bad'); }
         const [b, a] = [f.before, f.after].map((x) => (typeof x === 'string' ? Buffer.from(x, 'base64') : null)); if (!a && !b) continue; let cur = null; try { cur = await fsp.readFile(path.join(c.top, rel)); } catch { /* not here */ } const like = cur || b || a; const i = files.length;
         if (b) await fsp.writeFile(path.join(keep, `${i}.before`), dress(b, like)); if (a) await fsp.writeFile(path.join(keep, `${i}.after`), dress(a, like)); files.push({ path: rel, kind: !b ? 'new' : !a ? 'deleted' : 'changed' });
       }
