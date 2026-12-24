@@ -42,7 +42,7 @@ test('i18n: keys built at run time exist too', () => {
   for (const c of ['added', 'removed', 'changed']) need.push(`chg_${c}`);
   for (const p of ['high', 'mid', 'low']) need.push(`prio_${p}`);
   for (const c of ['rejected', 'silent', 'http', 'other', 'ended', 'both', 'half', 'full', 'read']) need.push(`peer_${c}`);
-  for (const c of ['silent', 'old', 'self', 'bad', 'bad_url', 'no_url', 'need_code', 'demo', 'gone', 'done_both', 'done_half']) need.push(`link_${c}`); need.push('hs_link', 'hs_unlink', 'pair_wrong', 'login_locked');
+  for (const c of ['silent', 'old', 'self', 'bad', 'bad_url', 'no_url', 'need_code', 'demo', 'gone', 'first', 'done_both', 'done_half']) need.push(`link_${c}`); need.push('hs_link', 'hs_unlink', 'pair_wrong', 'login_locked');
   assert.deepEqual(need.filter((k) => !(k in en)), []);
 });
 

@@ -1,7 +1,8 @@
 // Two LocalDecks that trust each other. Linking takes one pairing code (or the
 // login token, when it is already known here). After that each one holds a key
 // of its own for the other. The key opens two things there: the status, and a
-// one-time ticket that signs in a browser that switches over. So whoever has
+// one-time ticket that signs in. The other computer uses that to show this one
+// in a browser that switches over (see server/via.js). So whoever has
 // one computer can work on both. Login tokens are never exchanged, only a hash
 // of the key is kept on the side that accepts it, and removing a computer from
 // the list ends the key.
@@ -42,7 +43,7 @@ export function nameFor(host, url, taken) {
   return `${label}-${crypto.randomBytes(2).toString('hex')}`;
 }
 
-async function ask(url, path, { key, body, ms = 8000, fetchImpl = fetch } = {}) {
+export async function ask(url, path, { key, body, ms = 8000, fetchImpl = fetch } = {}) {
   let r;
   try { r = await fetchImpl(url + path, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', 'x-localdeck': '1', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(ms) }); } catch { return { code: 'link_silent' }; }
   const data = await r.json().catch(() => null);
@@ -90,14 +91,5 @@ export class Links {
     this.heard.delete(entry.name); this.put(entry, old); this.audit({ actor: 'link', action: 'link', ok: true, what: entry.name, message: from });
     setTimeout(() => this.poll().catch(() => {}), 1200).unref(); // by then the other one has saved its side
     return { ok: true, name: this.name(), key: mine };
-  }
-
-  // Where a browser that switches to this computer should go.
-  async go({ name, page }) {
-    const p = this.list.find((x) => x.name === name); if (!p) return { code: 'link_gone' };
-    const base = cleanUrl(p.url); const at = /^[a-z]{2,12}$/.test(page || '') ? page : ''; const plain = `${base}/${at ? `#${at}` : ''}`; const token = this.tokenOf(p);
-    const r = token ? await ask(base, '/api/peers/ticket', { key: token, ms: 5000, fetchImpl: this.fetchImpl }) : {};
-    if (r.code === 'link_silent') return { code: 'peer_silent' };
-    return /^[\w-]{10,64}$/.test(r.data?.ticket || '') ? { ok: true, url: `${base}/#pair=${r.data.ticket}${at ? `/${at}` : ''}`, signedIn: true } : { ok: true, url: plain, signedIn: false };
   }
 }

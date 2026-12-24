@@ -1,6 +1,8 @@
 // The owner's own look: one main colour, light or dark, a background and how
 // glassy the cards are. Everything else is worked out from that, in a colour
 // space where equal steps look equal, so text stays readable for any choice.
+import { ROOT } from './base.js';
+
 export const LOOK = { mode: 'dark', accent: '#a996f5', tone: null, colour: 60, background: 'ribbons', dim: 30, blur: 0, motion: true, glass: 50, frost: 36, corners: 20, font: 'system', v: '' };
 export const PRESETS = {
   violet: {}, graphite: { accent: '#b9b2d8', tone: '#6f7480', colour: 14, background: 'glow', dim: 10 }, sea: { accent: '#5fc9c4', colour: 55, background: 'ribbons' }, rose: { accent: '#f29bb5', colour: 52, background: 'glow', dim: 15 },
@@ -39,7 +41,7 @@ function recolour(svg, p) {
 }
 async function wallpaper(o, p) {
   const a = (c, x) => { const [r, g, b] = rgb(c); return `rgba(${r},${g},${b},${x})`; }; const s = p.light ? 0.55 : 0.75;
-  if (o.background === 'image') return `url("/api/look/image?v=${encodeURIComponent(o.v || '')}") center / cover no-repeat, ${p.page}`;
+  if (o.background === 'image') return `url("${stored() ? '' : ROOT}/api/look/image?v=${encodeURIComponent(o.v || '')}") center / cover no-repeat, ${p.page}`;
   if (o.background === 'plain') return p.page;
   if (o.background === 'dots') return `radial-gradient(circle at 1px 1px, ${a(p.ink === '#ffffff' ? p.tint : p.ink, p.light ? 0.2 : 0.16)} 1.4px, transparent 1.6px) 0 0 / 26px 26px, ${p.page}`;
   if (o.background === 'glow') return `radial-gradient(75% 65% at 78% 8%, ${a(p.series, 0.42 * s)} 0%, transparent 62%), radial-gradient(70% 60% at 8% 95%, ${a(p.strong, 0.45 * s)} 0%, transparent 60%), ${p.page}`;

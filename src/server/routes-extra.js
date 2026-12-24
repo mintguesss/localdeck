@@ -139,7 +139,9 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     const r = await hub.links.link({ name: b.name ? String(b.name) : '', url: b.url, code: b.code ? String(b.code).slice(0, 40) : '', mine, actor });
     return send(res, r.ok ? 200 : 409, r.ok ? r : { error: r.code, code: r.code }), true;
   }
-  if (p === '/api/peers/go' && req.method === 'POST') { const b = await body(req); const r = config.demo ? { code: 'link_demo' } : await hub.links.go({ name: String(b.name || ''), page: String(b.page || '') }); return send(res, r.ok ? 200 : 409, r.ok ? r : { error: r.code, code: r.code }), true; }
+  if (p === '/api/peers/go' && config.demo) return send(res, 409, { error: 'not in demo mode', code: 'link_demo' }), true;
+  // for the switcher: this computer and the ones it knows
+  if (p === '/api/peers/here') { const serve = hub.state.tailscale?.serve || []; return send(res, 200, { name: config.ui?.name || hub.state.host || '', url: reachableUrl({ serve, port: config.server.port }) || reachableUrl({ host: req.headers.host, secure: req.headers['x-forwarded-proto'] === 'https', port: config.server.port }), peers: hub.peerList ? hub.peerList() : [] }), true; }
   if (p === '/api/peers/remove' && req.method === 'POST') { const b = await body(req); const left = (config.peers || []).filter((x) => x.name !== b.name); if (left.length === (config.peers || []).length) return send(res, 404, { error: 'unknown computer' }), true; saveConfig(config, { peers: left }); delete hub.peers[b.name]; hub.audit({ actor, action: 'unlink', ok: true, what: String(b.name).slice(0, 40) }); return send(res, 200, { ok: true }), true; }
 
   // ---- model library ----
@@ -345,7 +347,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
       ui: { theme: config.ui?.theme || 'violet', look: config.ui?.look || null, name: config.ui?.name || '', host: hub.state.host || '' },
       models: { dirs: (config.models?.dirs || []).map((d) => (typeof d === 'string' ? d : d.dir)), projectDirs: config.models?.projectDirs !== false },
       // read-only token for widgets, /metrics, the tray and phones (not the login token)
-      read: { token: config.auth.readToken || '', port: config.server.port },
+      read: { token: config.auth.readToken || '', port: config.server.port, url: reachableUrl({ host: req.headers.host, secure: req.headers['x-forwarded-proto'] === 'https', serve: hub.state.tailscale?.serve || [], port: config.server.port }) },
     }), true;
   }
   if (p === '/api/settings' && req.method === 'POST') {

@@ -4,6 +4,7 @@
 import { t } from './i18n.js';
 import { $, html, raw, set, api, toast } from './app.js';
 import { icon } from './icons.js';
+import { ROOT } from './base.js';
 import { LOOK, PRESETS, applyLook, pack, shrink, store, stored, swatch, unpack } from './look.js';
 
 const COLOURS = ['#a996f5', '#7fa8f0', '#5fc9c4', '#8ccf8f', '#f0b45e', '#f28f6b', '#f29bb5', '#c9c4d6'];
@@ -43,9 +44,10 @@ export function openLook() {
 }
 async function picture(file) {
   let b; try { b = await shrink(file); } catch { return toast(`✕ ${t('lk_image_bad')}`, 5000); }
-  const r = await fetch('/api/look/image', { method: 'POST', credentials: 'same-origin', headers: { 'x-localdeck': '1', 'content-type': b.type }, body: b }); const d = await r.json().catch(() => ({})); if (!r.ok) return toast(`✕ ${d.message || d.error || r.status}`, 6000); change({ background: 'image', v: d.v });
+  const put = (to) => fetch(`${to}/api/look/image`, { method: 'POST', credentials: 'same-origin', headers: { 'x-localdeck': '1', 'content-type': b.type }, body: b }); const r = await put(''); if (ROOT && r.ok) await put(ROOT).catch(() => {}); // the look is kept per address, so both need the picture
+  const d = await r.json().catch(() => ({})); if (!r.ok) return toast(`✕ ${d.message || d.error || r.status}`, 6000); change({ background: 'image', v: d.v });
 }
 export async function click(e) {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-  if ('close' in d) $('#lookPanel').hidden = true; else if (d.preset) { look = { ...LOOK, ...PRESETS[d.preset], v: look.v }; change({}); } else if (d.pick) change({ [d.pick]: d.v }); else if (d.accent) change({ accent: d.accent }); else if ('toneOff' in d) change({ tone: null }); else if ('reset' in d) { look = { ...LOOK, v: look.v }; change({}); } else if ('imageOff' in d) { await api('/api/look/image', { method: 'DELETE' }); change({ v: '', ...(look.background === 'image' ? { background: 'ribbons' } : {}) }); } else if ('copy' in d) { try { await navigator.clipboard.writeText(pack(look)); toast(t('lk_copied')); } catch { toast(pack(look), 9000); } } else if ('paste' in d) { const f = $('#lkPaste'); f.hidden = !f.hidden; f.elements.code.focus(); }
+  if ('close' in d) $('#lookPanel').hidden = true; else if (d.preset) { look = { ...LOOK, ...PRESETS[d.preset], v: look.v }; change({}); } else if (d.pick) change({ [d.pick]: d.v }); else if (d.accent) change({ accent: d.accent }); else if ('toneOff' in d) change({ tone: null }); else if ('reset' in d) { look = { ...LOOK, v: look.v }; change({}); } else if ('imageOff' in d) { await api('/api/look/image', { method: 'DELETE' }); if (ROOT) await fetch('/api/look/image', { method: 'DELETE', headers: { 'x-localdeck': '1' } }).catch(() => {}); change({ v: '', ...(look.background === 'image' ? { background: 'ribbons' } : {}) }); } else if ('copy' in d) { try { await navigator.clipboard.writeText(pack(look)); toast(t('lk_copied')); } catch { toast(pack(look), 9000); } } else if ('paste' in d) { const f = $('#lkPaste'); f.hidden = !f.hidden; f.elements.code.focus(); }
 }

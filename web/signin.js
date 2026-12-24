@@ -35,11 +35,10 @@ export function loginForm(error) {
 }
 
 // The QR code opens /#pair=<key>. A fragment never reaches a server or its
-// logs, and it is taken out of the address bar and history at once. Switching
-// over from another computer uses the same way in, with the page to open.
+// logs, and it is taken out of the address bar and history at once.
 export function pairFromLink() {
-  const m = location.hash.match(/^#pair=([\w-]{10,64})(?:\/([a-z]{2,12}))?$/); if (!m) return null;
-  history.replaceState(null, '', location.pathname + (m[2] ? `#${m[2]}` : ''));
+  const m = location.hash.match(/^#pair=([\w-]{10,64})$/); if (!m) return null;
+  history.replaceState(null, '', location.pathname);
   return m[1];
 }
 

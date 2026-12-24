@@ -1,6 +1,7 @@
 // Views added in 0.5: VRAM report, out-of-memory post-mortems, modes, backups,
 // plugins and the first-run setup. app.js owns the shell and shared helpers.
 import { t, getLang } from './i18n.js';
+import { ROOT } from './base.js';
 import { $, S, html, raw, set, gb, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets } from './app.js';
 
 const linkStyle = 'text-decoration:none;color:inherit';
@@ -41,7 +42,7 @@ export function reportView() {
         ${WEEK.map((d) => html`<span class="faint small">${dayName(d)}</span>${r.heat[d].map((v, h) => html`<i class="${v == null ? 'na' : ''}" style="--v:${v ?? 0}%" title="${dayName(d)} ${h}:00 · ${v == null ? t('rep_nodata') : `${v}%`}"></i>`)}`)}
         <span></span>${Array.from({ length: 24 }, (_, h) => html`<span class="faint hr">${h % 6 === 0 ? h : ''}</span>`)}</div>
         <div class="legend"><span class="faint small">0%</span><i class="ramp"></i><span class="faint small">100%</span><span class="faint small">${t('rep_heat_note')}</span></div></div></div>
-    <div class="row mt"><span class="grow faint small">${t('rep_note', { n: r.coveragePct ?? 0 })}</span><button class="btn sm" id="repTbl">${repTable ? t('chart_view') : t('table_view')}</button><a class="btn sm" href="/api/gpu/report.csv?days=${repDays}&gpu=${r.gpu}" download style="${linkStyle}">CSV ↓</a></div>`);
+    <div class="row mt"><span class="grow faint small">${t('rep_note', { n: r.coveragePct ?? 0 })}</span><button class="btn sm" id="repTbl">${repTable ? t('chart_view') : t('table_view')}</button><a class="btn sm" href="${ROOT}/api/gpu/report.csv?days=${repDays}&gpu=${r.gpu}" download style="${linkStyle}">CSV ↓</a></div>`);
   areaChart($('#repChart'), r.series, { table: repTable, label: t('report'), gap: r.stepMs * 1.5, long: repDays > 1 });
   el.querySelectorAll('[data-peak]').forEach((b) => { b.onclick = async () => { b.disabled = true; const x = await api(`/api/services/${b.dataset.peak}/use-seen-peak`, { method: 'POST' }); toast(x.ok ? `✓ ${x.data.message}` : `✕ ${x.data.message || x.data.error}`, 5000); await reloadCfg(); loadReport(); }; });
   $('#repTbl').onclick = () => { repTable = !repTable; reportView(); };
@@ -173,7 +174,7 @@ export async function loadBackups() {
   const r = await api('/api/backups'); const list = r.ok ? r.data : [];
   set(el, html`<div class="form"><div class="faint small">${t('backups_note')}</div>
     ${list.length ? html`<div class="list short">${list.map((b) => html`<div class="it small"><div class="grow num">${new Date(b.at).toLocaleString(getLang())}<span class="faint"> · ${ago(b.at)}</span></div><button class="btn sm" data-bk="${b.id}">${t('compare_restore')}</button></div>`)}</div>` : html`<div class="faint small mt">${t('backups_none')}</div>`}
-    <div class="row mt"><a class="btn sm" href="/api/backups/export" download style="${linkStyle}">${t('export_config')} ↓</a><label class="btn sm filebtn">${t('import_config')}<input type="file" id="bkFile" accept=".json,application/json"></label></div></div>`);
+    <div class="row mt"><a class="btn sm" href="${ROOT}/api/backups/export" download style="${linkStyle}">${t('export_config')} ↓</a><label class="btn sm filebtn">${t('import_config')}<input type="file" id="bkFile" accept=".json,application/json"></label></div></div>`);
   const after = async (x) => { toast(x.ok ? t('restored') : `✕ ${x.data.error}`, 6000); if (x.ok) { await reloadCfg(); loadSettings(); } };
   el.querySelectorAll('[data-bk]').forEach((b) => { b.onclick = async () => {
     const x = await api(`/api/backups/${b.dataset.bk}`); if (!x.ok) return toast(`✕ ${x.data.error}`);

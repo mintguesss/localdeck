@@ -6,10 +6,11 @@ import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from 
 import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton, toolsBind, toolsSkeleton } from './agents.js';
 import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint, maintBind, maintSkeleton } from './library.js';
 import { icon } from './icons.js';
+import { AT, ROOT } from './base.js';
 import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook } from './look-panel.js';
 import { copy } from './agent-tools.js';
-import { hostBind, hostBox, machines, machinesView } from './machines.js';
+import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
 import { computerSkeleton, computerBind, computerUpdate } from './computer.js';
 // features.js imports these back; both sides only use them once everything is loaded.
 export { $, S, html, raw, set, gb, one, big, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets, svcState, uptimeLine, act, showLogExplain, editService, bytes, PROVIDER_LABEL, bindKeys, keyButtons, keyState, loadModels, schedule };
@@ -60,7 +61,7 @@ function toast(msg, ms = 3500) {
 }
 
 async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(path, { method, credentials: 'same-origin', headers: { 'x-localdeck': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(ROOT + path, { method, credentials: 'same-origin', headers: { 'x-localdeck': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401 && path !== '/api/login' && path !== '/api/pair/claim') { showLogin(); throw new Error('login required'); }
   const data = await res.json().catch(() => ({}));
   return { status: res.status, ok: res.ok, data };
@@ -93,15 +94,15 @@ const svcName = (id) => (id === '_other' ? t('other') : S.cfg?.services.find((s)
 async function boot() {
   setLang('auto');
   const link = pairFromLink();
-  let r = await fetch('/api/config', { credentials: 'same-origin' });
-  if (r.status === 401 && link) { const p = await api('/api/pair/claim', { method: 'POST', body: { key: link } }); if (!p.ok) return showLogin(p.data.code); r = await fetch('/api/config', { credentials: 'same-origin' }); }
+  const cfg = () => fetch(`${ROOT}/api/config`, { credentials: 'same-origin' }); let r = await cfg(); if (AT && r.status >= 500) { location.href = '/'; return; }
+  if (r.status === 401 && link) { const p = await api('/api/pair/claim', { method: 'POST', body: { key: link } }); if (!p.ok) return showLogin(p.data.code); r = await cfg(); }
   if (r.status === 401) return showLogin();
   S.cfg = await r.json();
   S.demo = Boolean(S.cfg.demo);
   setLang(S.cfg.ui?.lang || 'auto');
   startLook(S.cfg.ui?.look || (S.cfg.ui?.theme === 'graphite' ? PRESETS.graphite : null));
-  document.title = S.cfg.ui?.title || 'LocalDeck';
-  shell();
+  document.title = AT ? `LocalDeck · ${AT}` : S.cfg.ui?.title || 'LocalDeck';
+  shell(); cameBack();
   if (S.demo) loadAgents(); // the made-up jobs come in the language of the page
   connect(); setTimeout(ready, 6000);
   loadSide();
@@ -112,6 +113,7 @@ async function boot() {
 }
 
 function showLogin(error) {
+  if (AT) { location.href = '/'; return; } // signed out of the computer that shows this one
   if (S.es) { S.es.close(); S.es = null; }
   ready(); loginForm(error);
 }
@@ -134,18 +136,18 @@ function shell() {
   $('#lookBtn').onclick = openLook; hostBind(); hostBox();
   $('#langBtn').onclick = () => { setLang(getLang() === 'en' ? 'zh-TW' : 'en'); shell(); route(); if (S.demo) loadAgents(); };
   setLive(S.live); // redrawing the shell (language switch) doesn't change the connection
-  $('#logoutBtn').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
+  $('#logoutBtn').onclick = async () => { await fetch('/api/logout', { method: 'POST', headers: { 'x-localdeck': '1' } }); if (AT) location.href = '/'; else location.reload(); };
 }
 
 function connect() {
   if (S.es) S.es.close();
-  const es = new EventSource('/api/events');
+  const es = new EventSource(`${ROOT}/api/events`);
   S.es = es;
   es.addEventListener('state', (e) => { S.st = JSON.parse(e.data); setLive(true); schedule(); if (S.st.at) ready(); });
   es.addEventListener('pulse', (e) => { S.pulse = JSON.parse(e.data); pulse(); });
   es.addEventListener('ai', (e) => agentsPush(JSON.parse(e.data)));
   es.addEventListener('projects', (e) => { S.projects = JSON.parse(e.data); if (S.view === 'projects') schedule(); });
-  es.onerror = () => { setLive(false); };
+  es.onerror = () => { setLive(false); if (es.readyState === 2 && S.es === es) setTimeout(() => { if (S.es === es && !document.hidden) connect(); }, 5000); }; // refused for good: ask again ourselves
 }
 // A browser allows six connections per address, and each open page holds one for
 // live updates: let go of it when the page is left or stays in the background.
@@ -876,7 +878,7 @@ function settingsView() {
   $('#sizeSeg').querySelectorAll('[data-size]').forEach((b) => { b.onclick = () => { localStorage.setItem('ld-size', b.dataset.size); applySize(); settingsView(); }; });
 
   pairCard();
-  const base = `${location.origin}`; const key = s.read?.token || '';
+  const base = AT ? s.read?.url || location.origin : location.origin; const key = s.read?.token || '';
   const wurl = `${base}/widget?key=${key}`; const jurl = `${base}/api/widget?key=${key}`;
   set($('#setConnect'), html`<div class="form small">
     <div class="muted">${t('connect_note')}</div>
@@ -895,7 +897,7 @@ function settingsView() {
     <details><summary>Prometheus / Grafana</summary><pre class="code">- job_name: localdeck
   metrics_path: /metrics
   authorization: { credentials: &lt;read token&gt; }
-  static_configs: [{ targets: ['${location.host}'] }]</pre></details>
+  static_configs: [{ targets: ['${new URL(base).host}'] }]</pre></details>
     <details><summary>Uptime Kuma</summary><pre class="code">${t('kuma_note')}
 ${base}/api/widget?key=&lt;read token&gt;
 json query: status   ==   ok</pre></details>
@@ -903,7 +905,7 @@ json query: status   ==   ok</pre></details>
   $('#rtokCopy').onclick = () => copy(key);
   $('#rtokShow').onclick = () => { const i = $('#rtok'); i.type = i.type === 'password' ? 'text' : 'password'; };
 
-  set($('#setExport'), html`<div class="small muted">${t('export_note')}</div><div class="row mt"><a class="btn sm" href="/api/export/localdeck.json" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">localdeck.json ↗</a><code class="small faint">localdeck export --out localdeck.json</code></div>`);
+  set($('#setExport'), html`<div class="small muted">${t('export_note')}</div><div class="row mt"><a class="btn sm" href="${ROOT}/api/export/localdeck.json" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">localdeck.json ↗</a><code class="small faint">localdeck export --out localdeck.json</code></div>`);
 }
 async function saveSettings(patch) {
   const r = await api('/api/settings', { method: 'POST', body: patch });

@@ -14,6 +14,7 @@ import { agentRoutes } from './routes-agents.js';
 import { widgetData, metricsText } from './widgets.js';
 import { PairBook, isDirectLocal, reachableUrl } from './pair.js';
 import { peerOf } from '../link.js';
+import { Via, atPath } from './via.js';
 import { Picture } from '../look.js';
 export { isDirectLocal };
 
@@ -81,7 +82,7 @@ export function publicConfig(cfg) {
 
 export function createServer({ hub, config, assistant, logger = console, rebuildAssistant = async () => {} }) {
   if (assistant !== undefined && !hub.assistant) hub.assistant = assistant;
-  const failed = new Map(); const pairs = new PairBook(); const picture = new Picture(config.stateDir || '.');
+  const failed = new Map(); const pairs = new PairBook(); const via = new Via(); const picture = new Picture(config.stateDir || '.');
   // Signing in, by token or by pairing code: five wrong tries from one address lock it for a minute.
   const from = (req) => req.headers['x-forwarded-for'] || req.socket.remoteAddress;
   const isSecure = (req) => req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
@@ -114,6 +115,17 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         const who = peerOf(req, config); if (who) hub.links?.hear(who);
         return send(res, 200, widgetData(hub), { 'access-control-allow-origin': '*' });
       }
+      // A linked computer, shown at this address.
+      const there = p.match(/^\/at\/([^/]+)(\/.*)?$/);
+      if (there) {
+        const [, who, rest] = there; const isApi = Boolean(rest?.startsWith('/api/')); const away = (to) => { res.writeHead(302, { location: to, 'cache-control': 'no-store' }); res.end(); };
+        if (!isAuthed(req, config.auth.token)) return isApi ? send(res, 401, { error: 'login required' }) : away('/');
+        if (req.method !== 'GET' && req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
+        let name = ''; try { name = decodeURIComponent(who); } catch { /* not a name */ } const peer = (config.peers || []).find((x) => x.name === name && x.linkKey);
+        const fail = (code) => (isApi ? send(res, 502, { error: code, code }) : away(`/?away=${code}`));
+        if (!peer || rest?.startsWith('/at/')) return fail('link_gone'); if (!rest) return away(atPath(name));
+        return await via.show(req, res, peer, rest + url.search, req.method === 'GET' ? null : await rawBody(req, 13 * 1048576), fail);
+      }
       if (!p.startsWith('/api/')) return serveStatic(p, res);
       if (p === '/api/health') return send(res, 200, { ok: true, name: 'localdeck', tick: hub.state.tick, demo: Boolean(config.demo) });
 
@@ -139,7 +151,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         if (config.demo || !hub.links) return send(res, 400, { error: 'not in demo mode', code: 'link_demo' });
         if (req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
         const who = peerOf(req, config); const trusted = Boolean(who) || isAuthed(req, config.auth.token);
-        if (p === '/api/peers/ticket') { if (!trusted) return send(res, 401, { error: 'not linked', code: 'link_need_code' }); return send(res, 200, { ticket: hub.links.tickets.make(who?.name || 'another computer') }); }
+        if (p === '/api/peers/ticket') { if (!trusted) return send(res, 401, { error: 'not linked', code: 'link_need_code' }); return send(res, 200, { ticket: hub.links.tickets.make(who?.name || 'another computer'), via: 1 }); }
         if (locked(req)) return send(res, 429, { error: 'too many attempts, wait a minute', code: 'login_locked' });
         const b = await body(req);
         if (!trusted && !b.code) return send(res, 401, { error: 'a pairing code is needed', code: 'link_need_code' });
@@ -239,6 +251,10 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
       if (await agentRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (await computerRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
+      if (p === '/api/peers/go' && req.method === 'POST' && !config.demo) { // is it there, and can it be shown?
+        const b = await body(req); const peer = (config.peers || []).find((x) => x.name === b.name); const r = !peer ? { code: 'link_gone' } : !peer.linkKey ? { code: 'link_first' } : await via.session(peer, true);
+        return send(res, r.code ? 409 : 200, r.code ? { error: r.code, code: r.code } : { ok: true, url: atPath(peer.name, String(b.page || '')) });
+      }
       if (await extraRoutes({ req, res, p, url, hub, config, send, body, actor, rebuildAssistant })) return;
       if (p === '/api/assistant' && req.method === 'POST') {
         if (!hub.assistant) return send(res, 503, { error: 'assistant not configured' });

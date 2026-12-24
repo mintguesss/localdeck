@@ -1,44 +1,66 @@
 // Several computers: the switcher at the top left, the card on the overview and
-// the list in Settings. Switching opens the other LocalDeck itself, on the same
-// page; linked computers sign the browser in on the way.
+// the list in Settings. Switching shows the other LocalDeck whole, on the same
+// page and at the same address: /at/<name>/ here leads to it (server/via.js).
+// The menu always lists what the computer at this address knows, so the way
+// back is there too.
 import { $, S, html, set, api, gb, pill, toast, dialog, loadSettings } from './app.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
+import { AT } from './base.js';
 
 const why = (p) => (p.code ? t(p.code === 'rejected' && p.linked ? 'peer_ended' : `peer_${p.code}`, { x: p.error }) : p.error || t('peer_wait'));
 const facts = (p) => [p.gpu ? `${t('vram')} ${gb(p.gpu.usedMB)} / ${gb(p.gpu.totalMB)}` : '', `CPU ${p.cpuPct ?? '–'}%`, p.services.total ? `${t('services')} ${p.services.up}/${p.services.total}` : '', p.services.down.length ? `${t('down')}: ${p.services.down.join(', ')}` : ''].filter(Boolean).join(' · ');
 const mood = (p) => (p.ok == null ? 'idle' : !p.ok ? 'critical' : p.services.down.length || p.alerts ? 'warning' : 'good');
-export const hereName = () => S.cfg?.ui?.name || S.st?.host || '';
+const hereName = () => AT || S.cfg?.ui?.name || S.st?.host || '';
+// Asked at this address itself, also while it shows another computer.
+const root = async (path, body) => { const r = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'x-localdeck': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }; };
+const trim = (u) => String(u || '').replace(/\/+$/, '');
 
 let going = false;
+// `name` as this page's list has it. Shown through another computer, the list
+// there may use other names, so the address decides.
 export async function goTo(name) {
   if (going) return; if (S.demo) return toast(t('link_demo'));
-  going = true; toast(t('sw_going', { x: name }), 8000);
+  going = true; toast(t('sw_going', { x: name }), 8000); const page = S.view; const p = (S.st?.peers || []).find((x) => x.name === name);
   try {
-    const r = await api('/api/peers/go', { method: 'POST', body: { name, page: S.view } });
-    if (r.ok) { location.href = r.data.url; setTimeout(() => { going = false; }, 6000); return; }
-    toast(`✕ ${t(r.data.code || 'peer_silent')}`, 6000);
-  } catch { /* the sign-in page is showing */ }
-  going = false;
+    let to = name;
+    if (AT) { const h = (await root('/api/peers/here')).data; const same = h.peers?.find((x) => trim(x.url) === trim(p?.url)); if ((p && h.url && trim(p.url) === trim(h.url)) || (!same && name === h.name)) { location.href = `/#${page}`; return; } if (same) to = same.name; }
+    const r = await root('/api/peers/go', { name: to, page });
+    if (r.ok) { location.href = r.data.url; return; }
+    going = false; if (r.status === 401) { location.href = '/'; return; } if (r.data.code === 'link_first') return first(p || { name }); toast(`✕ ${t(r.data.code || 'peer_silent')}`, 7000);
+  } catch { toast(`✕ ${t('peer_silent')}`, 6000); } finally { setTimeout(() => { going = false; }, 3000); }
 }
+async function first(p) {
+  const x = await dialog(html`<h3>${t('link_first', { x: p.name })}</h3><p class="muted">${t('link_note')}</p>`, [{ label: t('cancel'), value: null }, ...(p.url ? [{ label: t('sw_tab'), value: 'tab' }] : []), { label: t('link_do'), value: 'link', cls: 'primary' }]);
+  if (x === 'tab') window.open(p.url, '_blank', 'noopener'); if (x === 'link') joinKnown({ ...p, state: { full: p.full } });
+}
+// Sent back here because the other one could not be shown.
+export function cameBack() { const m = location.search.match(/[?&]away=([a-z_]{3,20})/); if (!m) return; history.replaceState(null, '', location.pathname + location.hash); const s = t(m[1]); toast(`✕ ${s === m[1] ? t('peer_silent') : s}`, 8000); }
 
 // ---------- top left ----------
 export function hostBox() {
-  const b = $('#hostBtn'); if (!b) return; const many = Boolean(S.st?.peers?.length);
-  b.closest('.brand').classList.toggle('many', many); if (S.st) set($('#hostName'), hereName());
+  const b = $('#hostBtn'); if (!b) return; const many = Boolean(AT || S.st?.peers?.length);
+  b.closest('.brand').classList.toggle('many', many); if (hereName()) set($('#hostName'), hereName());
 }
 export function hostBind() {
   const b = $('#hostBtn'); const m = $('#hostMenu'); if (!b) return;
-  const show = (on) => {
-    if (on) set(m, html`<div class="hm-h">${t('sw_title')}</div>
-      <div class="hm-i on" aria-current="true"><i class="hm-d good"></i><span class="grow"><b>${hereName()}</b><small>${t('sw_now')}</small></span>${icon('check')}</div>
-      ${(S.st?.peers || []).map((p) => html`<button type="button" class="hm-i" data-go="${p.name}"><i class="hm-d ${mood(p)}"></i><span class="grow"><b>${p.name}</b><small>${p.ok ? facts(p) : why(p)}</small></span><span aria-hidden="true">→</span></button>`)}
-      <a class="hm-i hm-a" href="#settings" data-machines>＋ ${t('sw_add')}</a>`);
-    m.hidden = !on; b.setAttribute('aria-expanded', String(on)); if (on) m.querySelector('[data-go], [data-machines]')?.focus({ preventScroll: true });
+  const row = (o) => (o.on ? html`<div class="hm-i on" aria-current="true"><i class="hm-d good"></i><span class="grow"><b>${o.name}</b><small>${t('sw_now')}</small></span>${icon('check')}</div>`
+    : html`<button type="button" class="hm-i" data-to="${o.to}"><i class="hm-d ${o.mood}"></i><span class="grow"><b>${o.name}</b><small>${o.note}</small></span><span aria-hidden="true">→</span></button>`);
+  const draw = (h) => {
+    const list = h.peers || []; set(m, html`<div class="hm-h">${t('sw_title')}</div>
+      ${row(AT ? { name: h.name, to: '', mood: 'good', note: t('sw_home') } : { on: true, name: hereName() })}
+      ${list.map((p) => row(p.name === AT ? { on: true, name: p.name } : { name: p.name, to: p.name, mood: mood(p), note: p.ok ? facts(p) : why(p) }))}
+      ${AT ? '' : html`<a class="hm-i hm-a" href="#settings" data-machines>＋ ${t('sw_add')}</a>`}`);
   };
+  const show = async (on) => {
+    m.hidden = !on; b.setAttribute('aria-expanded', String(on)); if (!on) return;
+    draw(AT ? { name: '…', peers: [{ name: AT }] } : { peers: S.st?.peers }); if (AT) { const r = await root('/api/peers/here').catch(() => null); if (r?.status === 401) location.href = '/'; if (r?.ok) draw(r.data); }
+    m.querySelector('[data-to], [data-machines]')?.focus({ preventScroll: true });
+  };
+  const leave = (to) => { if (!to) location.href = `/#${S.view}`; else if (!AT) goTo(to); else root('/api/peers/go', { name: to, page: S.view }).then((r) => { if (r.ok) location.href = r.data.url; else toast(`✕ ${t(r.data.code || 'peer_silent')}`, 7000); }); };
   b.onclick = (e) => { e.stopPropagation(); show(m.hidden); };
-  m.onclick = (e) => { const g = e.target.closest('[data-go]'); const a = e.target.closest('[data-machines]'); if (g || a) show(false); if (g) goTo(g.dataset.go); if (a) openMachines(); };
-  m.onkeydown = (e) => { const all = [...m.querySelectorAll('[data-go], [data-machines]')]; const i = all.indexOf(document.activeElement); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); } };
+  m.onclick = (e) => { const g = e.target.closest('[data-to]'); const a = e.target.closest('[data-machines]'); if (g || a) show(false); if (g) leave(g.dataset.to); if (a) openMachines(); };
+  m.onkeydown = (e) => { const all = [...m.querySelectorAll('[data-to], [data-machines]')]; const i = all.indexOf(document.activeElement); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); } };
   shut = () => { if (!m.hidden) show(false); };
 }
 let shut = () => {};
