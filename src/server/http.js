@@ -13,6 +13,7 @@ import { computerRoutes } from './routes-computer.js';
 import { agentRoutes } from './routes-agents.js';
 import { widgetData, metricsText } from './widgets.js';
 import { PairBook, isDirectLocal, reachableUrl } from './pair.js';
+import { peerOf } from '../link.js';
 import { Picture } from '../look.js';
 export { isDirectLocal };
 
@@ -44,6 +45,7 @@ export function isAuthed(req, token) {
 // as a bearer token or ?key=, so dashboards and phone widgets can use a URL.
 export function isReadAuthed(req, url, config) {
   if (config.demo || isAuthed(req, config.auth.token)) return true;
+  if (peerOf(req, config)) return true;
   const rt = config.auth.readToken; if (!rt) return false;
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ') && safeEqual(h.slice(7), rt)) return true;
@@ -109,6 +111,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if (p === '/metrics' || p === '/api/widget') {
         if (!isReadAuthed(req, url, config)) return send(res, 401, { error: 'read token required: ?key=<readToken> or Authorization: Bearer' });
         if (p === '/metrics') { res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' }); return res.end(metricsText(hub)); }
+        const who = peerOf(req, config); if (who) hub.links?.hear(who);
         return send(res, 200, widgetData(hub), { 'access-control-allow-origin': '*' });
       }
       if (!p.startsWith('/api/')) return serveStatic(p, res);
@@ -126,9 +129,23 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       }
       if (p === '/api/pair/claim' && req.method === 'POST') {
         if (locked(req)) return send(res, 429, { error: 'too many attempts, wait a minute', code: 'login_locked' });
-        const b = await body(req);
+        const b = await body(req); const who = b.key && hub.links?.tickets.take(b.key); if (who) return signIn(req, res, `switched over from ${who}`);
         if (!pairs.claim({ code: b.code, key: b.key })) { missed(req, 'wrong or expired pairing code'); return send(res, 401, { error: 'wrong or expired code', code: 'pair_wrong' }); }
         return signIn(req, res, 'pairing code');
+      }
+      // Another LocalDeck: linking the two (with a pairing code or this one's login
+      // token), and a sign-in for a browser that switches over from there.
+      if ((p === '/api/peers/accept' || p === '/api/peers/ticket') && req.method === 'POST') {
+        if (config.demo || !hub.links) return send(res, 400, { error: 'not in demo mode', code: 'link_demo' });
+        if (req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
+        const who = peerOf(req, config); const trusted = Boolean(who) || isAuthed(req, config.auth.token);
+        if (p === '/api/peers/ticket') { if (!trusted) return send(res, 401, { error: 'not linked', code: 'link_need_code' }); return send(res, 200, { ticket: hub.links.tickets.make(who?.name || 'another computer') }); }
+        if (locked(req)) return send(res, 429, { error: 'too many attempts, wait a minute', code: 'login_locked' });
+        const b = await body(req);
+        if (!trusted && !b.code) return send(res, 401, { error: 'a pairing code is needed', code: 'link_need_code' });
+        if (!trusted && !pairs.claim({ code: b.code })) { missed(req, 'wrong or expired pairing code'); return send(res, 401, { error: 'wrong or expired code', code: 'pair_wrong' }); }
+        failed.delete(from(req)); const r = hub.links.accept({ name: b.name, url: b.url, key: b.key, from: `from ${from(req)}` });
+        return send(res, r.ok ? 200 : 400, r.ok ? r : { error: r.code, code: r.code });
       }
       if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'set-cookie': 'ld_session=; Path=/; Max-Age=0' });
 

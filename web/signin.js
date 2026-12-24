@@ -35,10 +35,11 @@ export function loginForm(error) {
 }
 
 // The QR code opens /#pair=<key>. A fragment never reaches a server or its
-// logs, and it is taken out of the address bar and history at once.
+// logs, and it is taken out of the address bar and history at once. Switching
+// over from another computer uses the same way in, with the page to open.
 export function pairFromLink() {
-  const m = location.hash.match(/^#pair=([\w-]{10,64})$/); if (!m) return null;
-  history.replaceState(null, '', location.pathname);
+  const m = location.hash.match(/^#pair=([\w-]{10,64})(?:\/([a-z]{2,12}))?$/); if (!m) return null;
+  history.replaceState(null, '', location.pathname + (m[2] ? `#${m[2]}` : ''));
   return m[1];
 }
 
@@ -54,7 +55,7 @@ async function pairDialog() {
   const { id, code, key, url, expiresAt } = r.data; const until = Date.parse(expiresAt);
   const closed = dialog(html`<h3>${t('pair_title')}</h3><div class="pair">
     ${url ? html`<div class="pair-way"><b>${t('pair_phone')}</b>${raw(qrSvg(`${url}/#pair=${key}`, { label: t('pair_phone') }))}</div>` : ''}
-    <div class="pair-way"><b>${t('pair_computer')}</b><ol><li>${url ? html`${t('pair_open')}<br><code>${url}</code>` : t('pair_no_url')}</li><li>${t('pair_type')}<div class="pair-code">${code}</div></li></ol></div></div>
+    <div class="pair-way"><b>${t('pair_computer')}</b><ol><li>${url ? html`${t('pair_open')}<br><code>${url}</code>` : t('pair_no_url')}</li><li>${t('pair_type')}<div class="pair-code">${code}</div></li></ol><div class="small muted">${t('pair_link')}</div></div></div>
     <div class="small muted" id="pairState" role="status"></div>`, [{ label: t('close'), value: null }]);
   let open = true; closed.then(() => { open = false; clearInterval(tick); api(`/api/pair/${id}`, { method: 'DELETE' }); });
   const show = async () => {

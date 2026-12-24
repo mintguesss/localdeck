@@ -66,7 +66,16 @@ a { color: var(--accent); }
 .top { display: flex; align-items: center; gap: 0.875rem; padding: 0.625rem 0.875rem; margin-bottom: 1.125rem; position: sticky; top: 0.625rem; z-index: 5; }
 .brand { display: flex; align-items: center; gap: 0.625rem; font-weight: 700; letter-spacing: .02em; white-space: nowrap; }
 .brand img { width: 2rem; height: 2rem; }
-.brand small { color: var(--text-3); font-weight: 500; }
+.hostb { display: inline-flex; align-items: center; gap: .4rem; max-width: 15rem; padding: .3rem .6rem; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text-2); font: inherit; font-size: .9375rem; font-weight: 500; letter-spacing: 0; cursor: pointer; }
+.hostb > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .hostb > i { flex: none; width: .4rem; height: .4rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-15%) rotate(45deg); }
+.hostb:hover, .hostb[aria-expanded="true"], .many .hostb { background: rgba(var(--ink),.07); border-color: var(--hair); color: var(--text); } .hostb:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 1px; }
+.hmenu { position: absolute; z-index: 30; top: calc(100% + .5rem); left: .5rem; width: min(24rem, calc(100vw - 2.5rem)); max-height: 70vh; overflow: auto; padding: .5rem; border-radius: calc(1.1rem * var(--k-r)); background: linear-gradient(var(--pop), var(--pop)), var(--surface); border: 1px solid var(--edge); box-shadow: 0 20px 60px rgba(var(--shade),.55); animation: rise .18s ease-out; } .hmenu[hidden] { display: none; }
+.hm-h { padding: .4rem .7rem .5rem; color: var(--text-2); font-size: .875rem; }
+.hm-i { display: flex; align-items: center; gap: .75rem; width: 100%; padding: .7rem; border: 0; border-radius: calc(.8rem * var(--k-r)); background: none; color: var(--text); font: inherit; text-align: left; text-decoration: none; } button.hm-i, a.hm-i { cursor: pointer; } button.hm-i:hover, a.hm-i:hover, .hm-i:focus-visible { background: rgba(var(--ink),.08); outline: none; } .hm-i.on { background: rgba(var(--ink),.05); }
+.hm-i b { display: block; font-weight: 600; overflow-wrap: anywhere; } .hm-i small { display: block; margin-top: .1rem; color: var(--text-2); font-size: .875rem; } .hm-i .grow { min-width: 0; } .hm-a { color: var(--text-2); border-top: 1px solid var(--hair); border-radius: 0 0 calc(.8rem * var(--k-r)) calc(.8rem * var(--k-r)); margin-top: .35rem; }
+.hm-d { flex: none; width: .6rem; height: .6rem; border-radius: 50%; background: var(--text-3); } .hm-d.good { background: var(--good); } .hm-d.warning { background: var(--warning); } .hm-d.critical { background: var(--critical); }
+.ms { display: grid; gap: .75rem; } .ms:empty { display: none; } .mc, .ma { padding: .9rem 1rem; border: 1px solid var(--hair); border-radius: calc(.9rem * var(--k-r)); background: rgba(var(--ink),.03); } .mc { display: grid; gap: .5rem; } .mc-n { font-size: 1.0625rem; } .ma h4 { margin: 0 0 .5rem; } .ma ol { margin: 0 0 .5rem; padding-left: 1.3rem; } .ma .chrow, .mc .chrow { border: 0; } .mc-e > summary { cursor: pointer; color: var(--text-2); font-size: .9375rem; }
+#readForm, .ma .chrow, .mc .chrow { flex-wrap: wrap; } #readForm input, .ma .chrow input, .mc .chrow input { flex: 1 1 11rem; }
 .tabs { display: flex; gap: 2px; margin: 0 auto; padding: 3px; border-radius: 999px; background: rgba(var(--shade),.22); border: 1px solid var(--hair); box-shadow: inset 0 1px 2px rgba(var(--shade),.3); }
 .tabs a { padding: 0.375rem 0.9375rem; border-radius: 999px; color: var(--text-2); text-decoration: none; font-size: 0.9375rem; white-space: nowrap; }
 .tabs a.on { background: var(--glass-strong); color: var(--text); box-shadow: inset 0 1px 0 rgba(var(--ink),.18); }
@@ -226,7 +235,7 @@ pre.log { max-height: 60vh; overflow: auto; background: rgba(var(--shade),.35); 
 .rung .track .peak { background: currentColor; opacity: .22; }
 .rung .track .cur { box-shadow: 0 0 10px rgba(var(--ink),.08); }
 .g-2 { align-items: start; }
-@media (max-width: 1180px) { .brand small, .live > span { display: none; } .top { gap: 0.5rem; } .hero-card .hero-chart { min-height: 0; } }
+@media (max-width: 1180px) { .brand:not(.many) .hostb, .brand.many .word, .live > span { display: none; } .hostb { max-width: 11rem; } .top { gap: 0.5rem; } .hero-card .hero-chart { min-height: 0; } }
 
 /* ---------- added: forms, AI page, settings, uptime, demo ---------- */
 .demo-bar { padding: 0.5rem 1rem; border-radius: calc(0.875rem * var(--k-r)); font-size: 0.9375rem; text-align: center; color: var(--note); }

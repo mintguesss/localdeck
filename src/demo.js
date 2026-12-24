@@ -114,8 +114,8 @@ export class DemoHub extends Hub {
     log.sort((a, b) => a.at.localeCompare(b.at)).forEach((c) => this.calls.add(c));
     this.calls.dirty = false;
     this.peers = {
-      nas: { name: 'nas', url: 'https://nas.example.ts.net:8800', ok: true, at: new Date().toISOString(), host: 'nas', platform: 'linux', gpu: null, cpuPct: 6, mem: { totalMB: 16384, freeMB: 9100 }, services: { up: 5, total: 5, down: [] }, alerts: 0 },
-      laptop: { name: 'laptop', url: 'https://laptop.example.ts.net:8800', ok: false, error: 'no answer', at: new Date().toISOString() },
+      nas: { name: 'nas', url: 'https://nas.example.ts.net:8800', ok: true, at: new Date().toISOString(), host: 'nas', platform: 'linux', gpu: null, cpuPct: 6, memPct: 44, services: { up: 5, total: 5, down: [] }, alerts: 0, linked: true, back: true },
+      laptop: { name: 'laptop', url: 'https://laptop.example.ts.net:8800', ok: false, code: 'silent', error: 'no answer', at: new Date().toISOString() },
     };
     this.suggestedWindows = [{ for: 'transcriber', days: ['tue'], start: '14:00', end: '16:30', label: 'net-2026', seen: 17, leadMin: 10 }];
   }

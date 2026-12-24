@@ -452,6 +452,12 @@ test('API: reports, OOM, modes, backups, plugins, setup', async () => {
     assert.equal((await call('GET', '/api/plugins')).j.items.length, 0); assert.equal((await call('POST', '/api/plugins', { disabled: ['x.mjs'] })).s, 200);
     assert.equal((await call('GET', '/api/setup')).j.needed, false); const dir = tmp(); assert.equal((await call('POST', '/api/setup', { roots: [{ path: path.join(dir, 'nope') }] })).s, 400);
     const su = await call('POST', '/api/setup', { roots: [{ path: dir }], services: [{ id: 'fresh', name: 'Fresh', startup: { type: 'none' } }, { id: 'db', name: 'dup' }] }); assert.equal(su.s, 200); assert.equal(config.setupDone, true); assert.equal(config.projectRoots[0].path, path.resolve(dir)); assert.equal(hub.services.filter((s) => s.id === 'db').length, 1); assert.ok(hub.service('fresh'));
+    // other computers: the token never comes back, and a rename or a wake address does not lose it
+    config.peers[0].mac = '02:00:00:00:00:01'; let polled = 0; hub.pollPeers = async () => { polled++; hub.peers = { box: { name: 'box', ok: true, full: true } }; };
+    const seen = (await call('GET', '/api/settings')).j.peers[0]; assert.ok(!JSON.stringify(seen).includes('PEERSECRET')); assert.equal(seen.state, null);
+    assert.equal((await call('POST', '/api/settings', { peers: [{ ...seen, name: 'box' }] })).s, 200); assert.equal(polled, 1);
+    assert.deepEqual(config.peers, [{ name: 'box', url: 'https://nas.example', mac: '02:00:00:00:00:01', token: 'PEERSECRET' }]); assert.equal((await call('GET', '/api/settings')).j.peers[0].state.full, true);
+    await call('POST', '/api/settings', { peers: [{ name: 'nas', url: 'https://nas.example', token: ' NEWREAD ' }] }); assert.equal(config.peers[0].token, 'NEWREAD');
   } finally { server.close(); }
 });
 

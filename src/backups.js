@@ -6,7 +6,7 @@ import path from 'node:path';
 
 export const KEEP = 30;
 const NAME = /^config-(\d{8}T\d{9}Z)\.json$/;
-const SECRET = /token|secret|password|apikey|webhook|headers|cookie|^auth$/i;
+const SECRET = /token|secret|password|apikey|webhook|headers|cookie|linkkey|^auth$/i;
 
 export const backupDir = (cfg) => path.join(cfg.stateDir, 'backups');
 const stamp = (d) => d.toISOString().replace(/[-:.]/g, '');

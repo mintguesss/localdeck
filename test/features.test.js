@@ -16,7 +16,7 @@ import { estimateMB } from '../src/gpu/proxy.js';
 import { repoOf, joinProjects } from '../src/repofolio.js';
 import { splitCmd, parseDockerPs, candidatesFromProjectFiles, candidatesFromSnapshot } from '../src/discover.js';
 import { maskedChannels, unmaskChannels } from '../src/server/routes-extra.js';
-import { summarize } from '../src/peers.js';
+import { summarize, pollPeer } from '../src/peers.js';
 import { parsePs, parseSs, parseLsof, parseDf, parseSystemctlShow, parseLaunchctlList } from '../src/platform/posix.js';
 import { parseRocmJson, parseIoreg } from '../src/collectors/gpu.js';
 
@@ -158,8 +158,26 @@ test('notification secrets are masked and kept on save', () => {
 });
 
 test('peer summary', () => {
-  const s = summarize('nas', 'https://nas', { host: 'nas', platform: 'linux', gpu: null, cpuPct: 5, mem: { totalMB: 1000, freeMB: 500 }, statuses: { a: { up: true }, b: { up: false } }, alerts: [{ level: 'warning' }] }, { services: [{ id: 'a' }, { id: 'b' }, { id: 'c', optional: true }] });
-  assert.equal(s.ok, true); assert.equal(s.services.up, 1); assert.equal(s.services.total, 3); assert.deepEqual(s.services.down, ['b']);
+  const s = summarize('nas', 'https://nas', { host: 'nas', platform: 'linux', gpu: null, cpuPct: 5, memPct: 50, servicesUp: 1, servicesTotal: 2, down: ['b'], alerts: 1 });
+  assert.equal(s.ok, true); assert.equal(s.gpu, null); assert.equal(s.full, false); assert.deepEqual(s.services, { up: 1, total: 2, down: ['b'] });
+});
+
+test('peers: the read-only token is enough, and each failure is named', async () => {
+  const w = { host: 'nas', platform: 'linux', gpu: 'Card', vramUsedMB: 10, vramTotalMB: 20, gpuUtilPct: 3, cpuPct: 5, servicesUp: 2, servicesTotal: 2, down: [], alerts: 0 };
+  const asked = [];
+  const box = async (url, { headers }) => { // a LocalDeck: READ opens the status, LOGIN opens everything
+    const p = new URL(url).pathname; const tok = (headers.authorization || '').slice(7); asked.push(`${tok} ${p}`);
+    return tok === 'LOGIN' || (tok === 'READ' && p === '/api/widget') ? Response.json(p === '/api/widget' ? w : []) : Response.json({ error: 'login required' }, { status: 401 });
+  };
+  const url = 'https://nas.example:8800/';
+  const read = await pollPeer({ name: 'nas', url, token: 'READ' }, box);
+  assert.equal(read.ok, true); assert.equal(read.full, false); assert.equal(read.url, 'https://nas.example:8800'); assert.deepEqual(read.gpu, { name: 'Card', usedMB: 10, totalMB: 20, utilPct: 3 });
+  assert.equal((await pollPeer({ name: 'nas', url, token: 'LOGIN' }, box)).full, true);
+  asked.length = 0; assert.equal((await pollPeer({ name: 'nas', url, token: 'LOGIN' }, box)).full, true); assert.deepEqual(asked, ['LOGIN /api/widget']); // which kind it is was asked once
+  assert.equal((await pollPeer({ name: 'nas', url, token: 'OLD' }, box)).code, 'rejected');
+  assert.equal((await pollPeer({ name: 'nas', url }, async () => { throw new TypeError('fetch failed'); })).code, 'silent');
+  assert.equal((await pollPeer({ name: 'nas', url }, async () => new Response('', { status: 502 }))).code, 'http');
+  assert.equal((await pollPeer({ name: 'nas', url }, async () => new Response('<html>'))).code, 'other');
 });
 
 // ---------- POSIX & other GPUs ----------

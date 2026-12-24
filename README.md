@@ -36,7 +36,7 @@ LocalDeck watches all of it:
 - **Restart on crash and one-click deploy.** Each service can opt in to restart on crash, capped per hour. A deploy runs `git pull`, your build steps and a restart.
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
 - **Daily digest.** One message a morning: what was down, crashes, VRAM peak, AI calls, disk space.
-- **Several machines.** Add another LocalDeck by URL and token and it shows up on the overview.
+- **Several computers, one place.** Link two LocalDecks with one code, then click the computer name at the top left to switch the whole dashboard to the other one, on the same page and already signed in. See [Other machines](#other-machines).
 - **Who uses what.** The overview names the programs behind the processor, the graphics card (on Windows, counted the way Task Manager does), memory and each drive. The Models page groups weight files into models, says what each one does, and shows which project uses it and in which file.
 - **Projects you can work from.** A to-do list per project, its latest commits, unfinished files and GitHub checks, with buttons to push, update, or open the folder, a terminal or VS Code. The first page collects every open to-do and everything that needs a hand. Pushing shows the commits first; updating only fast-forwards; nothing is ever committed, merged or reset for you.
 - **See a project before it is deployed.** "Open it here" finds how a project runs (npm scripts, FastAPI, Flask, Streamlit, Django, or plain pages), starts it on this computer and opens localhost. Other devices on your tailnet get their own address, which works only with the key in the link and closes with the preview. It stops by itself after 4 hours. Keys typed into LocalDeck are not passed on.
@@ -312,11 +312,23 @@ The log keeps the last 500 calls in `.state/ai-calls.json`. It never stores prom
 
 ## Other machines
 
+Link two computers and each can switch to the other: click the computer name at the top left. The whole dashboard changes over, stays on the same page, and signs you in on the way.
+
+![The computer name at the top left opens a list to switch](docs/screenshots/switch.jpg)
+
+1. Install LocalDeck on both, with `-Tailscale` / `--tailscale` so they can reach each other on your tailnet.
+2. On the other computer open **Settings → Sign in another device** and press **Make a code**.
+3. On this one open **Settings → Other machines**, enter the address and the code it shows, and press **Link**.
+
+That sets up both sides. Each computer's name can be changed in the same place. The overview also shows the other one's VRAM, CPU, services and alerts.
+
+**What linking means.** Whoever can use one of the two can use both. Each side holds a key made only for this pair. The key opens the status and a one-time sign-in (one minute, one use), nothing else. Login tokens are not exchanged, and only a hash of the key is stored on the side that accepts it. Removing a computer from the list ends its key at once. Every link and every switch is in the audit log.
+
+**Status only.** To see a computer without control over it, use **Only show its status** with its read-only token (`localdeck token --read` over there). In the config file:
+
 ```json
 "peers": [{ "name": "nas", "url": "https://nas.your-tailnet.ts.net:8800", "tokenEnv": "LOCALDECK_NAS_TOKEN" }]
 ```
-
-Each peer is another LocalDeck. The overview shows its services, GPU and alerts. Its token stays in an environment variable, or in the Settings page.
 
 ## Signing in on another device
 

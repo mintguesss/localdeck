@@ -8,6 +8,8 @@ import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiK
 import { icon } from './icons.js';
 import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook } from './look-panel.js';
+import { copy } from './agent-tools.js';
+import { hostBind, hostBox, machines, machinesView } from './machines.js';
 import { computerSkeleton, computerBind, computerUpdate } from './computer.js';
 // features.js imports these back; both sides only use them once everything is loaded.
 export { $, S, html, raw, set, gb, one, big, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets, svcState, uptimeLine, act, showLogExplain, editService, bytes, PROVIDER_LABEL, bindKeys, keyButtons, keyState, loadModels, schedule };
@@ -118,7 +120,8 @@ function shell() {
   const nav = (cls) => VIEWS.map((v) => html`<a href="#${v}" data-v="${v}" class="${cls}">${cls === 'bn' ? html`<div aria-hidden="true">${NAV_ICON[v]}</div>` : ''}${t(v)}</a>`);
   set($('#app'), html`<div class="shell">
     <header class="top glass">
-      <div class="brand"><img src="icon.svg" alt=""><span>LocalDeck</span> <small id="hostName"></small></div>
+      <div class="brand"><img src="icon.svg" alt=""><span class="word">LocalDeck</span><button type="button" class="hostb" id="hostBtn" title="${t('sw_title')}" aria-haspopup="true" aria-expanded="false"><span id="hostName"></span><i aria-hidden="true"></i></button></div>
+      <div class="hmenu" id="hostMenu" hidden></div>
       <nav class="tabs" aria-label="views">${nav('tb')}</nav>
       <div class="top-right"><span class="live off" id="live"><i></i><span>${t('disconnected')}</span></span>
         <button class="btn sm" id="lookBtn" title="${t('lk_title')}" aria-label="${t('lk_title')}">${icon('palette')}</button>
@@ -128,7 +131,7 @@ function shell() {
     <div class="demo-bar glass" id="demoBar" hidden>${t('demo_banner')}</div>
     <main id="view"></main>
     <nav class="bottomnav glass" aria-label="views">${nav('bn')}</nav></div>`);
-  $('#lookBtn').onclick = openLook;
+  $('#lookBtn').onclick = openLook; hostBind(); hostBox();
   $('#langBtn').onclick = () => { setLang(getLang() === 'en' ? 'zh-TW' : 'en'); shell(); route(); if (S.demo) loadAgents(); };
   setLive(S.live); // redrawing the shell (language switch) doesn't change the connection
   $('#logoutBtn').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.reload(); };
@@ -187,7 +190,7 @@ function route() {
 
 function update() {
   if (!S.st || !$('#view')) return;
-  set($('#hostName'), S.st.host || '');
+  hostBox();
   const demo = $('#demoBar'); if (demo) demo.hidden = !S.demo;
   UPDATE[S.view]?.();
 }
@@ -668,16 +671,7 @@ async function showLogExplain(id) {
   };
 }
 
-// ---------- overview: machines + digest ----------
-function machines() {
-  const el = $('#peersBox'); if (!el) return;
-  const peers = S.st.peers || [];
-  $('#peersCard')?.toggleAttribute('hidden', !peers.length);
-  if (!peers.length) return;
-  set(el, peers.map((p) => html`<div class="it"><div class="grow"><div class="name">${p.name} <span class="faint small">${p.platform || ''}</span></div>
-    <div class="faint small num">${p.ok ? html`${p.gpu ? `${gb(p.gpu.usedMB)} / ${gb(p.gpu.totalMB)} VRAM · ` : ''}CPU ${p.cpuPct ?? '–'}% · ${t('services_up')} ${p.services.up}/${p.services.total}${p.services.down.length ? ` · ${t('down')}: ${p.services.down.join(', ')}` : ''}` : p.error}</div></div>
-    ${p.ok ? pill(p.services.down.length || p.alerts ? 'warning' : 'good', p.services.down.length ? t('needs_look') : t('up')) : pill('critical', t('unreachable'))}<a class="btn sm" href="${p.url}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">↗</a></div>`));
-}
+// ---------- overview: digest ----------
 async function digestCard() {
   const el = $('#digestBox'); if (!el) return;
   const r = await api('/api/digest');
@@ -864,13 +858,7 @@ function settingsView() {
   $('#fDg').onsubmit = (e) => { e.preventDefault(); const el = e.target.elements; saveSettings({ digest: { enabled: el.en.checked, at: el.at.value, useAi: el.ai.checked } }); };
 
 
-  const peers = s.peers;
-  set($('#setPeers'), html`<div class="form"><div id="peerList">${peers.map((p, i) => html`<div class="chrow"><input data-p="${i}" data-f="name" value="${p.name}" placeholder="${t('name')}" aria-label="${t('name')}" size="8"><input data-p="${i}" data-f="url" value="${p.url}" placeholder="https://other-pc.tailnet.ts.net:8800" aria-label="URL"><input data-p="${i}" data-f="token" value="${p.token}" placeholder="token" aria-label="token" type="password"><button class="btn sm" data-pdel="${i}">✕</button></div>`)}</div>
-    <div class="row mt"><button class="btn sm" id="pAdd">＋ ${t('add')}</button><span class="grow"></span><button class="btn primary sm" id="pSave">${t('save')}</button></div><div class="faint small">${t('peers_note')}</div></div>`);
-  $('#setPeers').querySelectorAll('[data-p]').forEach((inp) => { inp.onchange = () => { peers[+inp.dataset.p][inp.dataset.f] = inp.value; }; });
-  $('#setPeers').querySelectorAll('[data-pdel]').forEach((b) => { b.onclick = () => { peers.splice(+b.dataset.pdel, 1); settingsView(); }; });
-  $('#pAdd').onclick = () => { peers.push({ name: '', url: '', token: '' }); settingsView(); };
-  $('#pSave').onclick = () => saveSettings({ peers });
+  machinesView(s, saveSettings);
 
   const px = s.proxy.ollama; const ls = s.proxy.llamaswap || {};
   set($('#setProxy'), html`<form id="fPx" class="form">
@@ -892,7 +880,7 @@ function settingsView() {
   const wurl = `${base}/widget?key=${key}`; const jurl = `${base}/api/widget?key=${key}`;
   set($('#setConnect'), html`<div class="form small">
     <div class="muted">${t('connect_note')}</div>
-    <label class="fld"><span>${t('read_token')}</span><span class="row"><input id="rtok" type="password" value="${key}" readonly class="grow" aria-label="${t('read_token')}"><button type="button" class="btn sm" id="rtokShow">${t('show')}</button></span></label>
+    <label class="fld"><span>${t('read_token')}</span><span class="row"><input id="rtok" type="password" value="${key}" readonly class="grow" aria-label="${t('read_token')}"><button type="button" class="btn sm" id="rtokShow">${t('show')}</button><button type="button" class="btn sm" id="rtokCopy">${t('lk_copy1')}</button></span></label>
     <div><b>${t('phone_widget')}</b> · <a href="${wurl}" target="_blank" rel="noopener">/widget ↗</a></div>
     <details><summary>Homepage (customapi)</summary><pre class="code">- LocalDeck:
     href: ${base}
@@ -912,6 +900,7 @@ function settingsView() {
 ${base}/api/widget?key=&lt;read token&gt;
 json query: status   ==   ok</pre></details>
     <details><summary>${t('tray')}</summary><pre class="code">node bin/localdeck.js tray</pre><div class="faint">${t('tray_note')}</div></details></div>`);
+  $('#rtokCopy').onclick = () => copy(key);
   $('#rtokShow').onclick = () => { const i = $('#rtok'); i.type = i.type === 'password' ? 'text' : 'password'; };
 
   set($('#setExport'), html`<div class="small muted">${t('export_note')}</div><div class="row mt"><a class="btn sm" href="/api/export/localdeck.json" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">localdeck.json ↗</a><code class="small faint">localdeck export --out localdeck.json</code></div>`);

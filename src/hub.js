@@ -48,6 +48,7 @@ import { KeyStore } from './ai/keys.js';
 import { scanProject } from './ai/scan.js';
 import { buildDigest } from './ai/helpers.js';
 import { pollPeer } from './peers.js';
+import { Links } from './link.js';
 import { findInventory, loadInventory, loadSite, mergeSite, joinProjects } from './repofolio.js';
 
 // Older versions took one failed reading for a crash of everything at once.
@@ -103,6 +104,7 @@ export class Hub extends EventEmitter {
     this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), logger: this.logger });
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.userStopped = new Set();
+    this.links = new Links({ config, name: () => this.config.ui?.name || os.hostname(), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
@@ -285,7 +287,7 @@ export class Hub extends EventEmitter {
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
       alerts: this.alerts.list(),
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
-      peers: Object.values(this.peers), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
+      peers: this.peerList(), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };
     this.prevStatuses = resolved.services;
     if (n === 1) { await this.resumeHold(); await this.previews.reap(this.snap?.processes || []); await this.aiJobs.reap(this.snap?.processes || []); await this.outbox.reap(this.snap?.processes || []); }
@@ -722,6 +724,8 @@ export class Hub extends EventEmitter {
     const results = await Promise.all(list.map((p) => pollPeer(p)));
     this.peers = Object.fromEntries(results.map((r) => [r.name, r]));
   }
+
+  peerList() { return (this.config.peers || []).map((p) => ({ ...(this.peers[p.name] || { name: p.name, url: p.url, ok: null }), linked: Boolean(p.linkKey), back: Boolean(p.linkKey) && this.links.back(p, refreshOf(this.config).peersSec) })); }
 
   // ---- AI tools ----
   mcpCommand() { if (this.config.demo) return null; const c = command({ config: this.config.__file || '' }); return { command: c.node, args: c.args(['mcp']) }; }

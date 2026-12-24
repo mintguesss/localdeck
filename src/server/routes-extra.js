@@ -12,7 +12,8 @@ import { fitModel } from '../gpu/fit.js';
 import { explainLog, parseWindow } from '../ai/helpers.js';
 import { exportForRepofolio, repoOf } from '../repofolio.js';
 import { gitDetail, github, openHere, pull, push } from '../workbench.js';
-import { isDirectLocal } from './pair.js';
+import { isDirectLocal, reachableUrl } from './pair.js';
+import { cleanName } from '../link.js';
 import { describe, ways } from '../preview.js';
 import { tools } from '../ai/landscape.js';
 import { SOURCES } from '../ai/lifecycle.js';
@@ -130,7 +131,16 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   // ---- repofolio, peers, export ----
   if (p === '/api/repofolio') return send(res, 200, hub.repofolio ? { source: hub.repofolio.source, generatedAt: hub.repofolio.generatedAt, byProject: hub.repofolioByProject } : { source: null, byProject: {} }), true;
   if (p === '/api/export/localdeck.json') return send(res, 200, exportForRepofolio(hub, { machine: config.export?.machine })), true;
-  if (p === '/api/peers') return send(res, 200, Object.values(hub.peers)), true;
+  if (p === '/api/peers' && req.method === 'GET') return send(res, 200, hub.peerList ? hub.peerList() : Object.values(hub.peers)), true;
+  if (p === '/api/peers/link' && req.method === 'POST') { // refusals are 409: a 401 would sign this page out
+    if (config.demo) return send(res, 409, { error: 'not in demo mode', code: 'link_demo' }), true;
+    const b = await body(req); const serve = hub.state.tailscale?.serve || []; const port = config.server.port; const secure = req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
+    const mine = reachableUrl({ serve, port }) || reachableUrl({ host: req.headers.host, secure, serve, port });
+    const r = await hub.links.link({ name: b.name ? String(b.name) : '', url: b.url, code: b.code ? String(b.code).slice(0, 40) : '', mine, actor });
+    return send(res, r.ok ? 200 : 409, r.ok ? r : { error: r.code, code: r.code }), true;
+  }
+  if (p === '/api/peers/go' && req.method === 'POST') { const b = await body(req); const r = config.demo ? { code: 'link_demo' } : await hub.links.go({ name: String(b.name || ''), page: String(b.page || '') }); return send(res, r.ok ? 200 : 409, r.ok ? r : { error: r.code, code: r.code }), true; }
+  if (p === '/api/peers/remove' && req.method === 'POST') { const b = await body(req); const left = (config.peers || []).filter((x) => x.name !== b.name); if (left.length === (config.peers || []).length) return send(res, 404, { error: 'unknown computer' }), true; saveConfig(config, { peers: left }); delete hub.peers[b.name]; hub.audit({ actor, action: 'unlink', ok: true, what: String(b.name).slice(0, 40) }); return send(res, 200, { ok: true }), true; }
 
   // ---- model library ----
   if (p === '/api/models' && req.method === 'GET') {
@@ -330,9 +340,9 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
       notify: { minLevel: config.notify.minLevel, channels: maskedChannels(config.notify.channels), types: channelTypes(), fields: channelFields() },
       digest: config.digest,
       ai: { provider: config.ai.provider, anthropic: { model: config.ai.anthropic?.model, effort: config.ai.anthropic?.effort }, openai: { model: config.ai.openai?.model, baseUrl: config.ai.openai?.baseUrl }, google: { model: config.ai.google?.model }, xai: { model: config.ai.xai?.model }, toolModel: config.ai.toolModel || '', ollama: { model: config.ai.ollama?.model, vramMB: config.ai.ollama?.vramMB } },
-      peers: (config.peers || []).map((x) => ({ name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '' })),
+      peers: (config.peers || []).map((x) => { const p = hub.peers?.[x.name]; return { name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '', linked: Boolean(x.linkKey), back: Boolean(x.linkKey) && Boolean(hub.links?.back(x, hub.config.refresh?.peersSec)), state: p ? { ok: p.ok, code: p.code || '', error: p.error || '', full: Boolean(p.full) } : null }; }),
       proxy: config.proxy, demo: Boolean(config.demo),
-      ui: { theme: config.ui?.theme || 'violet', look: config.ui?.look || null },
+      ui: { theme: config.ui?.theme || 'violet', look: config.ui?.look || null, name: config.ui?.name || '', host: hub.state.host || '' },
       models: { dirs: (config.models?.dirs || []).map((d) => (typeof d === 'string' ? d : d.dir)), projectDirs: config.models?.projectDirs !== false },
       // read-only token for widgets, /metrics, the tray and phones (not the login token)
       read: { token: config.auth.readToken || '', port: config.server.port },
@@ -349,7 +359,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
       for (const k of ['google', 'xai']) if (b.ai[k]) patch.ai[k] = { model: String(b.ai[k].model || '').trim().slice(0, 80) }; if ('toolModel' in b.ai) patch.ai.toolModel = ['opus', 'sonnet', 'haiku'].includes(b.ai.toolModel) ? b.ai.toolModel : '';
       if (b.ai.ollama) patch.ai.ollama = { model: String(b.ai.ollama.model || ''), vramMB: Number(b.ai.ollama.vramMB) || 4000 };
     }
-    if (Array.isArray(b.peers)) patch.peers = b.peers.slice(0, 20).filter((x) => x.name && /^https?:\/\//.test(x.url)).map((x, i) => { const old = (config.peers || []).find((o) => o.name === x.name) || {}; return { name: String(x.name).slice(0, 40), url: String(x.url), ...(x.tokenEnv ? { tokenEnv: String(x.tokenEnv) } : x.token ? { token: String(x.token).startsWith('••••') ? old.token : String(x.token) } : {}) }; });
+    if (Array.isArray(b.peers)) patch.peers = b.peers.slice(0, 20).filter((x) => x.name && /^https?:\/\//.test(x.url)).map((x, i) => { const old = (config.peers || []).find((o) => o.name === x.name) || (config.peers || []).find((o) => o.url === x.url) || {}; const token = String(x.token || '').trim(); return { name: String(x.name).slice(0, 40), url: String(x.url).trim(), ...(old.mac ? { mac: old.mac } : {}), ...(old.linkKey ? { linkKey: old.linkKey } : {}), ...(x.tokenEnv ? { tokenEnv: String(x.tokenEnv) } : token ? { token: token.startsWith('••••') ? old.token : token } : {}) }; });
     if (b.proxy?.ollama || b.proxy?.llamaswap) {
       patch.proxy = {};
       if (b.proxy.ollama) patch.proxy.ollama = { ...config.proxy.ollama, enabled: Boolean(b.proxy.ollama.enabled), port: Number(b.proxy.ollama.port) || 11435 };
@@ -360,12 +370,13 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     }
     if (b.ui?.theme && ['violet', 'graphite'].includes(b.ui.theme)) patch.ui = { ...(config.demo ? config.ui : {}), theme: b.ui.theme };
     if (b.ui && 'look' in b.ui) patch.ui = { ...(config.demo ? config.ui : {}), ...patch.ui, look: cleanLook(b.ui.look) };
+    if (b.ui && 'name' in b.ui) patch.ui = { ...(config.demo ? config.ui : {}), ...patch.ui, name: cleanName(b.ui.name) };
     const errors = validate({ ...config, ...patch });
     if (errors.length) return send(res, 400, { error: errors.join('; ') }), true;
     saveConfig(config, patch);
     hub.audit({ actor, action: 'settings', keys: Object.keys(patch) });
     if (patch.ai) await rebuildAssistant();
-    if (patch.peers) hub.pollPeers().catch(() => {});
+    if (patch.peers) await hub.pollPeers().catch(() => {}); // the page shows at once whether it worked
     return send(res, 200, { ok: true, restartNeeded: Boolean(patch.proxy) }), true;
   }
   if (p === '/api/notify/test' && req.method === 'POST') {
