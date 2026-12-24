@@ -250,7 +250,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         return send(res, 200, { ok: true, gpu: config.gpu });
       }
       const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
-      if (hub.fleet && await allRoutes({ req, res, p, url, hub, config, send, body, actor, restart })) return;
+      if (hub.fleet && await allRoutes({ req, res, p, url, hub, config, send, body, rawBody, actor, restart })) return;
       if (await agentRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (await computerRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (p === '/api/peers/go' && req.method === 'POST' && !config.demo) { // is it there, and can it be shown?

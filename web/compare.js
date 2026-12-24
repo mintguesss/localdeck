@@ -2,17 +2,17 @@
 // that is nowhere else. Only facts git gives; no page code, so it can be tested.
 
 // rows: what /api/all answers. -> [{ key, name, state, on: [{ c, here, id, ok, head, ahead, behind, dirty, at }] }]
-// state: both (unsaved work on two), dirty, push, pull, differ, same
+// state: both (unsaved work on two), twin (the same work on both), dirty, push, pull, differ, same
 export function sameProjects(rows) {
   const by = new Map();
-  for (const r of rows) for (const p of r.projects || []) { if (!p.key) continue; if (!by.has(p.key)) by.set(p.key, []); by.get(p.key).push({ c: r.name, here: Boolean(r.here), ok: r.ok, id: p.id, name: p.name, head: p.head, branch: p.branch, ahead: p.ahead, behind: p.behind, dirty: p.dirty, at: p.lastCommitAt }); }
+  for (const r of rows) for (const p of r.projects || []) { if (!p.key) continue; if (!by.has(p.key)) by.set(p.key, []); by.get(p.key).push({ c: r.name, here: Boolean(r.here), ok: r.ok, id: p.id, name: p.name, head: p.head, branch: p.branch, ahead: p.ahead, behind: p.behind, dirty: p.dirty, work: p.work || null, at: p.lastCommitAt }); }
   const out = [];
   for (const [key, on] of by) {
     if (new Set(on.map((x) => x.c)).size < 2) continue; const dirty = on.filter((x) => x.dirty); const heads = new Set(on.map((x) => x.head).filter(Boolean));
-    const state = dirty.length > 1 ? 'both' : dirty.length ? 'dirty' : on.some((x) => x.ahead) ? 'push' : on.some((x) => x.behind) ? 'pull' : heads.size > 1 && new Set(on.map((x) => x.branch)).size === 1 ? 'differ' : 'same';
+    const state = dirty.length > 1 && dirty.every((x) => x.work && x.work === dirty[0].work) ? 'twin' : dirty.length > 1 ? 'both' : dirty.length ? 'dirty' : on.some((x) => x.ahead) ? 'push' : on.some((x) => x.behind) ? 'pull' : heads.size > 1 && new Set(on.map((x) => x.branch)).size === 1 ? 'differ' : 'same';
     out.push({ key, name: on[0].name, state, on });
   }
-  const rank = ['both', 'dirty', 'push', 'pull', 'differ', 'same']; return out.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state) || a.name.localeCompare(b.name));
+  const rank = ['both', 'dirty', 'twin', 'push', 'pull', 'differ', 'same']; return out.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state) || a.name.localeCompare(b.name));
 }
 
 // One list of what needs a hand, across all of them, the pressing first.

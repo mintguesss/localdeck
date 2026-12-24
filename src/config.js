@@ -66,7 +66,7 @@ export const DEFAULTS = {
   agents: { enabled: true, minutes: 15, turns: 40, perDay: 20, parallel: 2, workDir: '', schedules: [] },
   peers: [],                      // other LocalDeck instances: [{ name, url, token | tokenEnv, mac, linkKey }]; linkKey: see src/link.js
   proxy: {
-    ollama: { enabled: false, port: 11435, upstream: 'http://127.0.0.1:11434', host: '127.0.0.1', waitSec: 120 },
+    ollama: { enabled: false, port: 11435, upstream: 'http://127.0.0.1:11434', host: '127.0.0.1', waitSec: 120, borrow: false, lend: false }, // borrow, lend: use the models of a linked computer, let it use these
     // llama-swap loads models on demand; this asks the scheduler first. models: { name: MB } sizes, else defaultMB.
     llamaswap: { enabled: false, port: 8091, upstream: 'http://127.0.0.1:8080', host: '127.0.0.1', waitSec: 120, models: {}, defaultMB: 6000 },
   },

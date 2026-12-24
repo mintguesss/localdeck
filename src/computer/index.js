@@ -110,6 +110,7 @@ export class Computer {
   }
   async runRule(r) {
     const h = this.hub; const s = r.do.target && h.service(r.do.target); const x = h.scheduler.exec; let out;
+    if (r.do.on) { out = await h.crew.there(r.do.on, r.do); h.audit({ actor: 'automation', action: r.do.type, service: `${r.do.on}: ${r.do.target}`, ok: out.ok, message: out.message }); return out; }
     if (r.do.type === 'notify') { await h.notify({ level: 'warn', key: `rule-${r.id}`, state: this.now().toISOString(), force: true, title: r.name || r.id, body: r.do.text || '' }); out = { ok: true, message: 'sent' }; } else if (r.do.type === 'mode') out = h.startMode(r.do.target, { actor: 'automation' });
     else if (r.do.type === 'unload') out = !s ? { ok: false, message: 'gone' } : await x.isBusy(s) ? { ok: false, message: 'busy' } : s.gpu?.preempt === 'ollama-unload' ? await x.unloadOllama(s) : await x.unload(s);
     else out = await h.act(r.do.target, r.do.type, { actor: 'automation' });

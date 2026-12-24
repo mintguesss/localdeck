@@ -18,7 +18,7 @@ function cleanSettings(b) {
   if (Array.isArray(b.automations)) out.automations = b.automations.slice(0, 50).map((r) => ({
     id: str(r.id, 40), name: str(r.name, 60), enabled: r.enabled !== false, pauseMin: Math.min(1440, Math.max(1, Number(r.pauseMin) || 10)),
     when: { type: WHEN.includes(r.when?.type) ? r.when.type : str(r.when?.type, 20), value: typeof r.when?.value === 'number' ? r.when.value : str(r.when?.value, 80), ...(r.when?.drive ? { drive: str(r.when.drive, 60) } : {}), ...(days(r.when?.days).length ? { days: days(r.when.days) } : {}) },
-    do: { type: DO.includes(r.do?.type) ? r.do.type : str(r.do?.type, 20), ...(r.do?.target ? { target: str(r.do.target, 60) } : {}), ...(r.do?.text ? { text: str(r.do.text, 300) } : {}) },
+    do: { type: DO.includes(r.do?.type) ? r.do.type : str(r.do?.type, 20), ...(r.do?.target ? { target: str(r.do.target, 60) } : {}), ...(r.do?.text ? { text: str(r.do.text, 300) } : {}), ...(r.do?.on ? { on: str(r.do.on, 40) } : {}) },
   }));
   return out;
 }

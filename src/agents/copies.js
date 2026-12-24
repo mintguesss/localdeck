@@ -75,16 +75,17 @@ async function merge(cur, from, to, keep) {
 // Put kept changes into the project's folder, or take them out again, as
 // ordinary uncommitted changes. Files edited in the meantime are merged when the
 // edits do not touch. All of it fits, or nothing is written.
-export async function putChanges(top, keep, { reverse = false } = {}) {
+export async function putChanges(top, keep, { reverse = false, dry = false } = {}) {
   let files; try { files = JSON.parse(await fsp.readFile(path.join(keep, 'files.json'), 'utf8')); } catch { return { ok: false, message: 'the changes are gone' }; }
-  const root = await fsp.realpath(top); const todo = []; const clash = [];
+  const root = await fsp.realpath(top); const todo = []; const clash = []; let merged = 0;
   for (const [i, f] of files.entries()) {
     const file = path.resolve(root, f.path); if (!file.startsWith(root + path.sep) || path.relative(root, file).split(path.sep)[0] === '.git') return { ok: false, message: `${f.path} is outside the project` };
     let up = path.dirname(file); while (!fs.existsSync(up)) up = path.dirname(up); const real = await fsp.realpath(up); if (real !== root && !real.startsWith(root + path.sep)) return { ok: false, message: `${f.path} is outside the project` };
     const [a, b] = [await read(path.join(keep, `${i}.before`)), await read(path.join(keep, `${i}.after`))]; const [from, to] = reverse ? [b, a] : [a, b]; const cur = await read(file);
-    if (same(cur, to)) continue; if (same(cur, from)) { todo.push([file, to, cur]); continue; } const m = await merge(cur, from, to, keep); if (m) todo.push([file, m, cur]); else clash.push(f.path);
+    if (same(cur, to)) continue; if (same(cur, from)) { todo.push([file, to, cur]); continue; } const m = await merge(cur, from, to, keep); if (m) { todo.push([file, m, cur]); merged++; } else clash.push(f.path);
   }
   if (clash.length) return { ok: false, code: 'conflict', files: clash.slice(0, 8), message: `changed in the meantime: ${clash.slice(0, 8).join(', ')}` };
+  if (dry) return { ok: true, n: todo.length, merged };
   const done = [];
   try { for (const [file, to, cur] of todo) { done.push([file, cur]); if (to === null) await fsp.rm(file); else { await fsp.mkdir(path.dirname(file), { recursive: true }); await fsp.writeFile(file, to); } } } catch (e) {
     for (const [file, cur] of done.reverse()) { try { if (cur === null) await fsp.rm(file, { force: true }); else await fsp.writeFile(file, cur); } catch { /* reported below */ } } return { ok: false, message: e.message };

@@ -133,7 +133,7 @@ async function endMode() {
 }
 const slug = (x) => String(x).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 export async function editModes() {
-  const list = (await loadModes()).map(({ plan, ...m }) => JSON.parse(JSON.stringify(m)));
+  const list = (await loadModes()).map(({ plan, ...m }) => JSON.parse(JSON.stringify(m))); const far = S.cfg.linked && !S.demo ? ((await api('/api/all/choices').catch(() => null))?.data || []) : [];
   const d = $('#dlg'); const svcs = S.cfg.services.filter((s) => !s.self);
   const pick = (m, i, k) => html`<div class="fld"><span>${t(`mode_${k}`)}</span><div class="row checks">${svcs.filter((s) => k !== 'unload' || s.gpu).map((s) => html`<label class="chip"><input type="checkbox" data-m="${i}" data-k="${k}" value="${s.id}" ${(m[k] || []).includes(s.id) ? raw('checked') : ''}> ${s.name || s.id}</label>`)}</div></div>`;
   const draw = () => {
@@ -141,11 +141,12 @@ export async function editModes() {
       ${list.map((m, i) => html`<div class="mode-edit"><div class="row"><input class="grow" data-m="${i}" data-k="name" value="${m.name || ''}" placeholder="${t('mode_name_ph')}" aria-label="${t('name')}"><button class="btn sm danger" type="button" data-mdrop="${i}">${t('remove')}</button></div>
         ${pick(m, i, 'unload')}${pick(m, i, 'stop')}${pick(m, i, 'start')}
         <div class="grid2"><label class="fld"><span>${t('mode_hold')}</span><select data-m="${i}" data-k="holdFor"><option value="">–</option>${svcs.filter((s) => s.gpu).map((s) => html`<option value="${s.id}" ${s.id === m.holdFor ? raw('selected') : ''}>${s.name || s.id}</option>`)}</select></label>
-          <label class="fld"><span>${t('mode_hold_min')}</span><input type="number" min="1" max="1440" data-m="${i}" data-k="holdMin" value="${m.holdMin || 120}"></label></div></div>`)}
+          <label class="fld"><span>${t('mode_hold_min')}</span><input type="number" min="1" max="1440" data-m="${i}" data-k="holdMin" value="${m.holdMin || 120}"></label>${far.map((r) => html`<label class="fld"><span>${t('mode_there', { x: r.name })}</span><select data-m="${i}" data-k="there" data-far="${r.name}"><option value="">${t(r.ok ? 'mode_there_no' : 'unreachable')}</option>${[...r.modes, ...(m.there?.[r.name] && !r.modes.some((y) => y.id === m.there[r.name]) ? [{ id: m.there[r.name], name: m.there[r.name] }] : [])].map((y) => html`<option value="${y.id}" ${y.id === m.there?.[r.name] ? raw('selected') : ''}>${y.name}</option>`)}</select></label>`)}</div></div>`)}
       <div id="modeErr" class="small" role="alert"></div>
       <div class="row mt"><button class="btn sm" type="button" id="mAdd">＋ ${t('add')}</button><span class="grow"></span><button class="btn" type="button" id="mCancel">${t('cancel')}</button><button class="btn primary" type="button" id="mSave">${t('save')}</button></div></div>`);
     d.querySelectorAll('[data-k]').forEach((x) => { x.onchange = () => {
       const m = list[+x.dataset.m]; const k = x.dataset.k;
+      if (k === 'there') { m.there = { ...m.there, [x.dataset.far]: x.value }; if (!x.value) delete m.there[x.dataset.far]; return; }
       if (x.type === 'checkbox') { const on = new Set(m[k] || []); if (x.checked) on.add(x.value); else on.delete(x.value); m[k] = [...on]; } else m[k] = k === 'holdMin' ? Number(x.value) : x.value;
     }; });
     d.querySelectorAll('[data-mdrop]').forEach((x) => { x.onclick = () => { list.splice(+x.dataset.mdrop, 1); draw(); }; });

@@ -44,7 +44,7 @@ export class Via {
       try {
         const r = await fetch(cleanUrl(peer.url) + path, { method, redirect: 'manual', headers: { cookie: s.cookie, 'x-localdeck': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
         if (r.status === 401) { if (!fresh) continue; return { code: 'peer_ended' }; }
-        const data = await r.json().catch(() => null); return r.ok ? { status: r.status, data } : { status: r.status, code: data?.code || '', error: data?.message || data?.error || `HTTP ${r.status}` };
+        const data = await r.json().catch(() => null); return r.ok ? { status: r.status, data } : { status: r.status, code: data?.code || '', error: data?.message || data?.error || `HTTP ${r.status}`, ...(Array.isArray(data?.files) ? { files: data.files } : {}) };
       } catch { return { code: 'peer_silent' }; }
     }
   }

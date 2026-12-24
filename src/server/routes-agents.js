@@ -30,7 +30,7 @@ export async function agentRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/agents/inbox' && post) { const b = await body(req); hub.outbox.delivered({ id: String(b.id || ''), ok: b.ok === true, error: String(b.error || '').slice(0, 200) }); return send(res, 200, { ok: true }), true; }
   if (p === '/api/agents/outbox' && post) {
     const b = await body(req); const id = String(b.id || ''); const box = hub.outbox;
-    const DO = { add: () => { const target = hub.aiTarget({ key: b.key && String(b.key), project: b.project && String(b.project) }); return box.add({ text: b.text, target, ai: target?.ai || String(b.ai || 'claude'), auto: b.auto, can: b.can, lang: lang(b.lang) }); }, edit: () => box.edit(id, b), move: () => box.move(id, Number(b.by) || 0), remove: () => box.remove(id), clear: () => box.clear(), again: () => box.again(id), send: () => box.send(id), stop: () => box.stop(id) };
+    const DO = { add: () => { const target = hub.aiTarget({ key: b.key && String(b.key), project: b.project && String(b.project) }); return box.add({ text: b.text, target, ai: target?.ai || String(b.ai || 'claude'), auto: b.auto, can: b.can, lang: lang(b.lang), any: typeof b.any === 'string' ? b.any : '' }); }, edit: () => box.edit(id, b), move: () => box.move(id, Number(b.by) || 0), remove: () => box.remove(id), clear: () => box.clear(), again: () => box.again(id), send: () => box.send(id), stop: () => box.stop(id) };
     if (!Object.hasOwn(DO, b.op)) return answer({ ok: false, message: 'unknown action' }); return answer(await DO[b.op]());
   }
 

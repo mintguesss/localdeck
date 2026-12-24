@@ -275,8 +275,9 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/modes' && req.method === 'GET') return send(res, 200, { modes: hub.modes(), active: hub.mode }), true;
   if (p === '/api/modes' && req.method === 'PUT') {
     const b = await body(req); if (!Array.isArray(b.modes)) return send(res, 400, { error: 'modes must be a list' }), true;
+    const there = (o) => { const l = Object.entries(o && typeof o === 'object' ? o : {}).filter(([n, id]) => n && n.length <= 40 && /^[a-z0-9][a-z0-9-]*$/.test(id || '')).slice(0, 20); return l.length ? Object.fromEntries(l) : null; };
     const ids = (x) => [...new Set((Array.isArray(x) ? x : []).map(String))].slice(0, 50);
-    const modes = b.modes.slice(0, 30).map((x) => ({ id: String(x.id || '').trim(), name: String(x.name || x.id || '').trim().slice(0, 40), unload: ids(x.unload), stop: ids(x.stop), start: ids(x.start), ...(x.holdFor ? { holdFor: String(x.holdFor), holdMin: Math.min(1440, Math.max(1, Math.round(Number(x.holdMin) || 120))) } : {}) }));
+    const modes = b.modes.slice(0, 30).map((x) => ({ id: String(x.id || '').trim(), name: String(x.name || x.id || '').trim().slice(0, 40), unload: ids(x.unload), stop: ids(x.stop), start: ids(x.start), ...(x.holdFor ? { holdFor: String(x.holdFor), holdMin: Math.min(1440, Math.max(1, Math.round(Number(x.holdMin) || 120))) } : {}), ...(there(x.there) ? { there: there(x.there) } : {}) }));
     const r = await apply({ modes }); return send(res, r.status, r.status === 200 ? { modes: hub.modes(), active: hub.mode } : r.data), true;
   }
   if (p === '/api/modes/end' && req.method === 'POST') { const b = await body(req); const r = await hub.endMode({ restore: b.restore !== false, actor }); return send(res, r.blocked ? 409 : r.ok ? 200 : 500, r), true; }
@@ -364,7 +365,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     if (Array.isArray(b.peers)) patch.peers = b.peers.slice(0, 20).filter((x) => x.name && /^https?:\/\//.test(x.url)).map((x, i) => { const old = (config.peers || []).find((o) => o.name === x.name) || (config.peers || []).find((o) => o.url === x.url) || {}; const token = String(x.token || '').trim(); return { name: String(x.name).slice(0, 40), url: String(x.url).trim(), ...(old.mac ? { mac: old.mac } : {}), ...(old.linkKey ? { linkKey: old.linkKey } : {}), ...(old.watch === undefined ? {} : { watch: old.watch }), ...(x.tokenEnv ? { tokenEnv: String(x.tokenEnv) } : token ? { token: token.startsWith('••••') ? old.token : token } : {}) }; });
     if (b.proxy?.ollama || b.proxy?.llamaswap) {
       patch.proxy = {};
-      if (b.proxy.ollama) patch.proxy.ollama = { ...config.proxy.ollama, enabled: Boolean(b.proxy.ollama.enabled), port: Number(b.proxy.ollama.port) || 11435 };
+      if (b.proxy.ollama) patch.proxy.ollama = { ...config.proxy.ollama, enabled: Boolean(b.proxy.ollama.enabled), port: Number(b.proxy.ollama.port) || 11435, borrow: Boolean(b.proxy.ollama.borrow), lend: Boolean(b.proxy.ollama.lend) };
       if (b.proxy.llamaswap) {
         const l = b.proxy.llamaswap;
         patch.proxy.llamaswap = { ...config.proxy.llamaswap, enabled: Boolean(l.enabled), port: Number(l.port) || 8091, upstream: /^https?:\/\//.test(l.upstream || '') ? String(l.upstream).replace(/\/$/, '') : config.proxy.llamaswap.upstream, defaultMB: Number(l.defaultMB) || config.proxy.llamaswap.defaultMB };
@@ -375,11 +376,12 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     if (b.ui && 'name' in b.ui) patch.ui = { ...(config.demo ? config.ui : {}), ...patch.ui, name: cleanName(b.ui.name) };
     const errors = validate({ ...config, ...patch });
     if (errors.length) return send(res, 400, { error: errors.join('; ') }), true;
+    const running = (c) => JSON.stringify(['ollama', 'llamaswap'].map((k) => { const { borrow, lend, ...x } = c.proxy?.[k] || {}; return x; })); const was = running(config);
     saveConfig(config, patch);
     hub.audit({ actor, action: 'settings', keys: Object.keys(patch) });
     if (patch.ai) await rebuildAssistant();
     if (patch.peers) await hub.pollPeers().catch(() => {}); // the page shows at once whether it worked
-    return send(res, 200, { ok: true, restartNeeded: Boolean(patch.proxy) }), true;
+    return send(res, 200, { ok: true, restartNeeded: Boolean(patch.proxy) && was !== running(config) }), true;
   }
   if (p === '/api/notify/test' && req.method === 'POST') {
     await hub.notify({ level: 'warn', key: 'test', state: String(Date.now()), force: true, title: 'LocalDeck test', body: 'If you can read this, notifications work.' });

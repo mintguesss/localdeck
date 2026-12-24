@@ -7,6 +7,7 @@ import { $, S, html, raw, set, ago, toast, api, dialog } from './app.js';
 import { fold } from './pages.js';
 import { paint } from './projects.js';
 import { icon } from './icons.js';
+import { AT } from './base.js';
 import { md, patchFiles } from './md.js';
 import { cmdBox, copy, installBox, toolClick, tools } from './agent-tools.js';
 import { placeName, talkBind, talkSkeleton, talkView } from './talk.js';
@@ -113,10 +114,11 @@ async function askSubmit(e) {
 export async function handOver(b) {
   if (!S.ag) await loadAgents();
   if (!usable().length) { const x = S.ag?.tools?.[0]; if (await dialog(html`<h3>${t('hand_none')}</h3><p class="muted">${t('hand_none_s')}</p>${x ? installBox(x) : ''}`, [{ label: t('cancel'), value: false }, { label: t('hand_see'), value: true, cls: 'primary' }])) location.hash = '#ai/keys'; return; }
-  const { projects: many, ...first } = b; let job = many ? { ...first, project: many[0].id, models: many[0].models } : first; let who = pick().id; let model = ''; let text = '';
+  const { projects: many, ...first } = b; let job = many ? { ...first, project: many[0].id, models: many[0].models } : first; let who = pick().id; let model = ''; let text = ''; let on = ''; let spots = null;
+  if (job.kind === 'ask' && S.cfg.linked && !S.demo) { const r = await api('/api/all/place', { method: 'POST', body: { project: job.project, ai: who } }).catch(() => null); if (r?.ok && r.data.list.length > 1) spots = r.data; }
   const choice = dialog(html`<h3>${t(`ho_${job.kind}`)}</h3><div class="form" id="hoForm"><p class="muted" id="hoWhat"></p>
     ${job.kind === 'ask' ? html`<textarea name="text" rows="3" maxlength="4000" placeholder="${t('hand_ph')}" aria-label="${t('hand_t')}"></textarea>` : ''}
-    <div class="grid2">${many?.length > 1 ? html`<label class="fld"><span>${t('project')}</span><select name="project">${many.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select></label>` : ''}<label class="fld"><span>${t('who_does')}</span>${aiSelect(who)}</label><label class="fld" id="hoModel"></label></div>
+    <div class="grid2">${many?.length > 1 ? html`<label class="fld"><span>${t('project')}</span><select name="project">${many.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select></label>` : ''}<label class="fld"><span>${t('who_does')}</span>${aiSelect(who)}</label><label class="fld" id="hoModel"></label>${spots ? html`<label class="fld"><span>${t('pl_where')}</span><select name="on"><option value="">${t('pl_here')}</option><option value="auto">${t('pl_best', { x: spots.list[0].name })}</option>${spots.list.filter((x) => !x.here).map((x) => html`<option value="${x.name}">${x.name}</option>`)}</select></label>` : ''}</div>
     ${job.kind === 'ask' ? '' : html`<details class="fold"><summary><span class="fold-t">${t('ho_sent')}</span></summary><div class="fold-b"><pre class="log words" id="hoText"></pre></div></details>`}<p class="faint">${t('ho_safe')}</p></div>`,
   [{ label: t('cancel'), value: false }, { label: t('hand_go'), value: true, cls: 'primary' }]);
   const form = $('#hoForm'); const go = $('#dlg [data-i="1"]');
@@ -126,9 +128,14 @@ export async function handOver(b) {
     set($('#hoWhat'), r.ok ? [r.data.title, r.data.project && !r.data.title.includes(r.data.project) ? r.data.project : ''].filter(Boolean).join(' · ') : codeWord(r.data)); if (r.ok) $('#hoText').textContent = r.data.prompt;
   };
   form.oninput = (e) => { if (e.target.name === 'text') text = e.target.value; };
-  form.onchange = (e) => { const { name, value } = e.target; if (name === 'text') return; if (name === 'ai') { who = value; model = ''; } if (name === 'model') model = value; if (name === 'project') { const p = many.find((x) => x.id === value); job = { ...job, project: p.id, models: p.models }; } fill(); };
+  form.onchange = (e) => { const { name, value } = e.target; if (name === 'text') return; if (name === 'ai') { who = value; model = ''; } if (name === 'model') model = value; if (name === 'on') on = value; if (name === 'project') { const p = many.find((x) => x.id === value); job = { ...job, project: p.id, models: p.models }; } fill(); };
   fill(); form.querySelector('textarea')?.focus();
-  if (!await choice) return; if (job.kind === 'ask') { if (text.trim().length < 3) return; job = { ...job, text }; } await send(job, who, model);
+  if (!await choice) return; if (job.kind === 'ask') { if (text.trim().length < 3) return; job = { ...job, text }; }
+  if (on && spots) {
+    const r = await api('/api/all/job', { method: 'POST', body: { on, key: spots.key, text, ai: who, model, lang: getLang() } }); if (!r.ok) return toast(`✕ ${codeWord(r.data)}`, 6000);
+    if (!r.data.here) { toast(`✓ ${t('pl_given', { x: r.data.name })}`, 5000); if (!AT) location.href = `/at/${encodeURIComponent(r.data.name)}/#ai/job/${r.data.id}`; return; }
+  }
+  await send(job, who, model);
 }
 
 // ---------- one job ----------
@@ -144,9 +151,10 @@ const trail = (steps) => html`<ol class="trail">${steps.slice(-40).map((s) => ht
 const waitBox = (r, k) => html`<div class="working"><div class="pv-h"><span class="spin"></span><b>${t(r.state === 'queued' ? 'job_queued' : k)}</b><span class="faint">${r.aiName}</span><span class="grow"></span><button class="btn sm" data-j="stop">${t('stop')}</button></div>${trail(r.steps)}</div>`;
 const note = (kind, ic, title, text, more = '') => html`<div class="note ${kind}">${icon(ic)}<div class="grow">${title ? html`<b>${title}</b>` : ''}${text ? html`<p>${text}</p>` : ''}</div>${more}</div>`;
 const failBox = (r) => note(r.state === 'stopped' ? '' : 'bad', r.state === 'stopped' ? 'stop' : 'alert', t(r.state === 'stopped' ? 'ph_stopped' : 'ph_failed'), failWord(r.error) || r.error);
-function diffView(j) {
-  return html`<div class="diffs">${A.patch.map((f, i) => {
-    const x = j.change.files.find((y) => y.path === f.path); const lines = f.lines.map((l) => html`<div class="${{ '+': 'p', '-': 'm', '@': 'at' }[l.c] || ''}">${l.t || ' '}</div>`);
+const diffView = (j) => diffs(A.patch, j.change.files);
+export function diffs(patch, files = []) {
+  return html`<div class="diffs">${patch.map((f, i) => {
+    const x = files.find((y) => y.path === f.path); const lines = f.lines.map((l) => html`<div class="${{ '+': 'p', '-': 'm', '@': 'at' }[l.c] || ''}">${l.t || ' '}</div>`);
     return html`<details class="diff" ${i < 3 ? raw('open') : ''}><summary><b class="ellipsis grow">${f.path}</b>${f.kind === 'changed' ? '' : html`<span class="faint">${t(`fk_${f.kind}`)}</span>`}${x?.plus ? html`<span class="plus num">+${x.plus}</span>` : ''}${x?.minus ? html`<span class="minus num">−${x.minus}</span>` : ''}</summary>${f.binary ? html`<p class="faint">${t('fk_binary')}</p>` : html`<div class="code">${lines}${f.more ? html`<div class="at">${t('and_more', { n: f.more })}</div>` : ''}</div>`}</details>`;
   })}</div>`;
 }

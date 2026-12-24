@@ -26,6 +26,10 @@ src/link.js              two LocalDecks that trust each other: keys and one-time
 src/server/via.js        shows a linked computer under /at/<name>/
 src/fleet.js             all linked computers as one: brief, index, outage log
 src/update.js            LocalDeck updating itself from git
+src/carry.js             uncommitted work taken to the same project elsewhere, and back out
+src/crew.js              the idle computer, modes and rules elsewhere, borrowed models
+src/agents/handoff.js    a conversation written down for another computer
+src/ai/setup.js          how the AI tools are set up, to compare computers
 src/repofolio.js         read repofolio inventory.json, publish localdeck.json
 src/demo.js              demo hub with made-up data (localdeck demo)
 src/rules.js             SERVERS.md tables, exposure rules, registry drift, free-port suggestions

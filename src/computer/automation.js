@@ -16,6 +16,7 @@ export function checkRule(r, { services = [], modes = [] } = {}) {
   if (r.when.type === 'service-down' && !services.some((s) => s.id === r.when.value)) return bad(`unknown service "${r.when.value}"`);
   if (r.when.type === 'time' && !TIME.test(r.when.value || '')) return bad('time must be HH:MM');
   if (!DO.includes(r.do?.type)) return bad('unknown action');
+  if (r.do.on) return ['unload', 'stop', 'start', 'mode'].includes(r.do.type) && /^[a-z0-9][\w-]*$/i.test(r.do.target || '') ? null : bad('this cannot be done on another computer');
   if (['unload', 'stop', 'start'].includes(r.do.type) && !services.some((s) => s.id === r.do.target && !s.self)) return bad(`unknown service "${r.do.target}"`);
   if (r.do.type === 'mode' && !modes.some((m) => m.id === r.do.target)) return bad(`unknown mode "${r.do.target}"`);
   return null;

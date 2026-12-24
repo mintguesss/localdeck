@@ -330,6 +330,19 @@ That sets up both sides. Each computer's name can be changed in the same place. 
 
 A computer that is off stays on the page with what it said last. Each one still works on its own.
 
+![All computers on one page](docs/screenshots/all.jpg)
+
+**Taking work along.**
+- *Uncommitted changes*: `Take to …` shows the difference first, then puts the changes into the same project on the other computer, still uncommitted. Changes on both sides are merged when they do not touch; otherwise nothing is written. `Take back out` removes them again. Files that look like keys are left behind, and the first computer keeps its changes.
+- *Conversations*: `Hand over` lets Claude write down where a conversation stands (in a read-only copy of it). You read and change that text, and it starts a new conversation on the other computer.
+- *One waiting list*: write work down for any computer, or for whichever is idle. Two computers on the same Claude subscription take turns, the oldest first.
+- *AI setup compared*: which computer lacks which skill, plugin or MCP tool, and whether `CLAUDE.md` differs. Instructions and skills can be taken over after you have seen them; settings that can hold keys are compared by name only.
+
+**Helping each other.**
+- *The idle one*: a question or a waiting item can go to the computer with the most room. It looks at memory, graphics card, processor, whether the copy of the project is up to date, and where the uncommitted work is.
+- *Models*: with the Ollama proxy, a request that finds no room here (or no such model) can use the Ollama of a linked computer. Both sides have to switch it on under **Settings → Model proxies**; a lent model only runs while there is free VRAM.
+- *Modes and rules* can include another computer: one button prepares both, or a game starting on the laptop frees the card on the desktop. The other computer accepts only what a rule may do: unload, start or stop a service, switch a mode.
+
 **What linking means.** Whoever can use one of the two can use both. Each side holds a key made only for this pair. The key opens the status and a one-time sign-in (one minute, one use), nothing else. When you switch, the computer you are connected to signs in to the other one with it and passes its pages on, so both need to be on. Login tokens are not exchanged, and only a hash of the key is stored on the side that accepts it. Removing a computer from the list ends its key at once. Every link and every switch is in the audit log.
 
 **Status only.** To see a computer without control over it, use **Only show its status** with its read-only token (`localdeck token --read` over there). In the config file:

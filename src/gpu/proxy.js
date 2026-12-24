@@ -40,10 +40,12 @@ export function backend(kind, cfg, fetchImpl = fetch) {
     return {
       loads: OLLAMA_LOADS,
       skip: (j) => j.keep_alive === 0 || j.keep_alive === '0',
-      async sizeMB(model, numCtx) {
-        if (Date.now() - tags.at > 60000) { try { const j = await get('/api/tags'); tags = { at: Date.now(), sizes: new Map((j.models || []).map((m) => [m.name, m.size])) }; } catch { /* keep old */ } }
-        return estimateMB(tags.sizes.get(model) || tags.sizes.get(`${model}:latest`) || 0, numCtx);
+      // how big the file is; 0 when this Ollama does not have it, null when it does not say
+      async has(model) {
+        if (Date.now() - tags.at > 60000) { try { const j = await get('/api/tags'); tags = { at: Date.now(), sizes: new Map((j.models || []).map((m) => [m.name, m.size])) }; } catch { if (!tags.at) return null; } }
+        return tags.sizes.get(model) || tags.sizes.get(`${model}:latest`) || 0;
       },
+      async sizeMB(model, numCtx) { return estimateMB(await this.has(model) || 0, numCtx); },
       async isLoaded(model) { try { const j = await get('/api/ps'); return (j.models || []).some((m) => m.name === model || m.name === `${model}:latest`); } catch { return false; } },
     };
   }
@@ -51,6 +53,7 @@ export function backend(kind, cfg, fetchImpl = fetch) {
     return {
       loads: OPENAI_LOADS,
       skip: () => false,
+      async has() { return 1; },
       async sizeMB(model) { return Number(cfg.models?.[model]) || Number(cfg.defaultMB) || 6000; },
       async isLoaded(model) { try { return parseRunning(await get('/running')).includes(model); } catch { return false; } },
     };
@@ -58,18 +61,19 @@ export function backend(kind, cfg, fetchImpl = fetch) {
   throw new Error(`unknown proxy kind ${kind}`);
 }
 
-export function createModelProxy({ hub, config, kind = 'ollama', logger = console, fetchImpl = fetch }) {
+// lend: this one answers for a linked computer (src/crew.js), so it never asks another one itself.
+export function createModelProxy({ hub, config, kind = 'ollama', logger = console, fetchImpl = fetch, lend = false }) {
   const cfg = config.proxy[kind];
   const upstream = new URL(cfg.upstream);
   const be = backend(kind, cfg, fetchImpl);
-  const tag = kind === 'ollama' ? 'ollama-proxy' : 'llamaswap-proxy';
+  const tag = lend ? 'lent' : kind === 'ollama' ? 'ollama-proxy' : 'llamaswap-proxy';
   const ctx = () => ({ gpu: hub.state.gpu, gpus: hub.state.gpus, services: hub.services, statuses: hub.state.statuses || {} });
 
-  async function lease(model, numCtx) {
+  async function lease(model, numCtx, waitSec = cfg.waitSec ?? 120) {
     // what it really took last time beats an estimate; a bigger context than usual still counts
     const guess = await be.sizeMB(model, numCtx); const seen = kind === 'ollama' ? hub.measured?.get(model)?.mb : null;
     const mb = seen ? (numCtx > 8192 ? Math.max(seen, guess) : seen) : guess;
-    const deadline = Date.now() + (cfg.waitSec ?? 120) * 1000;
+    const deadline = Date.now() + waitSec * 1000;
     for (;;) {
       const r = await hub.scheduler.requestLease({ client: `${tag}:${model}`.slice(0, 60), mb, owner: ownerOf(hub, kind), ttlSec: 600 }, ctx());
       if (r.decision === 'grant') return { ok: true, id: r.lease.id, mb };
@@ -78,15 +82,20 @@ export function createModelProxy({ hub, config, kind = 'ollama', logger = consol
     }
   }
 
-  const server = http.createServer(async (req, res) => {
-    const chunks = []; for await (const c of req) chunks.push(c);
-    const body = Buffer.concat(chunks);
-    const p = new URL(req.url, 'http://x').pathname;
+  async function handle(req, res, body, url = req.url) {
+    const p = new URL(url, 'http://x').pathname;
     let model = null; let numCtx = 4096; let grant = null;
     if (req.method === 'POST' && be.loads.has(p)) {
       try { const j = JSON.parse(body.toString('utf8') || '{}'); model = j.model; numCtx = j.options?.num_ctx || 4096; if (be.skip(j)) model = null; } catch { /* forward as is */ }
       if (model && !(await be.isLoaded(model))) {
-        grant = await lease(model, numCtx);
+        // no room, or no such model here: a linked computer may lend its own
+        const share = !lend && kind === 'ollama' && config.proxy.ollama.borrow === true && hub.crew; const has = share ? await be.has(model) !== 0 : true;
+        grant = has ? await lease(model, numCtx, share || lend ? 0 : undefined) : { ok: false };
+        if (!grant.ok && share) {
+          const from = await hub.crew.lenderFor(model).catch(() => null); const started = Date.now(); const code = from ? await hub.crew.borrow(from, { path: url, body, res }).catch(() => null) : null;
+          if (code) { hub.calls?.add({ source: tag, provider: 'local', model, project: String(req.headers['x-localdeck-project'] || req.headers['user-agent'] || '').split(/[\s/]/)[0].slice(0, 40), ok: code < 400, ms: Date.now() - started, on: from.name }); return undefined; }
+          if (res.headersSent) return res.end(); grant = has ? await lease(model, numCtx) : { ok: true };
+        }
         if (!grant.ok) {
           hub.audit({ actor: tag, action: 'refused', model, reason: grant.reason });
           res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '30' });
@@ -94,8 +103,8 @@ export function createModelProxy({ hub, config, kind = 'ollama', logger = consol
         }
       }
     }
-    const headers = { ...req.headers, host: upstream.host, 'content-length': body.length };
-    const up = http.request({ hostname: upstream.hostname, port: upstream.port, path: req.url, method: req.method, headers }, (ur) => {
+    const { cookie, authorization, ...mine } = req.headers; const headers = { ...(lend ? { 'content-type': mine['content-type'] || 'application/json' } : req.headers), host: upstream.host, 'content-length': body.length };
+    const up = http.request({ hostname: upstream.hostname, port: upstream.port, path: url, method: req.method, headers }, (ur) => {
       res.writeHead(ur.statusCode, ur.headers);
       const started = Date.now();
       ur.on('data', (c) => res.write(c));
@@ -109,8 +118,10 @@ export function createModelProxy({ hub, config, kind = 'ollama', logger = consol
       if (grant?.id) hub.scheduler.releaseLease(grant.id);
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: `LocalDeck proxy: ${kind} not reachable (${e.message})` })); } else res.end();
     });
-    up.end(body);
-  });
+    up.end(body); return undefined;
+  }
+  const server = http.createServer(async (req, res) => { const chunks = []; for await (const c of req) chunks.push(c); await handle(req, res, Buffer.concat(chunks)); });
+  server.handle = handle; server.be = be;
   server.on('error', (e) => logger.warn(`${kind} proxy: ${e.message}`));
   return server;
 }

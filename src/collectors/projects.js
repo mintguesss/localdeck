@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { workMark } from '../carry.js';
 import { run } from '../util/exec.js';
 
 // A folder is a project when it holds one of these. Weak markers (a README
@@ -127,7 +128,8 @@ export async function gitInfo(dir) {
   ]);
   const s = parseGitStatus(st.stdout);
   const [ts, ...subj] = log.stdout.trim().split('\t');
-  return { isRepo: true, ...s, lastCommitAt: ts ? new Date(Number(ts) * 1000).toISOString() : null, lastCommitSubject: subj.join('\t').slice(0, 140), remote: remote.ok ? redactRemote(remote.stdout.trim()) : null };
+  const n = s.changed + s.untracked; let work = null; if (n && n < 300 && s.head) work = await workMark(dir).catch(() => null);
+  return { isRepo: true, ...s, ...(work ? { work } : {}), lastCommitAt: ts ? new Date(Number(ts) * 1000).toISOString() : null, lastCommitSubject: subj.join('\t').slice(0, 140), remote: remote.ok ? redactRemote(remote.stdout.trim()) : null };
 }
 
 export function redactRemote(url) { return url.replace(/\/\/[^@/]+@/, '//'); }

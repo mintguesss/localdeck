@@ -94,4 +94,6 @@ export class Quota {
   brief(ai) { const c = this.map.get(ai); return c ? { ...this.verdict(ai), windows: c.windows ? this.live(c.windows, this.now()) : [], at: c.at || null } : null; }
   all() { return Object.fromEntries([...this.map.keys()].map((k) => [k, this.brief(k)])); }
 }
+// Two computers signed in to the same subscription see the same windows start over at the same minute.
+export const sameAccount = (a, b) => (a || []).some((x) => x.resetsAt && (b || []).some((y) => y.id === x.id && y.resetsAt && Math.abs(x.resetsAt - y.resetsAt) < 3 * MIN));
 export const canRead = (ai) => Boolean(READ[ai]);

@@ -4,6 +4,7 @@ import { brief, index, VERSION } from './fleet.js';
 
 const H = 3600000;
 export class DemoFleet {
+  get linked() { return []; }
   constructor(hub) { this.hub = hub; this.version = VERSION; this.kept = new Map(); }
   rows() {
     const own = brief(this.hub); const now = Date.now(); const mine = own.projects.filter((p) => p.key); const twin = (p, o) => ({ ...p, id: `there-${p.id}`, behind: 0, ahead: 0, dirty: 0, ...o });
@@ -17,3 +18,7 @@ export class DemoFleet {
   async find() { return [...index(this.hub).map((x) => ({ ...x, c: '' })), ...['laptop', 'nas'].flatMap((c) => { const r = this.rows().find((x) => x.name === c); return [...r.projects.map((p) => ({ k: 'project', n: p.name, h: `projects/${p.id}`, c })), ...r.ai.map((s) => ({ k: 'talk', n: s.title, h: 'ai', c })), ...(c === 'nas' ? [{ k: 'service', n: 'Photo library', h: 'services', c }] : [])]; })]; }
 }
 export const demoOutages = () => { const now = Date.now(); const six = new Date(now); six.setHours(6, 0, 0, 0); if (six > now) six.setDate(six.getDate() - 1); return { open: [], log: [{ name: 'nas', from: +six, to: +six + 130000, why: 'gone' }, { name: 'laptop', from: +six - 9 * H, to: +six - 1.5 * H, why: 'gone' }, { name: 'nas', from: +six - 24 * H, to: +six - 24 * H + 125000, why: 'gone' }] }; };
+export const demoSetup = (of) => {
+  if (of === 'nas') return { claude: null }; const lap = of === 'laptop';
+  return { tools: [{ id: 'claude-code', name: 'Claude Code', mcp: lap ? [] : ['localdeck', 'playwright'] }], agents: [{ id: 'claude', name: 'Claude Code', version: lap ? '2.1.340' : '2.1.353', signedIn: true, linked: !lap }], claude: { on: true, memo: lap ? 'b2' : 'a1', memoLines: lap ? 6 : 14, skills: lap ? [] : ['release-notes'], agents: [], commands: [], plugins: lap ? ['tidy-imports'] : [] } };
+};

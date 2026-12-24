@@ -13,6 +13,7 @@ export function repoKey(remote) {
 }
 
 export function brief(hub) {
+  hub.toolbox?.look?.({})?.catch?.(() => {}); // which AI tools are here; kept for ten minutes, so the next one who asks knows
   const st = hub.state || {}; const g = st.gpu; const must = (hub.services || []).filter((s) => !s.optional); const isUp = (s) => Boolean(st.statuses?.[s.id]?.up); const names = new Map((hub.projects || []).map((p) => [p.id, p.name]));
   const todos = Object.entries(hub.todos?.all(hub.projects || []) || {}).flatMap(([pid, l]) => l.filter((x) => !x.doneAt).map((x) => ({ pid, project: names.get(pid) || '', id: x.id, text: x.text, at: x.at })));
   return {
@@ -21,9 +22,9 @@ export function brief(hub) {
     alerts: (st.alerts || []).map(({ key, level, title, body, tk, bk, v, since }) => ({ key, level, title, body, tk, bk, v, since })),
     services: { up: must.filter(isUp).length, total: must.length, down: must.filter((s) => !isUp(s)).map((s) => ({ id: s.id, name: s.name || s.id })) },
     ai: (hub.aiSessionList?.() || []).filter((s) => !s.job).map(({ key, ai, title, state, needs, where, since, project, folder, own }) => ({ key, ai, title, state, needs, where, since, project, folder, own })),
-    quota: hub.aiQuota?.all?.() || {}, outbox: hub.outbox?.list?.() || [], todos,
-    projects: (hub.projects || []).filter((p) => p.git?.isRepo).map((p) => ({ id: p.id, name: p.name, key: repoKey(p.git.remote), branch: p.git.branch || '', head: p.git.head || '', upstream: Boolean(p.git.upstream), ahead: p.git.ahead || 0, behind: p.git.behind || 0, dirty: (p.git.changed || 0) + (p.git.untracked || 0), lastCommitAt: p.git.lastCommitAt || null, lastCommitSubject: p.git.lastCommitSubject || '' })),
-    update: hub.updater?.last || null,
+    tools: (hub.toolbox?.list || []).filter((x) => hub.toolbox.usable(x.id)).map((x) => x.id), quota: hub.aiQuota?.all?.() || {}, outbox: hub.outbox?.list?.() || [], todos,
+    projects: (hub.projects || []).filter((p) => p.git?.isRepo).map((p) => ({ id: p.id, name: p.name, key: repoKey(p.git.remote), branch: p.git.branch || '', head: p.git.head || '', upstream: Boolean(p.git.upstream), ahead: p.git.ahead || 0, behind: p.git.behind || 0, dirty: (p.git.changed || 0) + (p.git.untracked || 0), work: p.git.work || null, lastCommitAt: p.git.lastCommitAt || null, lastCommitSubject: p.git.lastCommitSubject || '' })),
+    update: hub.updater?.last || null, carried: hub.carried?.list?.() || [],
   };
 }
 

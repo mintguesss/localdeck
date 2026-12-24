@@ -24,8 +24,8 @@ const NOTE = { zh: '（這是使用者先寫在 LocalDeck 待送清單、排給�
 const GO_ON = { zh: '剛才做到一半額度用完了。現在有額度了，請把上面那件事接著做完。', en: 'The usage limit was reached halfway. There is room again: please finish what was asked above.' };
 
 export class Outbox {
-  constructor({ stateDir, workDir, toolbox, book, quota, limits = () => ({ sendMinutes: 60 }), hide = () => [], audit = () => {}, onChange = () => {}, askImpl = ask, exists = fs.existsSync, env = process.env, now = Date.now, logger = console }) {
-    Object.assign(this, { stateDir, workDir, toolbox, book, quota, limits, hide, audit, onChange, askImpl, exists, env, now, logger }); this.born = now(); this.running = new Map(); this.lines = new Map(); this.post = new Map(); this.left = []; this.busy = false;
+  constructor({ stateDir, workDir, toolbox, book, quota, limits = () => ({ sendMinutes: 60 }), hide = () => [], audit = () => {}, onChange = () => {}, askImpl = ask, exists = fs.existsSync, env = process.env, now = Date.now, logger = console, turn = async () => ({ go: true }), elsewhere = async () => false }) {
+    this.turn = turn; this.elsewhere = elsewhere; this.given = null; this.denied = new Map(); Object.assign(this, { stateDir, workDir, toolbox, book, quota, limits, hide, audit, onChange, askImpl, exists, env, now, logger }); this.born = now(); this.running = new Map(); this.lines = new Map(); this.post = new Map(); this.left = []; this.busy = false;
     let l = []; try { l = JSON.parse(fs.readFileSync(path.join(stateDir, 'outbox.json'), 'utf8')); } catch { /* none yet */ }
     this.items = Array.isArray(l) ? l : [];
     for (const x of this.items) { if (x.state === 'sending') x.state = x.handed ? 'sent' : 'waiting'; if (x.state === 'running' && x.way !== 'live') { if (x.pid) this.left.push({ pid: x.pid, ai: x.ai }); Object.assign(x, { state: 'failed', code: 'interrupted', error: '', pid: null, step: null }); } }
@@ -38,16 +38,16 @@ export class Outbox {
   // ---------- the list ----------
   brief(x) {
     const s = x.key ? this.book.raw(x.key) : null; const to = x.session || x.key; const where = s?.where || x.where;
-    return { id: x.id, text: x.text, ai: x.ai, key: x.key, title: x.title, project: x.project, folder: x.folder, fresh: Boolean(x.fresh), auto: x.auto, can: x.can, state: x.state, way: x.way || null, why: x.state === 'waiting' ? x.why || null : null, code: x.code || null, error: x.error || '', step: x.step || null, needs: x.way === 'live' && x.state === 'running' && s?.state === 'waiting' ? s.needs : null, answer: x.answer || '', at: x.at, sentAt: x.sentAt || null, endedAt: x.endedAt || null, plan: x.state === 'waiting' ? (x.fresh ? 'new' : !s ? 'resume' : this.linkedTo(x.key) ? 'live' : x.ai === 'claude' ? 'copy' : 'close-first') : null, go: to && LIVE.concat('done', 'failed').includes(x.state) ? ways({ ai: x.ai, key: to, where, host: to === x.key ? s?.host || x.host : null, bridge: to === x.key ? s?.bridge : null, open: Boolean(s && to === x.key), cwd: x.cwd }) : null };
+    return { id: x.id, text: x.text, ai: x.ai, key: x.key, title: x.title, project: x.project, folder: x.folder, fresh: Boolean(x.fresh), any: Boolean(x.any), auto: x.auto, can: x.can, state: x.state, way: x.way || null, why: x.state === 'waiting' ? x.why || null : null, code: x.code || null, error: x.error || '', step: x.step || null, needs: x.way === 'live' && x.state === 'running' && s?.state === 'waiting' ? s.needs : null, answer: x.answer || '', at: x.at, sentAt: x.sentAt || null, endedAt: x.endedAt || null, plan: x.state === 'waiting' ? (x.fresh ? 'new' : !s ? 'resume' : this.linkedTo(x.key) ? 'live' : x.ai === 'claude' ? 'copy' : 'close-first') : null, go: to && LIVE.concat('done', 'failed').includes(x.state) ? ways({ ai: x.ai, key: to, where, host: to === x.key ? s?.host || x.host : null, bridge: to === x.key ? s?.bridge : null, open: Boolean(s && to === x.key), cwd: x.cwd }) : null };
   }
   list() { return this.items.map((x) => this.brief(x)); }
   // programs LocalDeck runs for the list: pid -> where the conversation lives, or null for a new one
   doing() { return new Map(this.items.filter((x) => x.pid && this.running.has(x.id)).map((x) => [x.pid, x.way === 'resume' ? x.where || 'script' : null])); }
 
-  add({ text, target, ai = 'claude', auto = true, can = 'edit', lang = 'en' }) {
+  add({ text, target, ai = 'claude', auto = true, can = 'edit', lang = 'en', any = '' }) {
     const t = String(text || '').trim(); if (t.length < 2) return no('write down what should be done', 'no-text'); if (t.length > MAX_TEXT) return no('that is too long', 'too-long'); if (!agentOf(ai)) return no('unknown AI'); if (!target?.cwd) return no('that conversation is gone', 'gone');
     if (this.items.filter((x) => x.state === 'waiting').length >= MAX) return no('that is enough of them', 'full');
-    const x = { id: crypto.randomBytes(6).toString('hex'), text: t, ai, key: target.key || null, fresh: !target.key, title: String(target.title || '').slice(0, 120), cwd: target.cwd, where: target.where || null, host: target.host || null, project: target.project || null, folder: path.basename(target.cwd), auto: auto !== false, can: CAN.includes(can) ? can : 'edit', lang, state: 'waiting', at: new Date(this.now()).toISOString() };
+    const x = { id: crypto.randomBytes(6).toString('hex'), text: t, ai, key: target.key || null, fresh: !target.key, title: String(target.title || '').slice(0, 120), cwd: target.cwd, where: target.where || null, host: target.host || null, project: target.project || null, folder: path.basename(target.cwd), auto: auto !== false, can: CAN.includes(can) ? can : 'edit', lang, ...(any && !target.key ? { any: String(any).slice(0, 200) } : {}), state: 'waiting', at: new Date(this.now()).toISOString() };
     this.items.push(x); this.trim(); this.audit({ action: 'ai-queue', what: x.title || x.folder, ok: true }); this.touch(); return { ok: true, id: x.id };
   }
   trim() { const done = this.items.filter((x) => ['done', 'failed'].includes(x.state)); if (done.length > 40) { const drop = new Set(done.slice(0, done.length - 40).map((x) => x.id)); this.items = this.items.filter((x) => !drop.has(x.id)); } }
@@ -70,6 +70,19 @@ export class Outbox {
     if (this.linkedTo(x.key)) return { way: 'live' }; if (this.now() - this.born < WARMUP) return { why: 'connecting' }; return x.ai === 'claude' ? { way: 'copy' } : { why: 'close-first' };
   }
   active(ai) { return this.items.some((x) => x.ai === ai && LIVE.includes(x.state)); }
+
+  // ---------- taking turns with a linked computer on the same subscription ----------
+  // It asks before it sends. No, while one is under way here or an older one
+  // waits here; yes otherwise, and then this one holds back for a moment.
+  grant({ ai, at = '', who = '' }) {
+    if (this.active(ai)) return { go: false, said: 'busy' }; const g = this.given; if (g && g.ai === ai && g.who !== who && g.until > this.now()) return { go: false, said: 'busy' };
+    const mine = this.quota.verdict(ai).state === 'wait' ? null : this.waiting().filter((x) => x.ai === ai && this.wayFor(x).way).sort((a, b) => (a.at < b.at ? -1 : 1))[0]; if (mine && mine.at < at) return { go: false, said: 'first' };
+    this.given = { ai, who, until: this.now() + 30 * SEC }; return { go: true };
+  }
+  async mayGo(x) {
+    const g = this.given; if (g && g.ai === x.ai && g.until > this.now()) return false; if ((this.denied.get(x.ai) || 0) > this.now()) return false;
+    const r = await this.turn({ ai: x.ai, at: x.at }).catch(() => ({ go: true })); if (r.go) return true; this.denied.set(x.ai, this.now() + 15 * SEC); return false;
+  }
   waiting() { return this.items.filter((x) => x.state === 'waiting' && x.auto); }
 
   // called every few seconds
@@ -79,7 +92,7 @@ export class Outbox {
       this.follow(); const l = this.waiting(); let moved = false;
       for (const ai of new Set(l.map((x) => x.ai))) {
         if (this.active(ai)) continue; const v = this.quota.verdict(ai); const far = v.state === 'wait' && v.until > this.now() + 15 * MIN; const q = await this.quota.check(ai, { maxAge: far ? 15 * MIN : 2 * MIN }); if (q.state === 'wait') continue;
-        for (const x of l.filter((y) => y.ai === ai && y.state === 'waiting')) { const w = this.wayFor(x); if ((x.why || null) !== (w.why || null)) { x.why = w.why || null; moved = true; } if (w.way) { this.start(x, w.way); break; } }
+        for (const x of l.filter((y) => y.ai === ai && y.state === 'waiting')) { const w = this.wayFor(x); const why = w.why || (x.why === 'other' ? 'other' : null); if ((x.why || null) !== why) { x.why = why; moved = true; } if (w.way) { if (x.any && await this.elsewhere(x).catch(() => false)) { this.items = this.items.filter((y) => y !== x); moved = true; break; } if (!await this.mayGo(x)) { if (x.why !== 'other') { x.why = 'other'; moved = true; } break; } if (x.state === 'waiting') this.start(x, w.way); break; } }
       }
       if (moved) this.touch();
     } finally { this.busy = false; }

@@ -29,7 +29,7 @@ import { TodoBook, weekly } from './workbench.js';
 import { Previews } from './preview.js';
 import { Landscape } from './ai/landscape.js';
 import { Toolbox } from './agents/tools.js';
-import { Quota, canRead, fromEvent } from './agents/quota.js';
+import { Quota, canRead, fromEvent, sameAccount } from './agents/quota.js';
 import { Outbox } from './agents/outbox.js';
 import { openConversation } from './agents/open.js';
 import { SessionBook } from './agents/sessions.js';
@@ -52,6 +52,10 @@ import { Links } from './link.js';
 import { Via } from './server/via.js';
 import { Fleet, PeerLog } from './fleet.js';
 import { Updater } from './update.js';
+import { Crew } from './crew.js';
+import { Carried } from './carry.js';
+import { AiSetup } from './ai/setup.js';
+import { Handoffs } from './agents/handoff.js';
 import { findInventory, loadInventory, loadSite, mergeSite, joinProjects } from './repofolio.js';
 
 // Older versions took one failed reading for a crash of everything at once.
@@ -103,13 +107,15 @@ export class Hub extends EventEmitter {
     this.aiSessions = new SessionBook({ exec: run, find: (id) => this.toolbox.find(id), load: () => this.loadJson('ai-told.json', []), save: (l) => this.saveJson('ai-told.json', l) });
     const lent = () => this.keys?.lent?.() || []; const said = () => this.emit('ai', null);
     this.aiQuota = new Quota({ find: (id) => this.toolbox.find(id), exec: run, dir: this.workDir, hide: lent, stopAt: () => limitsOf(this.config.agents).stopAt, onChange: said });
-    this.outbox = new Outbox({ stateDir: config.stateDir, workDir: this.workDir, toolbox: this.toolbox, book: this.aiSessions, quota: this.aiQuota, limits: () => limitsOf(this.config.agents), hide: lent, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: said, logger: this.logger });
+    this.outbox = new Outbox({ stateDir: config.stateDir, workDir: this.workDir, toolbox: this.toolbox, book: this.aiSessions, quota: this.aiQuota, limits: () => limitsOf(this.config.agents), hide: lent, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: said, logger: this.logger, turn: (q) => this.askTurn(q), elsewhere: (x) => this.crew.handOn(x) });
     this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), logger: this.logger });
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.userStopped = new Set();
-    this.links = new Links({ config, name: () => this.config.ui?.name || os.hostname(), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
-    this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.updater = new Updater(); this.battery = null;
+    this.links = new Links({ config, name: () => this.config.ui?.name || (config.demo ? 'demo-box' : os.hostname()), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
+    this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.updater = new Updater(); this.crew = new Crew(this); this.battery = null;
     this.peerLog = new PeerLog({ load: () => this.loadJson('peer-log.json', null), save: (d) => this.saveJson('peer-log.json', d), look: (u) => (config.demo ? {} : readOnline(this.tsExe, new URL(u).hostname)) });
+    this.carried = new Carried({ dir: config.stateDir || '.', load: () => this.loadJson('carried.json', []), save: (l) => this.saveJson('carried.json', l) }); this.aiSetup = new AiSetup();
+    this.handoffs = new Handoffs({ target: (q) => this.aiTarget(q), find: (id) => this.toolbox.find(id), quota: this.aiQuota, hide: () => this.keys?.lent?.() || [], dir: this.workDir, audit: (e) => this.audit({ actor: 'ai', ...e }) });
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
@@ -143,6 +149,7 @@ export class Hub extends EventEmitter {
     this.loadHistory();
     this.runJob('projects');
     this.loop();
+    setTimeout(() => this.toolbox.look({}).catch(() => {}), 9000).unref?.();
     const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000, health: 20000, updatesDue: 90000, copiesDue: 150000, diskDue: 240000 };
     for (const [name, ms] of Object.entries(first)) setTimeout(() => this.runJob(name), ms);
     this.saveTimer = setInterval(() => { this.calls.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
@@ -540,7 +547,8 @@ export class Hub extends EventEmitter {
   }
 
   // ---- modes ----
-  modes() { return (this.config.modes || []).map((m) => ({ ...m, plan: planMode(m, this.services, this.state.statuses || {}) })); }
+  modes() { return (this.config.modes || []).map((m) => { const plan = planMode(m, this.services, this.state.statuses || {}); return { ...m, plan: { ...plan, steps: [...plan.steps, ...this.stepsThere(m)] } }; }); }
+  stepsThere(m) { return Object.entries(m.there || {}).map(([name, mode]) => ({ op: 'there', id: name, mode })); }
   saveMode() { this.saveJson('mode.json', this.mode); this.state.mode = this.mode; this.emit('state', this.state); }
 
   // Runs in the background; progress is in state.mode.steps.
@@ -548,7 +556,7 @@ export class Hub extends EventEmitter {
     const m = (this.config.modes || []).find((x) => x.id === id); if (!m) return { ok: false, message: `unknown mode ${id}` };
     if (this.mode?.running) return { ok: false, blocked: true, message: `${this.mode.name} is still being set up` };
     const carried = this.mode?.stopped || []; if (this.mode?.leaseId) this.scheduler.releaseLease(this.mode.leaseId);
-    const { steps } = planMode(m, this.services, this.state.statuses || {});
+    const steps = [...this.stepsThere(m), ...planMode(m, this.services, this.state.statuses || {}).steps];
     this.mode = { id, name: m.name || id, at: new Date().toISOString(), running: true, steps: steps.map((s) => ({ ...s, status: 'pending' })), stopped: carried, leaseId: null };
     this.saveMode(); this.audit({ actor, action: 'mode', service: id, ok: true, message: steps.map((s) => `${s.op} ${s.id}`).join(', ') || 'nothing to do' });
     this.modeRun = this.runMode(this.mode, actor).catch((e) => { this.logger.warn(`mode ${id}: ${e.message}`); }).finally(() => { this.mode.running = false; this.saveMode(); });
@@ -560,7 +568,7 @@ export class Hub extends EventEmitter {
       const s = this.service(step.id); step.status = 'running'; this.saveMode();
       if ((step.op === 'start' || step.op === 'hold') && freed) { freed = false; await sleep(this.pollMs || 1500); await this.tick().catch(() => {}); }
       let r;
-      if (!s) r = { ok: false, message: 'service is gone' };
+      if (step.op === 'there') { r = await this.crew.there(step.id, { type: 'mode', target: step.mode }); } else if (!s) r = { ok: false, message: 'service is gone' };
       else if (step.op === 'unload') {
         if (await exec.isBusy(s)) { step.status = 'skipped'; step.message = 'busy'; continue; }
         r = s.gpu?.preempt === 'ollama-unload' ? await exec.unloadOllama(s) : s.gpu?.unload && !resolveUnload(s).error ? await exec.unload(s) : { ok: false, message: 'no way to unload this one; stop it instead' };
@@ -600,7 +608,7 @@ export class Hub extends EventEmitter {
     if (run.running) return { ok: false, blocked: true, message: `${run.name} is still being set up` };
     if (run.leaseId) this.scheduler.releaseLease(run.leaseId);
     const back = restore ? startOrder(run.stopped.filter((id) => this.service(id)), this.services) : []; const bad = [];
-    this.mode = null; this.saveMode();
+    this.mode = null; this.saveMode(); if (restore) await Promise.all(run.steps.filter((x) => x.op === 'there' && x.status === 'done').map((x) => this.crew.endThere(x.id).catch(() => {})));
     for (const id of back) {
       const s = this.service(id); if (await this.isUpNow(s)) continue;
       const r = await this.act(id, 'start', { actor }); if (!r.ok) bad.push(`${s.name || id}: ${r.message}`);
@@ -737,6 +745,15 @@ export class Hub extends EventEmitter {
   aiSessionList() { return this.demoSessions ? this.demoSessions() : this.aiSessions.list({ projects: this.projects, jobs: this.aiJobs.sessions(), workDir: this.workDir, doing: this.outbox.doing() }).map((s) => ({ ...s, linked: Boolean(this.outbox.linkedTo(s.key)) })); }
   aiRecent() { return this.demoRecent ? this.demoRecent() : this.aiSessions.recent({ projects: this.projects, workDir: this.workDir }); }
   aiBrief() { const l = this.aiSessionList(); return { sessions: l.slice(0, 30), jobs: this.aiJobs.list().slice(0, 12), outbox: this.outbox.list(), quota: this.aiQuota.all() }; }
+  // Linked computers on the same subscription take turns, the oldest wish first.
+  async askTurn({ ai, at }) {
+    const windows = this.aiQuota.get(ai)?.windows || []; const l = this.fleet.linked.filter((p) => this.peers[p.name]?.ok !== false); if (!l.length || !windows.length) return { go: true };
+    const said = await Promise.all(l.map((p) => this.via.call(p, '/api/agents/turn', { method: 'POST', body: { ai, at, windows, who: this.links.name() }, ms: 5000 })));
+    const no = said.find((r) => r.data?.go === false); if (no?.data.until > Date.now()) this.aiQuota.block(ai, no.data.until); return no ? { go: false } : { go: true }; // one that is off or older has no say
+  }
+  giveTurn({ ai, at, windows, who }) {
+    const c = this.aiQuota.get(ai); if (!sameAccount(windows, c?.windows)) return { go: true }; if (c.blocked > Date.now()) return { go: false, until: c.blocked }; return this.outbox.grant({ ai, at, who });
+  }
   // look again at how much is left, for whoever is looking at the page
   askQuota() { if (!this.config.demo) for (const t of this.toolbox.list) if (canRead(t.id) && this.toolbox.usable(t.id)) this.aiQuota.check(t.id, { maxAge: 180000 }).catch(() => {}); }
   // where a piece of work goes: an open or closed conversation, or a new one in a project

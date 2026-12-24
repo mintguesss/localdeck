@@ -9,12 +9,17 @@ import path from 'node:path';
 import { Fleet, PeerLog, brief, index, repoKey } from '../src/fleet.js';
 import { Updater, supervised } from '../src/update.js';
 import { parseGitStatus } from '../src/collectors/projects.js';
+import { DemoHub, demoConfig } from '../src/demo.js';
 import { needsOf, sameProjects, search } from '../web/compare.js';
 
 test('the same repository, however its address is written', () => {
   for (const u of ['https://github.com/Me/App.git', 'git@github.com:me/app.git', 'ssh://git@github.com/me/app', 'https://github.com/me/app/', 'https://token@github.com/me/app.git', 'ssh://git@github.com:22/me/app.git']) assert.equal(repoKey(u), 'github.com/me/app', u);
   assert.equal(repoKey('git@git.example.org:team/x.git'), 'git.example.org/team/x'); for (const u of [null, '', 'C:\\code\\app', 'app']) assert.equal(repoKey(u), null, String(u));
   assert.equal(parseGitStatus(`# branch.oid ${'a'.repeat(40)}\n# branch.head main\n`).head, 'a'.repeat(40)); assert.equal(parseGitStatus('# branch.oid (initial)\n').head, undefined);
+});
+
+test('demo: nothing of the real computer is in it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-demo-')); const hub = new DemoHub(demoConfig(dir)); try { await hub.refreshProjects(); await hub.tick(); const all = JSON.stringify([await hub.fleet.all(), await hub.fleet.find(), hub.demoSetup(''), hub.demoSetup('laptop'), hub.links.name()]).toLowerCase(); assert.ok(all.includes('demo-box')); for (const real of [os.hostname(), os.userInfo().username]) if (real.length > 3) assert.ok(!all.includes(real.toLowerCase()), real); } finally { hub.stop(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 });
 
 const hubOf = (o = {}) => ({ config: { peers: [] }, services: [{ id: 'web', name: 'Web', ports: [80] }, { id: 'db', name: 'DB' }, { id: 'x', optional: true }], state: { host: 'desk', statuses: { web: { up: true } }, alerts: [{ key: 'a', level: 'warn', title: 'T', body: 'B', secret: 'no' }] }, links: { name: () => 'desk' }, peers: {},

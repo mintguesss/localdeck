@@ -42,7 +42,10 @@ test('i18n: keys built at run time exist too', () => {
   for (const c of ['added', 'removed', 'changed']) need.push(`chg_${c}`);
   for (const p of ['high', 'mid', 'low']) need.push(`prio_${p}`);
   for (const c of ['rejected', 'silent', 'http', 'other', 'ended', 'both', 'half', 'full', 'read']) need.push(`peer_${c}`);
-  for (const c of ['silent', 'old', 'self', 'bad', 'bad_url', 'no_url', 'need_code', 'demo', 'gone', 'first', 'done_both', 'done_half']) need.push(`link_${c}`); need.push('hs_link', 'hs_unlink', 'pair_wrong', 'login_locked');
+  for (const c of ['silent', 'old', 'self', 'bad', 'bad_url', 'no_url', 'need_code', 'demo', 'gone', 'first', 'done_both', 'done_half']) need.push(`link_${c}`); need.push('hs_link', 'hs_unlink', 'pair_wrong', 'login_locked', 'why_other', 'op_there', 'hs_update', 'hs_carry_take', 'hs_carry_undo', 'hs_ai_handoff', 'hs_ai_memo', 'hs_ai_skill', 'hs_ai_moved');
+  const src = (f) => fs.readFileSync(path.join(WEB, '..', 'src', f), 'utf8'); const codes = (f, re, pre) => { for (const m of src(f).matchAll(re)) need.push(pre + m[1].replace(/-/g, '_')); };
+  codes('carry.js', /\bno\('([\w-]+)'/g, 'cr_e_'); codes('carry.js', /why: '([\w-]+)' \}/g, 'cr_w_'); codes('agents/handoff.js', /\bno\('([\w-]+)'/g, 'ho_e_'); codes('update.js', /why: '([\w-]+)'/g, 'up_'); codes('crew.js', /add\(\d, '(\w+)'\)/g, 'pl_');
+  for (const c of ['changed', 'exists', 'big', 'gone', 'no_claude', 'failed']) need.push(`su_e_${c}`); for (const c of ['both', 'twin', 'dirty', 'push', 'pull', 'differ', 'same']) need.push(`al_st_${c}`); for (const c of ['gone', 'app', 'here']) need.push(`out_${c}`); need.push('al_peer', 'al_peer_gone', 'al_peer_app', 'peer_old');
   assert.deepEqual(need.filter((k) => !(k in en)), []);
 });
 
