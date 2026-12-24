@@ -1,0 +1,109 @@
+// "All computers": the linked ones as if they were one. What needs a hand, the
+// open conversations and the projects that sit on more than one of them come
+// from every computer; a button acts on the one it belongs to.
+import { $, S, html, raw, ago, gb, pill, toast, api, dialog } from './app.js';
+import { t, getLang } from './i18n.js';
+import { icon } from './icons.js';
+import { fold } from './pages.js';
+import { paint } from './projects.js';
+import { alertText } from './signin.js';
+import { needsOf, sameProjects } from './compare.js';
+import { goTo } from './machines.js';
+
+const W = { rows: null, open: [], log: [], up: {}, busy: '', t: null };
+export const at = (r) => (r.here ? '' : `/at/${encodeURIComponent(r.name ?? r.c)}`); // where that computer's API and pages are, from here
+const link = (r, hash) => (r.here ? `#${hash}` : `${at(r)}/#${hash}`);
+const post = async (base, path, body) => { if (S.demo && (base || path === '/api/all/watch')) return { ok: false, status: 409, data: { message: t('link_demo') } }; const r = await fetch(base + path, { method: 'POST', credentials: 'same-origin', headers: { 'x-localdeck': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }; };
+export const rowsNow = () => W.rows || [];
+const sep = () => (getLang() === 'en' ? ', ' : '、');
+
+export const allSkeleton = () => html`<div class="stack"><section class="glass card slim load" id="alLead"></section><div class="grid al-c" id="alCards"></div>
+  <div class="grid talk"><section class="glass card calm"><h2>${t('al_need')}</h2><div class="load" id="alNeed"></div></section><section class="glass card calm"><h2>${t('al_talk')}<span class="spacer"></span><a class="btn sm" href="#ai">${t('manage')}</a></h2><div class="load" id="alTalk"></div></section></div>
+  <section class="glass card calm" id="alSameC"><h2>${t('al_same')}</h2><p class="muted small">${t('al_same_s')}</p><div class="load" id="alSame"></div></section><section class="glass card calm" id="alLog" hidden></section></div>`;
+export function allBind() {
+  clearTimeout(W.t); $('#view').onclick = click; load();
+}
+export async function load(once = false) {
+  const r = await api('/api/all').catch(() => null); if (r?.ok) { W.rows = r.data.rows; W.open = r.data.open; W.log = r.data.log; allView(); } if (once) return; clearTimeout(W.t); W.t = setTimeout(() => { if (S.view === 'all' && !document.hidden) load(); else if (S.view === 'all') W.t = setTimeout(load, 10000); }, 10000);
+}
+
+export function allView() {
+  if (!W.rows || !$('#alLead')) return; const rows = W.rows; const nd = needsOf(rows); const off = rows.filter((r) => !r.ok); const bad = nd.some((x) => x.rank < 3 && x.kind !== 'ai');
+  const kind = bad ? 'critical' : nd.length || off.length ? 'warning' : 'good';
+  paint($('#alLead'), html`<div class="status ${kind}"><span class="status-i" aria-hidden="true">${kind === 'good' ? '✓' : '!'}</span><b>${nd.length ? t('al_n', { n: nd.length }) : t('al_ok')}</b><span class="muted">${off.length ? t('al_off', { x: off.map((r) => r.name).join(sep()) }) : t('al_on', { n: rows.length })}</span></div>`);
+  paint($('#alCards'), rows.map(card)); paint($('#alNeed'), nd.length ? nd.slice(0, 14).map(needRow) : html`<p class="okline">${icon('check')}${t('al_need_none')}</p>`); talks(rows); same(rows); outages(); todo(rows);
+}
+
+// ---------- one card per computer ----------
+const bar = (name, pct, text, warn) => html`<div class="al-m ${warn ? 'warn' : ''}"><span>${name}</span><div class="mono" role="img" aria-label="${name} ${Math.round(pct)}%"><i class="t0" style="width:${Math.min(100, Math.max(1, pct)).toFixed(1)}%"></i></div><b class="num">${text}</b></div>`;
+function card(r) {
+  const m = r.mem; const g = r.gpu; const known = Boolean(r.version); const talk = (r.ai || []).length; const u = W.up[r.name];
+  return html`<section class="glass card al-k ${r.ok ? '' : 'off'}"><div class="row"><i class="hm-d ${r.ok ? (r.alerts?.length || r.services?.down.length ? 'warning' : 'good') : 'critical'}"></i><b class="mc-n">${r.name}</b><span class="faint small">${r.here ? t('al_here') : ''}</span><span class="grow"></span>${r.here ? '' : html`<button class="btn sm" data-go="${r.name}">${t('sw_go')}</button>`}</div>
+    ${r.ok ? '' : html`<p class="small muted">${t(`peer_${r.code}`, { x: '' })}${r.at ? html`<br>${t('al_old', { x: ago(r.at) })}` : ''}</p>`}
+    ${known ? html`<div class="al-ms">${g ? bar(t('vram'), g.usedMB / g.totalMB * 100, `${gb(g.usedMB)} / ${gb(g.totalMB)}`, g.usedMB / g.totalMB > 0.92) : ''}${m ? bar(t('ram'), (1 - m.freeMB / m.totalMB) * 100, `${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}`, m.freeMB / m.totalMB < 0.1) : ''}${r.cpuPct != null ? bar('CPU', r.cpuPct, `${r.cpuPct}%`) : ''}</div>
+      <div class="use-l">${(r.disks || []).map((d) => html`<span>${t('disk')} ${d.name} <b class="num">${Math.round(d.freeGB)} GB</b> ${t('free')}</span>`)}${r.services?.total ? html`<span>${t('services')} <b class="num">${r.services.up}/${r.services.total}</b></span>` : ''}${talk ? html`<span>${t('al_talks', { n: talk })}</span>` : ''}</div>` : ''}
+    <div class="row al-v"><span class="faint small">LocalDeck ${r.version || '–'}</span><span class="grow"></span>${upd(r, u)}</div></section>`;
+}
+
+// ---------- keeping them up to date ----------
+function upd(r, u) {
+  if (!r.ok || r.code === 'old') return ''; if (W.busy === r.name) return html`<span class="small"><span class="spin"></span> ${t('up_doing')}</span>`;
+  if (!u) return html`<button class="btn sm" data-up="look" data-c="${r.name}">${t('up_look')}</button>`; if (u.wait) return html`<span class="small muted"><span class="spin"></span> ${t('up_looking')}</span>`;
+  if (u.can) return html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_do', { n: u.behind })}</button>`; return html`<span class="small muted">${u.why ? t(`up_${u.why.replace('-', '_')}`) : t('up_ok')}</span>`;
+}
+async function look(r) { if (S.demo) { W.up[r.name] = r.name === 'laptop' ? { can: true, behind: 2, commits: ['Demo: a faster overview', 'Demo: fixes'], auto: true } : {}; return allView(); } W.up[r.name] = { wait: true }; allView(); const x = await fetch(`${at(r)}/api/update?fresh=1`, { credentials: 'same-origin' }).then((y) => y.json()).catch(() => null); W.up[r.name] = x && !x.error ? x : { why: 'offline' }; allView(); }
+async function update(r) {
+  const u = W.up[r.name]; if (!await dialog(html`<h3>${t('up_ask', { x: r.name })}</h3><p class="muted">${t(u.auto ? 'up_ask_s' : 'up_ask_hand')}</p><ul class="lead-l">${u.commits.slice(0, 8).map((c) => html`<li>${c}</li>`)}</ul>${u.behind > 8 ? html`<p class="faint">${t('and_more', { n: u.behind - 8 })}</p>` : ''}`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'primary' }])) return;
+  W.busy = r.name; allView(); let x = await post(at(r), '/api/update', {}); if (x.data.code === 'working') { if (!await dialog(html`<h3>${t('up_working')}</h3><p class="muted">${t('up_working_s')}</p>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'danger' }])) { W.busy = ''; return allView(); } x = await post(at(r), '/api/update', { force: true }); }
+  if (!x.ok) { W.busy = ''; delete W.up[r.name]; allView(); return toast(`✕ ${x.data.message || t(`up_${String(x.data.code || 'failed').replace('-', '_')}`)}`, 7000); }
+  if (!x.data.restarts) { W.busy = ''; delete W.up[r.name]; allView(); return dialog(html`<h3>${t('up_done')}</h3><p class="muted">${t('up_by_hand')}</p>`, [{ label: t('ok'), value: true }]); }
+  // it ends and is started again; that takes up to half a minute
+  const old = r.version; for (let i = 0; i < 40; i++) { await new Promise((ok) => setTimeout(ok, 3000)); const v = await fetch(`${at(r)}/api/update`, { credentials: 'same-origin' }).then((y) => (y.ok ? y.json() : null)).catch(() => null); if (v && i > 1 && (v.version !== old || i > 12)) { W.busy = ''; W.up[r.name] = v; toast(`✓ ${t('up_now', { x: r.name, v: v.version })}`, 6000); if (r.here) return setTimeout(() => location.reload(), 1200); return load(true); } }
+  W.busy = ''; delete W.up[r.name]; allView(); toast(`✕ ${t('up_silent', { x: r.name })}`, 9000);
+}
+
+// ---------- what needs a hand ----------
+const tag = (x) => html`<span class="tag al-t">${x.c}</span>`;
+function needRow(x) {
+  if (x.kind === 'ai') return html`<div class="need">${icon('chat')}<div class="grow"><b>${x.s.title || x.s.folder}</b> ${t(x.s.needs === 'ok' ? 'ses_ok' : 'ses_answer')}</div>${tag(x)}<a class="btn sm" href="${link(x, 'ai')}">${t('ses_reply')}</a></div>`;
+  if (x.kind === 'down') return html`<div class="need">${icon('server')}<div class="grow"><b>${x.s.name}</b> ${t('al_stopped')}</div>${tag(x)}<button class="btn sm" data-start="${x.s.id}" data-c="${x.c}">${t('start')}</button></div>`;
+  const a = alertText(x.a); return html`<div class="need">${icon('alert')}<div class="grow"><b>${a.title}</b>${a.body ? html` <span class="muted">${a.body}</span>` : ''}</div>${tag(x)}<a class="btn sm" href="${link(x, 'overview')}">${t('al_see')}</a></div>`;
+}
+function talks(rows) {
+  const l = rows.filter((r) => r.ok).flatMap((r) => (r.ai || []).map((s) => ({ c: r.name, here: r.here, s }))); const rank = { waiting: 0, busy: 1, idle: 2 }; l.sort((a, b) => rank[a.s.state] - rank[b.s.state] || (b.s.since || 0) - (a.s.since || 0));
+  const word = (s) => (s.state === 'waiting' ? t(s.needs === 'ok' ? 'ses_ok' : 'ses_answer') : t(s.state === 'busy' ? 'al_busy' : 'al_idle', { x: ago(s.since) }));
+  paint($('#alTalk'), l.length ? l.slice(0, 9).map((x) => html`<a class="need plainlink" href="${link(x, 'ai')}"><i class="hm-d ${x.s.state === 'waiting' ? 'warning' : x.s.state === 'busy' ? 'good' : ''}"></i><div class="grow"><b>${x.s.title || x.s.folder || x.s.ai}</b><br><span class="muted small">${word(x.s)}</span></div>${tag(x)}</a>`) : html`<p class="muted">${t('ses_none')}</p>`);
+}
+function todo(rows) {
+  const l = rows.filter((r) => r.ok).flatMap((r) => (r.todos || []).map((x) => ({ c: r.name, here: r.here, x }))); let el = $('#alTodo'); if (!l.length) return el?.remove(); if (!el) { $('#alNeed').insertAdjacentHTML('afterend', '<div id="alTodo"></div>'); el = $('#alTodo'); }
+  paint(el, html`<h3 class="cv-h">${t('todos')}</h3>${l.slice(0, 10).map(({ c, here, x }) => html`<div class="todo"><input type="checkbox" class="cb" data-tick="${x.id}" data-pid="${x.pid}" data-c="${c}" aria-label="${x.text}"><a class="grow plainlink" href="${link({ here, name: c }, `projects/${x.pid}`)}">${x.text} <span class="faint">${x.project}</span></a>${tag({ c })}</div>`)}`);
+}
+
+// ---------- the same project on several computers ----------
+const ST = { both: 'critical', dirty: 'warning', push: 'warning', pull: 'warning', differ: 'idle', same: 'good' };
+function same(rows) {
+  const l = sameProjects(rows); $('#alSameC').hidden = rows.length < 2; const open = l.filter((x) => x.state !== 'same'); const ok = l.filter((x) => x.state === 'same');
+  const cell = (x) => html`<div class="al-s"><a class="plainlink" href="${link({ here: x.here, name: x.c }, `projects/${x.id}`)}"><b>${x.c}</b></a><span class="small ${x.dirty || x.behind || x.ahead ? '' : 'faint'}">${[x.dirty && t('al_dirty', { n: x.dirty }), x.behind && t('al_behind', { n: x.behind }), x.ahead && t('al_ahead', { n: x.ahead })].filter(Boolean).join(sep()) || t('al_clean')}</span>
+    ${x.ok && x.behind && !x.dirty ? html`<button class="btn sm" data-pull="${x.id}" data-c="${x.c}">${W.busy === x.c + x.id ? html`<span class="spin"></span>` : t('do_pull')}</button>` : ''}${extra(x)}</div>`;
+  paint($('#alSame'), l.length ? html`${open.map((x) => html`<div class="al-p"><div class="al-n"><b>${x.name}</b>${pill(ST[x.state], t(`al_st_${x.state}`))}</div><div class="al-ss">${x.on.map((o) => cell({ ...o, all: x }))}</div></div>`)}${ok.length ? fold('al-same', t('al_same_ok', { n: ok.length }), html`<p class="muted">${ok.map((x) => x.name).join(sep())}</p>`, { start: !open.length }) : ''}` : html`<p class="muted">${t('al_same_none')}</p>`);
+}
+let extra = () => ''; export const setExtra = (f) => { extra = f; }; // carry.js puts its button here
+
+// ---------- when one was gone ----------
+const span = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? t('n_min', { n: m }) : m < 2880 ? t('n_hour', { n: (m / 60).toFixed(m < 600 ? 1 : 0).replace(/\.0$/, '') }) : t('n_day', { n: Math.round(m / 1440) }); };
+const clock = (x) => new Date(x).toLocaleString(getLang(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+function outages() {
+  const el = $('#alLog'); const l = [...W.open.map((o) => ({ ...o, to: null })), ...W.log]; el.hidden = !l.length && W.rows.length < 2; const peers = W.rows.filter((r) => !r.here);
+  paint(el, html`<h2>${t('al_log')}</h2>${l.length ? l.slice(0, 12).map((o) => html`<div class="rec three"><b>${o.name}</b><span class="muted">${t(`out_${o.why}`)}</span><span class="${o.to ? 'faint' : ''}">${clock(o.from)} · ${o.to ? span(o.to - o.from) : t('out_still', { x: span(Date.now() - o.from) })}</span></div>`) : html`<p class="muted">${t('al_log_none')}</p>`}
+    <div class="row mt">${peers.map((r) => { const p = (S.st?.peers || []).find((x) => x.name === r.name); const on = p?.watch ?? !r.battery; return html`<label class="row small"><input type="checkbox" class="cb" data-watch="${r.name}" ${on ? raw('checked') : ''}>${t('al_watch', { x: r.name })}</label>`; })}</div>`);
+}
+
+// ---------- clicks ----------
+async function click(e) {
+  const b = e.target.closest('[data-go],[data-up],[data-start],[data-pull],[data-watch],[data-tick]'); if (!b) return; const d = b.dataset; const r = W.rows.find((x) => x.name === d.c);
+  if (d.go) return goTo(d.go); if (d.up === 'look') return look(r); if (d.up === 'do') return update(r);
+  if (d.watch) { const x = await post('', '/api/all/watch', { name: d.watch, on: b.checked }); const p = (S.st?.peers || []).find((y) => y.name === d.watch); if (p) p.watch = b.checked; return toast(x.ok ? t('saved') : `✕ ${x.data.error}`); }
+  if (d.tick) { await post(at(r), '/api/projects/todo', { id: d.pid, item: d.tick, op: 'done' }); return load(true); }
+  if (d.start) { b.disabled = true; const x = await post(at(r), `/api/services/${encodeURIComponent(d.start)}/start`, {}); toast(x.ok ? t('al_started') : `✕ ${x.data.message || x.data.error}`, 6000); return setTimeout(() => load(true), 2500); }
+  if (d.pull) { W.busy = d.c + d.pull; allView(); const x = await post(at(r), '/api/projects/do', { id: d.pull, what: 'pull' }); W.busy = ''; toast(x.ok ? `✓ ${x.data.message}` : `✕ ${x.data.message || x.data.error}`, 6000); return load(true); }
+}

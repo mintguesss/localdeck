@@ -37,6 +37,18 @@ export class Via {
     });
   }
 
+  // One question to the API over there: { status, data } or { code }.
+  async call(peer, path, { method = 'GET', body, ms = 8000 } = {}) {
+    for (const fresh of [false, true]) {
+      const s = await this.session(peer, fresh); if (s.code) return { code: s.code };
+      try {
+        const r = await fetch(cleanUrl(peer.url) + path, { method, redirect: 'manual', headers: { cookie: s.cookie, 'x-localdeck': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
+        if (r.status === 401) { if (!fresh) continue; return { code: 'peer_ended' }; }
+        const data = await r.json().catch(() => null); return r.ok ? { status: r.status, data } : { status: r.status, code: data?.code || '', error: data?.message || data?.error || `HTTP ${r.status}` };
+      } catch { return { code: 'peer_silent' }; }
+    }
+  }
+
   // fail(code): what to answer when the other one cannot be shown.
   async show(req, res, peer, path, body, fail) {
     for (const fresh of [false, true]) {

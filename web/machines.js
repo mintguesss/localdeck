@@ -47,7 +47,7 @@ export function hostBind() {
   const row = (o) => (o.on ? html`<div class="hm-i on" aria-current="true"><i class="hm-d good"></i><span class="grow"><b>${o.name}</b><small>${t('sw_now')}</small></span>${icon('check')}</div>`
     : html`<button type="button" class="hm-i" data-to="${o.to}"><i class="hm-d ${o.mood}"></i><span class="grow"><b>${o.name}</b><small>${o.note}</small></span><span aria-hidden="true">→</span></button>`);
   const draw = (h) => {
-    const list = h.peers || []; set(m, html`<div class="hm-h">${t('sw_title')}</div>
+    const list = h.peers || []; set(m, html`<div class="hm-h">${t('sw_title')}</div>${S.cfg?.linked ? html`<a class="hm-i" href="${AT ? '/' : ''}#all" data-all>${icon('list')}<span class="grow"><b>${t('all_t')}</b><small>${t('all_note')}</small></span></a>` : ''}
       ${row(AT ? { name: h.name, to: '', mood: 'good', note: t('sw_home') } : { on: true, name: hereName() })}
       ${list.map((p) => row(p.name === AT ? { on: true, name: p.name } : { name: p.name, to: p.name, mood: mood(p), note: p.ok ? facts(p) : why(p) }))}
       ${AT ? '' : html`<a class="hm-i hm-a" href="#settings" data-machines>＋ ${t('sw_add')}</a>`}`);
@@ -55,12 +55,12 @@ export function hostBind() {
   const show = async (on) => {
     m.hidden = !on; b.setAttribute('aria-expanded', String(on)); if (!on) return;
     draw(AT ? { name: '…', peers: [{ name: AT }] } : { peers: S.st?.peers }); if (AT) { const r = await root('/api/peers/here').catch(() => null); if (r?.status === 401) location.href = '/'; if (r?.ok) draw(r.data); }
-    m.querySelector('[data-to], [data-machines]')?.focus({ preventScroll: true });
+    m.querySelector('[data-all], [data-to], [data-machines]')?.focus({ preventScroll: true });
   };
   const leave = (to) => { if (!to) location.href = `/#${S.view}`; else if (!AT) goTo(to); else root('/api/peers/go', { name: to, page: S.view }).then((r) => { if (r.ok) location.href = r.data.url; else toast(`✕ ${t(r.data.code || 'peer_silent')}`, 7000); }); };
   b.onclick = (e) => { e.stopPropagation(); show(m.hidden); };
-  m.onclick = (e) => { const g = e.target.closest('[data-to]'); const a = e.target.closest('[data-machines]'); if (g || a) show(false); if (g) leave(g.dataset.to); if (a) openMachines(); };
-  m.onkeydown = (e) => { const all = [...m.querySelectorAll('[data-to], [data-machines]')]; const i = all.indexOf(document.activeElement); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); } };
+  m.onclick = (e) => { const g = e.target.closest('[data-to]'); const a = e.target.closest('[data-machines]'); if (g || a || e.target.closest('[data-all]')) show(false); if (g) leave(g.dataset.to); if (a) openMachines(); };
+  m.onkeydown = (e) => { const all = [...m.querySelectorAll('[data-all], [data-to], [data-machines]')]; const i = all.indexOf(document.activeElement); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); } };
   shut = () => { if (!m.hidden) show(false); };
 }
 let shut = () => {};
@@ -71,7 +71,7 @@ function openMachines() { setTimeout(() => { const d = document.querySelector('[
 // ---------- overview ----------
 export function machines() {
   const el = $('#peersBox'); if (!el) return; const peers = S.st.peers || [];
-  $('#peersCard')?.toggleAttribute('hidden', !peers.length); if (!peers.length) return;
+  $('#peersCard')?.toggleAttribute('hidden', !peers.length); if ($('#allLink')) $('#allLink').hidden = !S.cfg.linked || Boolean(AT); if (!peers.length) return;
   set(el, peers.map((p) => html`<div class="it"><div class="grow"><div class="name">${p.name}</div><div class="faint small num">${p.ok ? facts(p) : why(p)}</div></div>
     ${p.ok ? pill(mood(p), t(p.services.down.length ? 'needs_look' : 'up')) : pill(mood(p), t(p.ok == null ? 'peer_wait' : 'unreachable'))}<button class="btn sm" data-go="${p.name}">${t('sw_go')}</button></div>`));
   el.onclick = (e) => { const g = e.target.closest('[data-go]'); if (g) goTo(g.dataset.go); };
@@ -107,7 +107,7 @@ async function join(body, b) {
   if (b) { b.disabled = true; b.textContent = t('link_busy'); }
   const r = await api('/api/peers/link', { method: 'POST', body }).catch(() => null); if (!r) return;
   if (!r.ok) { if (b) { b.disabled = false; b.textContent = t('link_do'); } return dialog(html`<h3>${t('link_failed')}</h3><p class="muted">${t(r.data.code || 'link_silent')}</p>`, [{ label: t('ok'), value: true }]); }
-  loadSettings(); reread();
+  loadSettings(); reread(); S.cfg.linked = true;
   if (await dialog(html`<h3>${t('link_done', { x: r.data.name })}</h3><p class="muted">${t(r.data.back ? 'link_done_both' : 'link_done_half', { x: r.data.name })}</p>`, [{ label: t('close'), value: false }, { label: t('sw_go'), value: true, cls: 'primary' }])) goTo(r.data.name);
 }
 // Already on the list. With its login token here one click is enough; otherwise a code from over there.

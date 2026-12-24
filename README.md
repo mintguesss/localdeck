@@ -322,6 +322,14 @@ Link two computers and each can switch to the other: click the computer name at 
 
 That sets up both sides. Each computer's name can be changed in the same place. The overview also shows the other one's VRAM, CPU, services and alerts.
 
+**All computers.** Once linked, LocalDeck opens on **All computers**: what needs a hand on any of them, the open AI conversations, to-dos, and how full each one is.
+- *The same project in two places*: for every repository that sits on more than one computer it shows which copy is behind and which has work that is not committed, with a button to update the older one.
+- *Updates*: `Check for updates` looks on GitHub, shows the changes, and updates LocalDeck on that computer (a git clone without changes of its own, started by the installer).
+- *When one was gone*: a computer that drops off cannot say so, so the others write down from when to when, and whether the computer or only LocalDeck was gone. Computers without a battery also raise an alert; you can choose per computer.
+- *Search*: `Ctrl+K` or `/` finds pages, projects, services, conversations, to-dos and models on all of them.
+
+A computer that is off stays on the page with what it said last. Each one still works on its own.
+
 **What linking means.** Whoever can use one of the two can use both. Each side holds a key made only for this pair. The key opens the status and a one-time sign-in (one minute, one use), nothing else. When you switch, the computer you are connected to signs in to the other one with it and passes its pages on, so both need to be on. Login tokens are not exchanged, and only a hash of the key is stored on the side that accepts it. Removing a computer from the list ends its key at once. Every link and every switch is in the audit log.
 
 **Status only.** To see a computer without control over it, use **Only show its status** with its read-only token (`localdeck token --read` over there). In the config file:

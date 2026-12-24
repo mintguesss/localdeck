@@ -24,6 +24,8 @@ src/backups.js           config backups, diff, redacted export
 src/peers.js             other LocalDeck machines: reads their status
 src/link.js              two LocalDecks that trust each other: keys and one-time sign-ins
 src/server/via.js        shows a linked computer under /at/<name>/
+src/fleet.js             all linked computers as one: brief, index, outage log
+src/update.js            LocalDeck updating itself from git
 src/repofolio.js         read repofolio inventory.json, publish localdeck.json
 src/demo.js              demo hub with made-up data (localdeck demo)
 src/rules.js             SERVERS.md tables, exposure rules, registry drift, free-port suggestions

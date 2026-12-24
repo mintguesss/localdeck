@@ -1,0 +1,35 @@
+// The same project on several computers: which copy is behind, which has work
+// that is nowhere else. Only facts git gives; no page code, so it can be tested.
+
+// rows: what /api/all answers. -> [{ key, name, state, on: [{ c, here, id, ok, head, ahead, behind, dirty, at }] }]
+// state: both (unsaved work on two), dirty, push, pull, differ, same
+export function sameProjects(rows) {
+  const by = new Map();
+  for (const r of rows) for (const p of r.projects || []) { if (!p.key) continue; if (!by.has(p.key)) by.set(p.key, []); by.get(p.key).push({ c: r.name, here: Boolean(r.here), ok: r.ok, id: p.id, name: p.name, head: p.head, branch: p.branch, ahead: p.ahead, behind: p.behind, dirty: p.dirty, at: p.lastCommitAt }); }
+  const out = [];
+  for (const [key, on] of by) {
+    if (new Set(on.map((x) => x.c)).size < 2) continue; const dirty = on.filter((x) => x.dirty); const heads = new Set(on.map((x) => x.head).filter(Boolean));
+    const state = dirty.length > 1 ? 'both' : dirty.length ? 'dirty' : on.some((x) => x.ahead) ? 'push' : on.some((x) => x.behind) ? 'pull' : heads.size > 1 && new Set(on.map((x) => x.branch)).size === 1 ? 'differ' : 'same';
+    out.push({ key, name: on[0].name, state, on });
+  }
+  const rank = ['both', 'dirty', 'push', 'pull', 'differ', 'same']; return out.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state) || a.name.localeCompare(b.name));
+}
+
+// One list of what needs a hand, across all of them, the pressing first.
+export function needsOf(rows) {
+  const out = [];
+  for (const r of rows) {
+    if (!r.data && r.alerts === undefined) continue; const at = { c: r.name, here: Boolean(r.here) }; const stale = !r.ok; if (stale) continue; // what an absent computer said last is not news
+    for (const s of r.ai || []) if (s.state === 'waiting') out.push({ ...at, rank: 0, kind: 'ai', s });
+    for (const a of r.alerts || []) out.push({ ...at, rank: a.level === 'error' ? 1 : 3, kind: 'alert', a });
+    const said = new Set((r.alerts || []).map((a) => a.key)); for (const s of r.services?.down || []) if (![...said].some((k) => String(k).includes(s.id))) out.push({ ...at, rank: 2, kind: 'down', s });
+  }
+  return out.sort((a, b) => a.rank - b.rank);
+}
+
+// What to look for: every word somewhere in the name, the group or the computer; a name that starts with it comes first.
+export function search(list, q, max = 30) {
+  const words = q.toLowerCase().normalize('NFKC').split(/\s+/).filter(Boolean); if (!words.length) return [];
+  const score = (x) => { const n = x.n.toLowerCase(); const all = `${n} ${(x.s || '').toLowerCase()} ${(x.c || '').toLowerCase()} ${(x.w || '').toLowerCase()}`; if (!words.every((w) => all.includes(w))) return -1; return (n === q ? 8 : 0) + (n.startsWith(words[0]) ? 4 : 0) + (words.every((w) => n.includes(w)) ? 2 : 0) + ({ page: 1.5, project: 1, service: 0.8, talk: 0.5 }[x.k] || 0); };
+  return list.map((x) => [score(x), x]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0] || a[1].n.length - b[1].n.length).slice(0, max).map(([, x]) => x);
+}

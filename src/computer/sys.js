@@ -305,6 +305,12 @@ export const realSys = {
     const f = path.join(xdg(), path.basename(e.name)); const t = (await fsp.readFile(f, 'utf8')).replace(/^(Hidden|X-GNOME-Autostart-enabled)=.*\n?/gmi, ''); await fsp.writeFile(f, on ? t : `${t.trimEnd()}\nHidden=true\n`); return { ok: true, message: 'ok' };
   },
   updates: updatesList, update: updateOne, power, stayAwake, wake,
+  // a laptop, that is
+  async battery() {
+    if (isWindows) { const r = await powershell("@(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue).Count", { timeout: 20000 }); return r.ok ? Number(r.stdout.trim()) > 0 : null; }
+    if (isMac) { const r = await run('pmset', ['-g', 'batt']); return r.ok ? /InternalBattery/.test(r.stdout) : null; }
+    try { return fs.readdirSync('/sys/class/power_supply').some((n) => /^BAT/i.test(n)); } catch { return null; }
+  },
   async end(pid, force) { if (!isWindows) return run('kill', [force ? '-KILL' : '-TERM', String(pid)]); return run('taskkill.exe', ['/PID', String(pid), ...(force ? ['/T', '/F'] : [])], { timeout: 15000 }); },
   alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } },
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

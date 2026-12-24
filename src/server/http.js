@@ -15,6 +15,7 @@ import { widgetData, metricsText } from './widgets.js';
 import { PairBook, isDirectLocal, reachableUrl } from './pair.js';
 import { peerOf } from '../link.js';
 import { Via, atPath } from './via.js';
+import { allRoutes } from './routes-all.js';
 import { Picture } from '../look.js';
 export { isDirectLocal };
 
@@ -76,13 +77,13 @@ export function publicConfig(cfg) {
     services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, dependsOn: s.dependsOn, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes, self: Boolean(s.self), restart: s.restart, deploy: s.deploy ? { steps: s.deploy.steps || [] } : undefined })),
     gpu: cfg.gpu, rules: cfg.rules, maintenance: cfg.maintenance,
     notify: { minLevel: cfg.notify.minLevel, channels: (cfg.notify.channels || []).map((c) => ({ type: c.type, enabled: c.enabled !== false })) },
-    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo), setupDone: Boolean(cfg.setupDone), computer: { enabled: cfg.computer?.enabled !== false },
+    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo), setupDone: Boolean(cfg.setupDone), computer: { enabled: cfg.computer?.enabled !== false }, linked: cfg.demo ? true : (cfg.peers || []).some((p) => p.linkKey),
   };
 }
 
-export function createServer({ hub, config, assistant, logger = console, rebuildAssistant = async () => {} }) {
+export function createServer({ hub, config, assistant, logger = console, rebuildAssistant = async () => {}, restart = null }) {
   if (assistant !== undefined && !hub.assistant) hub.assistant = assistant;
-  const failed = new Map(); const pairs = new PairBook(); const via = new Via(); const picture = new Picture(config.stateDir || '.');
+  const failed = new Map(); const pairs = new PairBook(); const via = hub.via || new Via(); const picture = new Picture(config.stateDir || '.');
   // Signing in, by token or by pairing code: five wrong tries from one address lock it for a minute.
   const from = (req) => req.headers['x-forwarded-for'] || req.socket.remoteAddress;
   const isSecure = (req) => req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
@@ -249,6 +250,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         return send(res, 200, { ok: true, gpu: config.gpu });
       }
       const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
+      if (hub.fleet && await allRoutes({ req, res, p, url, hub, config, send, body, actor, restart })) return;
       if (await agentRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (await computerRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (p === '/api/peers/go' && req.method === 'POST' && !config.demo) { // is it there, and can it be shown?

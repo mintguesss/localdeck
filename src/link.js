@@ -62,7 +62,7 @@ export class Links {
   back(p, every = 15) { return Date.now() - (this.heard.get(p.name) || 0) < Math.max(60, every * 4) * 1000; }
   put(entry, old) {
     const rest = this.list.filter((p) => p !== old && p.url.replace(/\/+$/, '') !== entry.url);
-    const at = old ? this.list.indexOf(old) : -1; const next = [...rest]; next.splice(at < 0 ? rest.length : Math.min(at, rest.length), 0, { ...entry, ...(old?.mac ? { mac: old.mac } : {}) });
+    const at = old ? this.list.indexOf(old) : -1; const next = [...rest]; next.splice(at < 0 ? rest.length : Math.min(at, rest.length), 0, { ...entry, ...(old?.mac ? { mac: old.mac } : {}), ...(old?.watch === undefined ? {} : { watch: old.watch }) });
     this.save(next);
   }
 

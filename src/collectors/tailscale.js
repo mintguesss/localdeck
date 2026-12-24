@@ -26,6 +26,15 @@ export async function readServe(exe) {
   try { return { ok: true, entries: parseServe(JSON.parse(r.stdout || '{}')) }; } catch (e) { return { ok: false, entries: [], error: String(e.message) }; }
 }
 
+// Is that computer on the tailnet right now, and is this one?
+export async function readOnline(exe, host) {
+  const r = await run(exe, ['status', '--json'], { timeout: 8000 });
+  try {
+    const j = JSON.parse(r.stdout); const name = String(host || '').toLowerCase(); const self = j.BackendState === 'Running' && j.Self?.Online !== false;
+    const p = Object.values(j.Peer || {}).find((x) => (x.DNSName || '').replace(/\.$/, '').toLowerCase() === name || (x.TailscaleIPs || []).includes(name)); return { self, peer: p ? Boolean(p.Online) : null };
+  } catch { return {}; }
+}
+
 export async function readSelf(exe) {
   const r = await run(exe, ['status', '--json', '--self'], { timeout: 8000 });
   try {

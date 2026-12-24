@@ -14,7 +14,7 @@ export function widgetData(hub) {
   const alerts = st.alerts || [];
   const sc = st.scheduler;
   return {
-    host: hub.config?.ui?.name || st.host || '', platform: st.platform || '', at: st.at || null,
+    host: hub.config?.ui?.name || st.host || '', platform: st.platform || '', battery: hub.battery ?? null, at: st.at || null,
     gpu: g?.name || null,
     vramUsedMB: g?.usedMB ?? null, vramTotalMB: g?.totalMB ?? null,
     vramPct: g ? Math.round(g.usedMB / g.totalMB * 100) : null,

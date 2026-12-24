@@ -154,9 +154,23 @@ test('Windows: adapters are matched to GPUs by the processes on them, then by si
   assert.deepEqual(out.map((p) => p.byGpu), [{ 0: 4900 }, { 1: 5000 }, { 0: 6, 1: 4 }]);
   // no hints: closest totals
   assert.deepEqual(assignDevices([{ pid: 1, byLuid: { A: 9000 } }, { pid: 2, byLuid: { B: 300 } }], [{ index: 0, usedMB: 350 }, { index: 1, usedMB: 9100 }]).map((p) => p.byGpu), [{ 1: 9000 }, { 0: 300 }]);
-  assert.equal(assignDevices(procs, [gpus[0]]), procs); // one GPU: untouched
+  const plain = [{ pid: 1, dedicatedMB: 5, byLuid: { A: 5 } }]; assert.equal(assignDevices(plain, [gpus[0]]), plain); // one GPU, one adapter: untouched
   const st = resolveStatus([{ id: 's', ports: [80] }], { processes: [{ pid: 1, ppid: 0, name: 'x' }, { pid: 9, ppid: 0, name: 'game' }], listen: [{ port: 80, pid: 1 }], gpuProcesses: [out[0], { pid: 9, dedicatedMB: 70, byGpu: { 1: 70 } }] });
   assert.deepEqual(st.services.s.vramByGpu, { 0: 4900 }); assert.deepEqual(st.unclaimedByGpu, { 1: 70 });
+});
+
+test('Windows laptop: built-in graphics is left out, and an impossible number never exceeds the card', () => {
+  const card = { index: 0, usedMB: 1905, totalMB: 8188 }; const proc = (pid, name) => ({ pid, ppid: 0, name }); const processes = [proc(1, 'dwm.exe'), proc(2, 'chrome.exe'), proc(3, 'explorer.exe'), proc(4, 'node.exe')];
+  const see = (gpuProcesses, apps = [], services = []) => { const procs = assignDevices(gpuProcesses, [card], apps); const r = resolveStatus(services, { processes, listen: [{ port: 80, pid: 4 }], gpuProcesses: procs }, {}, [card]); return { other: r.unclaimedVramMB, by: Object.fromEntries(r.otherGpuProcesses.map((p) => [p.name, p.dedicatedMB])), r }; };
+  // the runaway number sits on the built-in adapter
+  assert.deepEqual(see([{ pid: 1, dedicatedMB: 13329, byLuid: { igpu: 13029, card: 300 } }, { pid: 2, dedicatedMB: 1287, byLuid: { igpu: 87, card: 1200 } }], [{ pid: 1, gpus: [0] }, { pid: 2, gpus: [0] }]).by, { 'chrome.exe': 1200, 'dwm.exe': 300 });
+  assert.equal(see([{ pid: 1, dedicatedMB: 13029, byLuid: { igpu: 13029 } }, { pid: 2, dedicatedMB: 1700, byLuid: { card: 1700 } }]).other, 1700, 'without a hint from the driver');
+  // or on the card itself: the desktop gets what is left
+  assert.deepEqual(see([{ pid: 1, dedicatedMB: 13329, byLuid: { card: 13329 } }, { pid: 2, dedicatedMB: 687, byLuid: { card: 687 } }, { pid: 3, dedicatedMB: 402, byLuid: { card: 402, igpu: 0 } }]).by, { 'dwm.exe': 816, 'chrome.exe': 687, 'explorer.exe': 402 });
+  // what a service holds is never cut; the rest shares what remains
+  const s = see([{ pid: 4, dedicatedMB: 1500, byLuid: { card: 1500 } }, { pid: 2, dedicatedMB: 600, byLuid: { card: 600 } }, { pid: 3, dedicatedMB: 210, byLuid: { card: 210 } }], [], [{ id: 'web', ports: [80] }]); assert.equal(s.r.services.web.vramMB, 1500); assert.equal(s.other, 405);
+  // two cards: each by its own use
+  const two = resolveStatus([], { processes, listen: [], gpuProcesses: [{ pid: 1, dedicatedMB: 9100, byGpu: { 0: 9000, 1: 100 } }, { pid: 2, dedicatedMB: 500, byGpu: { 0: 500 } }] }, {}, [{ index: 0, usedMB: 1000 }, { index: 1, usedMB: 400 }]); assert.deepEqual(two.unclaimedByGpu, { 0: 1000, 1: 100 }); assert.equal(two.unclaimedVramMB, 1100);
 });
 
 const svc = (id, priority, peakMB, extra = {}) => ({ id, name: id, gpu: { priority, peakMB, preempt: 'unload', unload: 'comfyui', ...extra } });

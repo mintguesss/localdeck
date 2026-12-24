@@ -87,11 +87,13 @@ export function parseComputeApps(text, gpus = []) {
 // are paired by the closest memory total. Returns processes with byGpu.
 export function luidMap(procs, gpus, apps = []) {
   const luids = new Map(); // luid -> total MB
-  for (const p of procs) for (const [l, mb] of Object.entries(p.byLuid || {})) luids.set(l, (luids.get(l) || 0) + mb);
+  // Windows can report more for one program than any card has (dwm.exe after days without a restart): no hint.
+  const most = Math.max(...gpus.map((g) => g.totalMB || Infinity)); const real = (mb) => (mb <= most ? mb : 0);
+  for (const p of procs) for (const [l, mb] of Object.entries(p.byLuid || {})) luids.set(l, (luids.get(l) || 0) + real(mb));
   const on = new Map(apps.filter((a) => a.gpus?.length === 1).map((a) => [a.pid, a.gpus[0]]));
   const votes = [];
   const tally = new Map();
-  for (const p of procs) { const g = on.get(p.pid); if (g == null) continue; for (const [l, mb] of Object.entries(p.byLuid || {})) if (mb > 0) tally.set(`${l}|${g}`, (tally.get(`${l}|${g}`) || 0) + mb); }
+  for (const p of procs) { const g = on.get(p.pid); if (g == null) continue; for (const [l, mb] of Object.entries(p.byLuid || {})) if (real(mb) > 0) tally.set(`${l}|${g}`, (tally.get(`${l}|${g}`) || 0) + mb); }
   for (const [k, mb] of tally) { const [l, g] = k.split('|'); votes.push([l, Number(g), mb]); }
   votes.sort((a, b) => b[2] - a[2]);
   const map = new Map(); const taken = new Set();
@@ -103,7 +105,11 @@ export function luidMap(procs, gpus, apps = []) {
   return map;
 }
 export function assignDevices(procs, gpus, apps = []) {
-  if (gpus.length < 2) return procs; const map = luidMap(procs, gpus, apps);
+  if (gpus.length < 2) { // built-in graphics next to the card is a second adapter: leave out what runs there
+    if (!gpus.length || new Set(procs.flatMap((p) => Object.keys(p.byLuid || {}))).size < 2) return procs;
+    const [card] = [...luidMap(procs, gpus, apps)].find(([, g]) => g === gpus[0].index) || []; return card ? procs.map((p) => ({ ...p, dedicatedMB: p.byLuid?.[card] || 0 })) : procs;
+  }
+  const map = luidMap(procs, gpus, apps);
   return procs.map((p) => {
     if (p.byGpu) return p;
     const byGpu = {};

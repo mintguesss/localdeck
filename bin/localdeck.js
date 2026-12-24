@@ -49,7 +49,9 @@ async function serve(config, Hub) {
   const hub = new Hub(config);
   hub.assistant = await createAssistant({ config, hub });
   const rebuildAssistant = async () => { hub.assistant = await createAssistant({ config, hub }); };
-  const server = createServer({ hub, config, rebuildAssistant });
+  // after an update: end, and let the scheduled task, systemd or launchd start the new files
+  const restart = () => setTimeout(() => { hub.stop(); server.close(); process.exit(0); }, 800);
+  const server = createServer({ hub, config, rebuildAssistant, restart });
   await hub.start();
   for (const kind of ['ollama', 'llamaswap']) {
     const px = config.proxy?.[kind]; if (!px?.enabled) continue;

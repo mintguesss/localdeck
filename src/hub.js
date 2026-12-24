@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { isWindows } from './util/exec.js';
 import { readGpus, UtilSampler, gpusFromWindowsCounters, assignDevices, luidMap, EngineShare } from './collectors/gpu.js';
 import { probe } from './collectors/health.js';
-import { readServe, readSelf, findTailscale } from './collectors/tailscale.js';
+import { readServe, readSelf, readOnline, findTailscale } from './collectors/tailscale.js';
 import { discoverProjects, gitInfo, measure, normRoot, scanRoot } from './collectors/projects.js';
 import { editorRecents, suggestRoots } from './collectors/sources.js';
 import { resolveStatus, startService, stopService, setAutostart } from './services.js';
@@ -49,6 +49,9 @@ import { scanProject } from './ai/scan.js';
 import { buildDigest } from './ai/helpers.js';
 import { pollPeer } from './peers.js';
 import { Links } from './link.js';
+import { Via } from './server/via.js';
+import { Fleet, PeerLog } from './fleet.js';
+import { Updater } from './update.js';
 import { findInventory, loadInventory, loadSite, mergeSite, joinProjects } from './repofolio.js';
 
 // Older versions took one failed reading for a crash of everything at once.
@@ -105,6 +108,8 @@ export class Hub extends EventEmitter {
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.userStopped = new Set();
     this.links = new Links({ config, name: () => this.config.ui?.name || os.hostname(), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
+    this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.updater = new Updater(); this.battery = null;
+    this.peerLog = new PeerLog({ load: () => this.loadJson('peer-log.json', null), save: (d) => this.saveJson('peer-log.json', d), look: (u) => (config.demo ? {} : readOnline(this.tsExe, new URL(u).hostname)) });
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
@@ -134,7 +139,7 @@ export class Hub extends EventEmitter {
       else { const { PosixSnapshot } = await import('./platform/posix.js'); this.worker = new PosixSnapshot(); }
       this.sampler = new UtilSampler({ everyMs: refreshOf(this.config).gpuSampleMs });
     }
-    await this.plugins.load();
+    await this.plugins.load(); this.computer.sys.battery?.().then((b) => { this.battery = b; }).catch(() => {});
     this.loadHistory();
     this.runJob('projects');
     this.loop();
@@ -242,7 +247,7 @@ export class Hub extends EventEmitter {
     if (snap.ok) this.snap = { ...snap, listen: ports };
     else this.snap = { ...this.snap, listen: ports };
     if (!isWindows && gpu.apps?.length) this.snap.gpuProcesses = gpu.apps;
-    else if (gpu.gpus?.length > 1) this.snap.gpuProcesses = assignDevices(this.snap.gpuProcesses || [], gpu.gpus, gpu.apps);
+    else if (gpu.gpus?.length) this.snap.gpuProcesses = assignDevices(this.snap.gpuProcesses || [], gpu.gpus, gpu.apps);
     const tsEvery = refreshOf(this.config).tailscaleSec * 1000;
     if (n === 1 || Date.now() - (this.lastServeAt || 0) >= tsEvery) {
       this.serve = await readServe(this.tsExe);
@@ -254,7 +259,7 @@ export class Hub extends EventEmitter {
     const ollamaSvc = this.services.find((s) => s.gpu?.preempt === 'ollama-unload');
     const ollamaModels = ollamaSvc ? await ollama.loaded(ollamaSvc.ollamaUrl || this.config.ai.ollama.baseUrl) : null;
 
-    const resolved = resolveStatus(this.services, this.snap, probes);
+    const resolved = resolveStatus(this.services, this.snap, probes, gpu.gpus);
     const dev = Number(this.config.gpu.device) || 0;
     const g0 = gpu.gpus?.find((g) => g.index === dev) || gpu.gpus?.[0] || null;
     const gpuInfo = g0 ? { ...g0 } : null;
@@ -274,7 +279,7 @@ export class Hub extends EventEmitter {
     this.computer.setMem(mem); this.computer.observe({ statuses: resolved.services, disks: this.snap.disks, gpu: gpuInfo, now });
     if (snap.ok && snap.gpuEngines?.length) { const s = this.engines.add(snap.gpuEngines, Number(snap.gpuEnginesAt)); if (s) { const at = new Map([...luidMap(snap.gpuProcesses || [], gpu.gpus || [], gpu.apps || [])].map(([l, i]) => [l.toLowerCase(), i])); this.computer.setGpuBy([...s].filter(([l]) => at.has(l)).map(([l, by]) => [at.get(l), by])); } }
     const found = evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services.map((x) => (expected.has(x.id) ? { ...x, optional: true } : x)), disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark });
-    this.alerts.update([...found, ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
+    this.alerts.update([...found, ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.peerLog.alerts(this.config.peers || [], (n) => this.fleet.kept.get(`${n} /api/brief`)?.data?.battery ?? this.peers[n]?.battery), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
     this.trackUptime(resolved.services, now);
     this.watchdog(resolved.services, now);
     this.state = {
@@ -722,10 +727,10 @@ export class Hub extends EventEmitter {
   async pollPeers() {
     const list = this.config.peers || [];
     const results = await Promise.all(list.map((p) => pollPeer(p)));
-    this.peers = Object.fromEntries(results.map((r) => [r.name, r]));
+    this.peers = Object.fromEntries(results.map((r) => [r.name, r])); await this.peerLog.see(results, refreshOf(this.config).peersSec * 1000);
   }
 
-  peerList() { return (this.config.peers || []).map((p) => ({ ...(this.peers[p.name] || { name: p.name, url: p.url, ok: null }), linked: Boolean(p.linkKey), back: Boolean(p.linkKey) && this.links.back(p, refreshOf(this.config).peersSec) })); }
+  peerList() { return (this.config.peers || []).map((p) => ({ ...(this.peers[p.name] || { name: p.name, url: p.url, ok: null }), linked: Boolean(p.linkKey), ...(p.watch === undefined ? {} : { watch: p.watch }), back: Boolean(p.linkKey) && this.links.back(p, refreshOf(this.config).peersSec) })); }
 
   // ---- AI tools ----
   mcpCommand() { if (this.config.demo) return null; const c = command({ config: this.config.__file || '' }); return { command: c.node, args: c.args(['mcp']) }; }

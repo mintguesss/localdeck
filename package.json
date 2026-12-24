@@ -1,6 +1,6 @@
 {
   "name": "localdeck",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "One dashboard for everything you self-host: services, uptime, a VRAM scheduler so local models stop fighting over one GPU, API keys and which AI each project uses.",
   "type": "module",
   "bin": {

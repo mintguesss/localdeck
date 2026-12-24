@@ -52,7 +52,16 @@ export function attribute(services, snap) {
 
 const addByGpu = (acc, by) => { if (!by) return acc; const out = acc || {}; for (const [i, mb] of Object.entries(by)) out[i] = (out[i] || 0) + mb; return out; };
 
-export function resolveStatus(services, snap, probes = {}) {
+// What the rest uses cannot be more than the card's real use minus what the
+// services hold, whatever Windows reports. The desktop (dwm.exe) gives way
+// first, since its number is the one that runs away; then all in proportion.
+function trim(others, get, put, room) {
+  let over = others.reduce((a, p) => a + get(p), 0) - room; if (!(over > 0)) return;
+  for (const p of others) if (/^dwm(\.exe)?$/i.test(p.name)) { const cut = Math.min(over, get(p)); put(p, get(p) - cut); over -= cut; }
+  const sum = others.reduce((a, p) => a + get(p), 0); if (over > 0 && sum) for (const p of others) put(p, Math.round(get(p) * room / sum));
+}
+
+export function resolveStatus(services, snap, probes = {}, cards = []) {
   const { owner, tree } = attribute(services, snap);
   const gpuByPid = new Map((snap.gpuProcesses || []).map((g) => [g.pid, g]));
   const result = {};
@@ -73,12 +82,18 @@ export function resolveStatus(services, snap, probes = {}) {
     result[s.id] = { id: s.id, up, partial, ports, pids, vramMB, ...(vramByGpu ? { vramByGpu } : {}), sharedMB, memMB, health: probe, autostart: autostartState(s, snap) };
   }
   // GPU memory nobody claimed (desktop, browsers, games...)
-  let unclaimed = 0; let unclaimedByGpu = null; const others = [];
+  let unclaimed = 0; let unclaimedByGpu = null; let others = [];
   for (const g of snap.gpuProcesses || []) {
     if (owner.has(g.pid) || !g.dedicatedMB) continue;
-    unclaimed += g.dedicatedMB; unclaimedByGpu = addByGpu(unclaimedByGpu, g.byGpu);
-    others.push({ pid: g.pid, name: tree.byPid.get(g.pid)?.name || `pid ${g.pid}`, dedicatedMB: g.dedicatedMB, sharedMB: g.sharedMB, ...(g.byGpu ? { byGpu: g.byGpu } : {}) });
+    others.push({ pid: g.pid, name: tree.byPid.get(g.pid)?.name || `pid ${g.pid}`, dedicatedMB: g.dedicatedMB, sharedMB: g.sharedMB, ...(g.byGpu ? { byGpu: { ...g.byGpu } } : {}) });
   }
+  const held = Object.values(result); const many = others.some((p) => p.byGpu);
+  for (const c of cards || []) {
+    if (c.usedMB == null) continue;
+    if (many) trim(others, (p) => p.byGpu?.[c.index] || 0, (p, mb) => { p.dedicatedMB += mb - p.byGpu[c.index]; p.byGpu[c.index] = mb; }, Math.max(0, c.usedMB - held.reduce((a, s) => a + (s.vramByGpu?.[c.index] || 0), 0)));
+    else if (cards.length === 1) trim(others, (p) => p.dedicatedMB, (p, mb) => { p.dedicatedMB = mb; }, Math.max(0, c.usedMB - held.reduce((a, s) => a + s.vramMB, 0)));
+  }
+  others = others.filter((p) => p.dedicatedMB > 0); for (const p of others) { unclaimed += p.dedicatedMB; unclaimedByGpu = addByGpu(unclaimedByGpu, p.byGpu); }
   others.sort((a, b) => b.dedicatedMB - a.dedicatedMB);
   return { services: result, unclaimedVramMB: unclaimed, ...(unclaimedByGpu ? { unclaimedByGpu } : {}), otherGpuProcesses: others.slice(0, 12) };
 }

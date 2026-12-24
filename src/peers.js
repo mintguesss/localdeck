@@ -5,7 +5,7 @@ const reach = new Map(); // address + token -> true when the token opens everyth
 
 export function summarize(name, url, w, { full = false } = {}) {
   return {
-    name, url, ok: true, at: new Date().toISOString(), host: w.host || '', platform: w.platform || '', full,
+    name, url, ok: true, at: new Date().toISOString(), host: w.host || '', platform: w.platform || '', battery: w.battery ?? null, full,
     gpu: w.gpu ? { name: w.gpu, usedMB: w.vramUsedMB, totalMB: w.vramTotalMB, utilPct: w.gpuUtilPct } : null,
     cpuPct: w.cpuPct ?? null, memPct: w.memPct ?? null, services: { up: w.servicesUp || 0, total: w.servicesTotal || 0, down: w.down || [] },
     alerts: w.alerts || 0,

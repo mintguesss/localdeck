@@ -7,6 +7,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { DEFAULTS, merge, newToken } from './config.js';
 import { Hub } from './hub.js';
+import { DemoFleet, demoOutages } from './demo-fleet.js';
 import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
 import { DemoComputer } from './demo-computer.js';
@@ -52,6 +53,7 @@ function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 10139
 export class DemoHub extends Hub {
   constructor(config, { gpus = 1 } = {}) {
     super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
+    this.fleet = new DemoFleet(this); this.demoOutages = demoOutages;
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
     this.nGpus = gpus; this.pollMs = 400; this.computer = new DemoComputer(this); this.aiJobs = demoJobs({ stateDir: config.stateDir, hub: this, onChange: () => this.emit('ai', null) });

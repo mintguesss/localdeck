@@ -11,6 +11,8 @@ import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook } from './look-panel.js';
 import { copy } from './agent-tools.js';
 import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
+import { allBind, allSkeleton, allView } from './all.js';
+import { openFind } from './find.js';
 import { computerSkeleton, computerBind, computerUpdate } from './computer.js';
 // features.js imports these back; both sides only use them once everything is loaded.
 export { $, S, html, raw, set, gb, one, big, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets, svcState, uptimeLine, act, showLogExplain, editService, bytes, PROVIDER_LABEL, bindKeys, keyButtons, keyState, loadModels, schedule };
@@ -80,8 +82,8 @@ applySize();
 // ---------- app state ----------
 const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, calls: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
 const VIEWS = ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'];
-const HIDDEN_VIEWS = ['setup']; // reachable by link, not in the menu
-const NAV_ICON = { overview: '◎', computer: '▣', services: '▤', gpu: '▦', ai: '◇', models: '◈', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
+const HIDDEN_VIEWS = ['setup', 'all']; // reachable by link, not in the menu
+const NAV_ICON = { all: '❖', overview: '◎', computer: '▣', services: '▤', gpu: '▦', ai: '◇', models: '◈', projects: '◫', maint: '✓', assistant: '✦', settings: '⚙' };
 
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
@@ -119,13 +121,14 @@ function showLogin(error) {
 }
 
 function shell() {
-  const nav = (cls) => VIEWS.map((v) => html`<a href="#${v}" data-v="${v}" class="${cls}">${cls === 'bn' ? html`<div aria-hidden="true">${NAV_ICON[v]}</div>` : ''}${t(v)}</a>`);
+  const nav = (cls) => [...(S.cfg.linked ? ['all'] : []), ...VIEWS].map((v) => html`<a href="${v === 'all' && AT ? '/' : ''}#${v}" data-v="${v}" class="${cls}">${cls === 'bn' ? html`<div aria-hidden="true">${NAV_ICON[v]}</div>` : ''}${t(v === 'all' ? 'all_s' : v)}</a>`);
   set($('#app'), html`<div class="shell">
     <header class="top glass">
       <div class="brand"><img src="icon.svg" alt=""><span class="word">LocalDeck</span><button type="button" class="hostb" id="hostBtn" title="${t('sw_title')}" aria-haspopup="true" aria-expanded="false"><span id="hostName"></span><i aria-hidden="true"></i></button></div>
       <div class="hmenu" id="hostMenu" hidden></div>
       <nav class="tabs" aria-label="views">${nav('tb')}</nav>
       <div class="top-right"><span class="live off" id="live"><i></i><span>${t('disconnected')}</span></span>
+        <button class="btn sm" id="findBtn" title="${t('fd_t')} (Ctrl+K)" aria-label="${t('fd_t')}">${icon('search')}</button>
         <button class="btn sm" id="lookBtn" title="${t('lk_title')}" aria-label="${t('lk_title')}">${icon('palette')}</button>
         <button class="btn sm" id="langBtn" title="language">${getLang() === 'en' ? '中' : 'EN'}</button>
         <button class="btn sm" id="logoutBtn">${t('logout')}</button></div>
@@ -133,7 +136,7 @@ function shell() {
     <div class="demo-bar glass" id="demoBar" hidden>${t('demo_banner')}</div>
     <main id="view"></main>
     <nav class="bottomnav glass" aria-label="views">${nav('bn')}</nav></div>`);
-  $('#lookBtn').onclick = openLook; hostBind(); hostBox();
+  $('#lookBtn').onclick = openLook; $('#findBtn').onclick = openFind; hostBind(); hostBox();
   $('#langBtn').onclick = () => { setLang(getLang() === 'en' ? 'zh-TW' : 'en'); shell(); route(); if (S.demo) loadAgents(); };
   setLive(S.live); // redrawing the shell (language switch) doesn't change the connection
   $('#logoutBtn').onclick = async () => { await fetch('/api/logout', { method: 'POST', headers: { 'x-localdeck': '1' } }); if (AT) location.href = '/'; else location.reload(); };
@@ -179,11 +182,11 @@ function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; upd
 
 const PICK = { projects: () => projectsPick(), models: () => modelsPick() }; // pages where the address also says which item is open
 function route() {
-  const before = S.view; const v = (location.hash || '#overview').slice(1).split('/')[0];
+  const before = S.view; const v = (location.hash || (S.cfg.linked && !AT && !S.demo ? '#all' : '#overview')).slice(1).split('/')[0]; if (v === 'all' && AT) { location.href = '/#all'; return; }
   S.view = VIEWS.includes(v) || HIDDEN_VIEWS.includes(v) ? v : 'overview';
   document.querySelectorAll('[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === S.view));
   if (S.view === before && PICK[S.view] && $('#view .split')) return PICK[S.view]();
-  const view = $('#view');
+  const view = $('#view'); view.onclick = null;
   set(view, SKELETON[S.view]()); view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
   BIND[S.view]?.();
   loadSide();
@@ -199,6 +202,7 @@ function update() {
 
 // ================= views =================
 const SKELETON = {
+  all: () => allSkeleton(),
   overview: () => html`<div class="stack">
     <section class="glass card slim load" id="leadBox"></section>
     <section class="glass card slim" id="aiBar" hidden></section>
@@ -211,7 +215,7 @@ const SKELETON = {
     <div class="grid two">
       <section class="glass card"><h2>${t('scheduler')}<span class="spacer"></span><span id="modePill"></span></h2><div id="schedBox"></div></section>
       <section class="glass card"><h2>${t('next_t')}<span class="spacer"></span><a class="h-a" href="#projects">${t('projects')} →</a></h2><div class="load" id="nextBox"></div></section>
-      <section class="glass card" id="peersCard" hidden><h2>${t('machines')}</h2><div class="list" id="peersBox"></div></section>
+      <section class="glass card" id="peersCard" hidden><h2>${t('machines')}<span class="spacer"></span><a class="btn sm" id="allLink" href="#all">${t('all_t')}</a></h2><div class="list" id="peersBox"></div></section>
       <section class="glass card" id="digestCard" hidden><h2>${t('digest')}</h2><div id="digestBox"></div></section>
     </div></div>`,
   services: () => html`<div class="stack"><section class="glass card slim" id="svcTools"></section><div class="stack" id="svcCards"></div><section class="glass card"><h2>${t('modes')}<span class="spacer"></span><button class="btn sm" id="modeEdit">${t('edit_modes')}</button></h2><div id="modeBox"></div></section></div>`,
@@ -244,6 +248,7 @@ const SKELETON = {
 };
 
 const UPDATE = {
+  all() { allView(); },
   overview() { leadBox(); aiBar(); modeBar(); nowBox(); vramHero(); schedBox(); history(); svcTiles(); machines(); nextBox(); },
   services() { modeCard(); svcCards(); },
   setup() { setupTick(); },
@@ -258,6 +263,7 @@ const UPDATE = {
 };
 
 const BIND = {
+  all() { allBind(); },
   overview() { bindTableToggle(); digestCard(); loadModes(); },
   services() { svcToolbar(); loadModes(); $('#modeEdit').onclick = () => editModes(); },
   setup() { setupStart(); },
@@ -386,7 +392,7 @@ function areaChart(el, h, { table = false, label = '', gap = 5 * 60000, long = f
   const t0 = h[0].t; const t1 = h[h.length - 1].t;
   const x = (tt) => L + (W - L - R) * ((tt - t0) / Math.max(1, t1 - t0));
   const y = (mb) => T + (H - T - B) * (1 - mb / total);
-  const stacks = h.map((p) => { let acc = 0; return ids.map((id) => { const lo = acc; acc += p.owners?.[id] || 0; return [lo, acc]; }); });
+  const stacks = h.map((p) => { let acc = 0; return ids.map((id) => { const lo = acc; acc = Math.max(lo, Math.min(p.used ?? total, acc + (p.owners?.[id] || 0))); return [lo, acc]; }); }); // never above what was in use
   const runs = []; h.forEach((p, i) => { if (!i || p.t - h[i - 1].t > gap) runs.push([]); runs.at(-1).push(i); });
   for (let i = runs.length - 1; i >= 0; i--) if (runs[i].length < 2 && runs.length > 1) runs.splice(i, 1); // one lone point has no area to draw
   const uid = el.id || 'c';

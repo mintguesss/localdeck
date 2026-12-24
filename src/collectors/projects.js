@@ -109,6 +109,7 @@ export function parseGitStatus(text) {
   const r = { branch: null, upstream: null, ahead: 0, behind: 0, changed: 0, untracked: 0 };
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('# branch.head ')) r.branch = line.slice(14);
+    else if (line.startsWith('# branch.oid ') && /^[0-9a-f]{40}/.test(line.slice(13))) r.head = line.slice(13);
     else if (line.startsWith('# branch.upstream ')) r.upstream = line.slice(18);
     else if (line.startsWith('# branch.ab ')) { const m = line.match(/\+(\d+) -(\d+)/); if (m) { r.ahead = +m[1]; r.behind = +m[2]; } }
     else if (line.startsWith('? ')) r.untracked++;
