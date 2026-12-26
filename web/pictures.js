@@ -4,7 +4,7 @@
 import { S, html, raw, gb } from './app.js';
 import { t, getLang } from './i18n.js';
 import { icon } from './icons.js';
-import { bubbles, cells, hill, lanes, treemap } from './draw.js';
+import { bubbles, cells, hill, treemap } from './draw.js';
 
 export const wide = () => Math.max(280, (document.querySelector('#view')?.clientWidth || 1000) - (innerWidth < 760 ? 34 : 50)); const small = () => innerWidth < 760;
 const p1 = (v) => `${v.toFixed(2)}%`; const hm = (d) => new Date(d).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -12,7 +12,7 @@ const p1 = (v) => `${v.toFixed(2)}%`; const hm = (d) => new Date(d).toLocaleTime
 // ---------- this computer: how full, as liquid in glass ----------
 const WAVE = () => raw(`<svg viewBox="0 0 400 12" preserveAspectRatio="none" aria-hidden="true"><path d="M0 6${Array.from({ length: 8 }, (_, i) => `Q${i * 50 + 25} ${i % 2 ? 12 : 0} ${i * 50 + 50} 6`).join('')}V12H0Z"/></svg>`);
 export function tanks(l) {
-  return html`<div class="tk-g">${l.map((x) => html`<a class="tk ${x.state || ''}" href="${x.href}" title="${x.name}: ${x.note}"><div class="tk-l" style="height:${p1(Math.max(4, Math.min(100, x.used * 100)))}">${WAVE()}${WAVE()}</div><div class="tk-t"><span>${x.name}</span><b class="num">${x.free}<small>${x.unit}</small></b><span>${x.note}</span></div></a>`)}</div>`;
+  return html`<div class="tk-g">${l.map((x) => html`<a class="tk ${x.state || ''}" href="${x.href}" title="${x.name}: ${x.value} ${x.unit}"><div class="tk-l" style="height:${p1(Math.max(4, Math.min(100, x.used * 100)))}">${WAVE()}${WAVE()}</div><div class="tk-t"><span>${x.name}</span><b class="num">${x.value}<small>${x.unit}</small></b></div></a>`)}</div>`;
 }
 
 // ---------- space: what takes how much, as an area ----------
@@ -40,10 +40,16 @@ export function shelf(l) {
   const all = l.reduce((a, x) => a + x.nowMB, 0); if (!all) return ''; return html`<p class="sf-t">${t('pi_boot', { n: l.length, x: gb(all) })}</p><div class="sf">${l.sort((a, b) => b.nowMB - a.nowMB).map((x) => html`<div class="sf-i" style="flex:${x.nowMB}" title="${x.title}: ${gb(x.nowMB)}"><b class="ellipsis">${x.title}</b><span class="num">${gb(x.nowMB)}</span></div>`)}</div>`;
 }
 
-// ---------- services: two days of each, as tracks ----------
-export function tracks(l) {
-  const n = 48; const word = (s, x) => (s.k === 'none' || (x.off && s.k !== 'up') ? t(s.k === 'none' ? 'pi_none' : 'pi_off') : s.k === 'up' ? t('pi_up') : t('pi_down', { x: hm(at(n - s.i)) })); const at = (h) => new Date(Date.now() - h * 3600000);
-  return html`<div class="trk">${l.map((x) => html`<a class="tr-r" href="#services" data-card="${x.id}"><b class="ellipsis">${x.name}</b><span class="tr-b ${x.up ? 'up' : ''}" role="img" aria-label="${x.h24 == null ? '' : `${x.h24}%`}">${lanes(x.hours.map((v) => (v == null ? null : v / 100))).map((s) => html`<i class="${x.off && s.k === 'down' ? 'none' : s.k} ${x.off ? 'off' : ''}" style="left:${p1(s.i / n * 100)};width:${p1(s.n / n * 100)}${s.k === 'part' ? `;--v:${Math.round(s.v * 100)}%` : ''}" title="${word(s, x)}"></i>`)}</span><span class="tr-n num">${x.h24 == null ? '–' : `${Math.round(x.h24)}%`}</span></a>`)}<div class="tr-r tr-x" aria-hidden="true"><b></b><span class="tr-b">${[48, 36, 24, 12].map((h) => html`<span style="left:${p1((n - h) / n * 100)}">${at(h).toLocaleDateString(getLang(), { weekday: 'short' })} ${hm(at(h))}</span>`)}<span class="now">${t('pi_now')}</span></span><span class="tr-n">24h</span></div></div>`;
+// ---------- services: the last two days, two hours to a cell ----------
+const when = (h) => new Date(Date.now() - h * 3600000);
+export function bits({ hours, h24 }, off = false) {
+  const l = Array.from({ length: 24 }, (_, i) => { const v = hours.slice(i * 2, i * 2 + 2).filter((x) => x != null).map((x) => x / 100); return v.length ? (off ? Math.max(...v) : Math.min(...v)) : null; }); const kind = (v) => (v == null ? 'none' : v >= 0.98 ? 'up' : off ? (v > 0.02 ? 'up' : 'none') : v <= 0.02 ? 'down' : 'part');
+  return html`<span class="tw-l">${t('pi_two')}</span><span class="tw" role="img" aria-label="${t('pi_two')}${h24 == null ? '' : `: ${Math.round(h24)}%`}">${l.map((v, i) => html`<i class="${kind(v)}" title="${when(48 - i * 2).toLocaleDateString(getLang(), { weekday: 'short' })} ${hm(when(48 - i * 2))} · ${t(`tw_${kind(v)}`)}"></i>`)}</span>`;
+}
+// when it was away, in words: hours next to each other are one break
+export function gaps(hours) {
+  const out = []; hours.forEach((v, i) => { if (v == null || v >= 98) return; const last = out.at(-1); if (last && last.to === i) { last.to = i + 1; last.min += (100 - v) * 0.6; } else out.push({ i, to: i + 1, min: (100 - v) * 0.6 }); });
+  return out.map((g) => { const d = when(hours.length - g.i); const x = `${d.toLocaleDateString(getLang(), { weekday: 'short' })} ${hm(new Date(d).setMinutes(0))}`; return { min: g.min, say: g.min >= 90 ? t('sv_gone_h', { x, n: Math.round(g.min / 60) }) : t('sv_gone_m', { x, n: Math.max(1, Math.round(g.min)) }) }; });
 }
 
 // ---------- the graphics card: its memory as a board of cells ----------

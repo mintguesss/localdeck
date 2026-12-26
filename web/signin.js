@@ -3,6 +3,7 @@
 import { $, html, raw, set, api, dialog } from './app.js';
 import { t } from './i18n.js';
 import { qrSvg } from './qr.js';
+import { howBtn } from './guide.js';
 
 // What a copied token can pick up on the way: spaces, line breaks, full-width
 // letters from an input method, or a dash that was "improved".
@@ -15,7 +16,7 @@ export function loginForm(error) {
     <h2 style="margin:0">${t('login_title')}</h2>
     <form id="pairForm" class="signin"><label for="pairCode">${t('pair_code')}</label>
       <div class="row"><input id="pairCode" class="grow code-in" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX" required><button class="btn primary" type="submit">${t('login')}</button></div>
-      <div class="faint small">${t('pair_code_hint')}</div></form>
+      <div class="faint small">${t('pair_code_hint')} ${howBtn('phone')}</div></form>
     <div class="or">${t('or')}</div>
     <form id="loginForm" class="signin"><label for="tok">${t('login_token')}</label>
       <div class="row"><input type="password" id="tok" class="grow" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required><button type="button" class="btn" id="tokShow" aria-pressed="false">${t('show')}</button><button class="btn primary" type="submit">${t('login')}</button></div>
@@ -26,11 +27,11 @@ export function loginForm(error) {
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault(); const token = cleanToken($('#tok').value);
     const r = await api('/api/login', { method: 'POST', body: { token } });
-    if (r.ok) location.reload(); else fail(r, { n: token.length });
+    if (r.ok) location.reload(); else fail(r.data.code === 'login_wrong' && token.length === 32 ? { data: { code: 'login_other' } } : r, { n: token.length });
   };
   $('#pairForm').onsubmit = async (e) => {
     e.preventDefault(); const r = await api('/api/pair/claim', { method: 'POST', body: { code: $('#pairCode').value } });
-    if (r.ok) location.reload(); else fail(r);
+    if (r.ok) location.reload(); else fail(r.data.code === 'pair_wrong' ? { data: { code: 'pair_wrong_in' } } : r);
   };
 }
 
@@ -45,8 +46,8 @@ export function pairFromLink() {
 // ---------- settings: sign in another device ----------
 export function pairCard() {
   const el = $('#setPair'); if (!el) return;
-  set(el, html`<div class="row" style="gap:14px;flex-wrap:wrap"><div class="grow muted small">${t('pair_intro')}</div><button class="btn primary" id="pairGo">${t('pair_go')}</button></div>`);
-  $('#pairGo').onclick = pairDialog;
+  set(el, html`<div class="row" style="gap:14px;flex-wrap:wrap"><div class="grow muted small">${t('pair_intro')} ${howBtn('phone')}</div><button class="btn primary" id="pairGo">${t('pair_go')}</button></div>`);
+  $('#pairGo').onclick = async (e) => { const b = e.currentTarget; b.disabled = true; await pairDialog(); b.disabled = false; }; // a second code would end the first
 }
 
 async function pairDialog() {

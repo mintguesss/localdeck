@@ -1,9 +1,9 @@
-// The rig style brings its own pictures. They are only fetched when it is chosen.
+// The rig style brings its own pictures. They are only fetched when it is on.
 import { S } from './app.js';
 
 let mod = null; let coming = null; const on = () => document.documentElement.dataset.style === 'rig'; export const rig = on;
 export async function scenePlace() {
-  if (!on()) return mod?.leave(); if (!mod) { coming ||= Promise.all([import('./rig/stage.js'), new Promise((ok) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'rig/rig.css'; l.onload = l.onerror = ok; document.head.append(l); })]).then(([m]) => { mod = m; }).catch(() => {}); await coming; }
+  if (!on()) return mod?.leave(); if (!mod) { if (!coming) for (const f of ['gl', 'kit', 'panels', 'scenes', 'things']) import(`./rig/${f}.js`).catch(() => {}); coming ||= import('./rig/stage.js').then((m) => { mod = m; }).catch(() => {}); await coming; }
   const view = document.querySelector('#view'); if (mod && view && on()) safe(() => mod.place(view, S.view));
 }
 // a picture that fails must never take the page with it

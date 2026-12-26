@@ -5,12 +5,12 @@ import { t } from './i18n.js';
 import { $, html, raw, set, api, toast } from './app.js';
 import { icon } from './icons.js';
 import { ROOT } from './base.js';
-import { RIG, LOOK, applyLook, presetsOf, pack, shrink, store, stored, swatch, unpack } from './look.js';
+import { RIG, LOOK, START, applyLook, presetsOf, pack, shrink, store, stored, swatch, unpack } from './look.js';
 
 const COLOURS = ['#a996f5', '#7fa8f0', '#5fc9c4', '#8ccf8f', '#f0b45e', '#f28f6b', '#f29bb5', '#c9c4d6'];
 let look = { ...LOOK }; let saving = 0;
 export const current = () => look;
-export function startLook(fromServer) { look = { ...LOOK, ...(stored() || fromServer || {}) }; applyLook(look); }
+export function startLook(fromServer) { const x = stored() || fromServer; look = x ? { ...LOOK, ...x } : { ...START }; applyLook(look); }
 function save() { store(look); clearTimeout(saving); saving = setTimeout(async () => { const r = await api('/api/settings', { method: 'POST', body: { ui: { look } } }); if (!r.ok) toast(`✕ ${r.data.error}`, 5000); }, 700); }
 function change(patch, redraw = true) { look = { ...look, ...patch }; applyLook(look); save(); if (redraw) draw(); else marks(); }
 const same = (p) => { const o = { ...LOOK, ...p }; return Object.keys(LOOK).every((k) => k === 'v' || o[k] === look[k]); };
@@ -20,7 +20,7 @@ const seg = (k, list, pre = `lk_${k}_`) => html`<div class="seg">${list.map((v) 
 // two styles; each remembers how it was last set up
 const mine = (k) => `ld-look-${k}`; function styleTo(k) { if (k === look.style) return; try { localStorage.setItem(mine(look.style), JSON.stringify(look)); } catch { /* private window */ } let was = null; try { was = JSON.parse(localStorage.getItem(mine(k))); } catch { /* none */ } look = { ...LOOK, ...(k === 'rig' ? RIG : {}), ...(was || {}), style: k, v: look.v }; change({}); }
 const PIC = { glass: '<svg viewBox="0 0 96 56" aria-hidden="true"><rect width="96" height="56" fill="#3a3158"/><path d="M0 44 96 8v20L0 56z" fill="#8f7fd0" opacity=".55"/><rect x="16" y="13" width="64" height="30" rx="6" fill="#fff" opacity=".17"/><rect x="16.5" y="13.5" width="63" height="29" rx="5.5" fill="none" stroke="#fff" opacity=".4"/></svg>', rig: '<svg viewBox="0 0 96 56" aria-hidden="true"><defs><linearGradient id="lkr" x1="0" x2="1"><stop stop-color="#a98bff"/><stop offset=".5" stop-color="#ff6fce"/><stop offset="1" stop-color="#4fe3d2"/></linearGradient></defs><rect width="96" height="56" fill="#0e0b14"/><rect x="28" y="7" width="40" height="38" rx="3" fill="#1c1826" stroke="#3a3350"/><g fill="none" stroke="url(#lkr)" stroke-width="2.200"><circle cx="58" cy="14.500" r="4.600"/><circle cx="58" cy="26" r="4.600"/><circle cx="58" cy="37.500" r="4.600"/></g><rect x="32" y="29" width="19" height="9" rx="1.500" fill="#2b2538"/><rect x="32" y="28" width="13" height="1.800" fill="url(#lkr)"/><path d="M34 12v11M37 12v11M40 15v8M43 18v5" stroke="url(#lkr)" stroke-width="1.700"/><rect x="28" y="46.500" width="40" height="1.600" fill="url(#lkr)"/><ellipse cx="48" cy="51" rx="30" ry="3" fill="#ff6fce" opacity=".18"/></svg>' };
-export const styleRow = () => html`<div class="lk-st" role="radiogroup" aria-label="${t('lk_style')}">${['glass', 'rig'].map((k) => html`<button type="button" role="radio" aria-checked="${look.style === k ? 'true' : 'false'}" class="${look.style === k ? 'on' : ''}" data-style-to="${k}">${raw(PIC[k])}<b>${t(`lk_style_${k}`)}</b><span>${t(`lk_style_${k}_s`)}</span></button>`)}</div>`;
+export const styleRow = () => html`<div class="lk-st" role="radiogroup" aria-label="${t('lk_style')}">${['rig', 'glass'].map((k) => html`<button type="button" role="radio" aria-checked="${look.style === k ? 'true' : 'false'}" class="${look.style === k ? 'on' : ''}" data-style-to="${k}">${raw(PIC[k])}<b>${t(`lk_style_${k}`)}</b><span>${t(`lk_style_${k}_s`)}</span></button>`)}</div>`;
 export const presetRow = () => html`<div class="lk-p">${Object.entries(presetsOf(look)).map(([k, p]) => html`<button type="button" class="${same(p) ? 'on' : ''}" data-preset="${k}"><span class="lk-t" style="${swatch(p)}"><i></i></span>${t(`lk_p_${k}`)}</button>`)}</div>`;
 
 function marks() { const el = $('#lookPanel'); el?.querySelectorAll('[data-lk]').forEach((i) => { i.nextElementSibling.textContent = `${look[i.dataset.lk]}${['blur', 'frost', 'corners'].includes(i.dataset.lk) ? 'px' : '%'}`; }); document.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('on', same(presetsOf(look)[b.dataset.preset]))); }

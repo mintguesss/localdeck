@@ -1,22 +1,26 @@
 import { t, setLang, getLang } from './i18n.js';
 import { loadReport, reportView, loadOom, oomView, loadModes, modeCard, modeBar, editModes, loadBackups, loadPlugins, setupStart, setupTick } from './features.js';
 import { loginForm, pairFromLink, pairCard } from './signin.js';
-import { leadBox, nowBox, pulse, svcTiles, svcCards, svcLine, fold } from './pages.js';
+import { aboutSvc, leadBox, linesAhead, nowBox, pulse, svcTiles, svcCards, svcLine, fold } from './pages.js';
 import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from './projects.js';
 import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton, toolsBind, toolsSkeleton } from './agents.js';
 import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint } from './library.js';
 import { icon } from './icons.js';
 import { AT, ROOT, partAt } from './base.js';
-import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
+import { LOOK, PRESETS, START, applyLook, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook, styleRow } from './look-panel.js';
 import { copy } from './agent-tools.js';
 import { askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
 import { rig, sceneLook, scenePlace, sceneUpdate } from './scene.js';
 import { board } from './pictures.js';
 import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
-import { allBind, allPick, allSkeleton, allStay, allView } from './all.js';
+import { allAhead, allBind, allPick, allSkeleton, allStay, allView } from './all.js';
 import { openFind } from './find.js';
-import { computerSkeleton, computerBind, computerUpdate } from './computer.js';
+import { dropBind, sharePush } from './share.js';
+import { batchPush } from './batch.js';
+import { guideHi } from './guide.js';
+import { computerAhead, computerSkeleton, computerBind, computerUpdate } from './computer.js';
+import { ahead } from './ahead.js';
 // features.js imports these back; both sides only use them once everything is loaded.
 export { $, S, html, raw, set, gb, one, big, ago, pill, toast, api, dialog, svcName, seriesColor, areaChart, curGpu, gpuList, reloadCfg, loadSettings, resetUnloadPresets, svcState, uptimeLine, act, showLogExplain, editService, bytes, PROVIDER_LABEL, bindKeys, keyButtons, keyState, loadModels, schedule };
 
@@ -76,7 +80,7 @@ async function api(path, { method = 'GET', body } = {}) {
 // every size in the stylesheet is relative to this one
 // a theme picked before looks existed
 if (localStorage.getItem('ld-theme') === 'graphite' && !stored()) store({ ...LOOK, ...PRESETS.graphite }); localStorage.removeItem('ld-theme');
-if (stored()) applyLook(stored()); // before the first paint, the sign-in page included
+applyLook(stored() || START); // before the first paint, the sign-in page included
 const SIZES = { normal: 14.5, large: 16, larger: 18 };
 const textSize = () => (SIZES[localStorage.getItem('ld-size')] ? localStorage.getItem('ld-size') : 'normal');
 function applySize() { document.documentElement.style.fontSize = `${SIZES[textSize()]}px`; }
@@ -110,14 +114,19 @@ async function boot() {
   setLang(S.cfg.ui?.lang || 'auto');
   startLook(S.cfg.ui?.look || (S.cfg.ui?.theme === 'graphite' ? PRESETS.graphite : null));
   document.title = AT ? `LocalDeck · ${AT}` : S.cfg.ui?.title || 'LocalDeck';
-  shell(); cameBack();
+  shell(); cameBack(); dropBind();
   if (S.demo) loadAgents(); // the made-up jobs come in the language of the page
   connect(); setTimeout(ready, 6000);
   loadSide();
   setInterval(loadSide, 15000);
   window.addEventListener('hashchange', route);
   if (!S.demo && !S.cfg.setupDone && !S.cfg.services.length && !location.hash) location.hash = '#setup';
-  route();
+  route(); setTimeout(soon, 2500); if (!S.demo && !AT) setTimeout(guideHi, 3500);
+}
+// what the other pages will ask for, while nobody waits for it
+function soon() {
+  const keep = (k, q) => async () => { if (S[k]) return; const r = await api(q); if (r.ok) S[k] ||= r.data; };
+  return ahead([linesAhead, keep('models', '/api/models'), () => S.ag || loadAgents(), ...(S.cfg.linked && !AT ? [allAhead] : []), ...computerAhead().slice(0, -2), keep('keys', '/api/ai/keys'), keep('calls', '/api/ai/calls?days=30'), keep('aiProjects', '/api/ai/projects'), keep('land', '/api/ai/landscape'), ...computerAhead().slice(-2)]);
 }
 
 function showLogin(error) {
@@ -154,7 +163,8 @@ function connect() {
   S.es = es;
   es.addEventListener('state', (e) => { S.st = JSON.parse(e.data); setLive(true); schedule(); if (S.st.at) ready(); });
   es.addEventListener('pulse', (e) => { S.pulse = JSON.parse(e.data); pulse(); });
-  es.addEventListener('ai', (e) => agentsPush(JSON.parse(e.data)));
+  es.addEventListener('share', (e) => sharePush(JSON.parse(e.data)));
+  es.addEventListener('ai', (e) => { agentsPush(JSON.parse(e.data)); batchPush(); });
   es.addEventListener('projects', (e) => { S.projects = JSON.parse(e.data); if (S.view === 'projects') schedule(); });
   es.onerror = () => { setLive(false); if (es.readyState === 2 && S.es === es) setTimeout(() => { if (S.es === es && !document.hidden) connect(); }, 5000); }; // refused for good: ask again ourselves
 }
@@ -243,6 +253,7 @@ const SKELETON = {
   settings: () => {
     const f = (id, title, box, extra = '') => fold(`set-${id}`, title, html`<div id="${box}"></div>`, { note: extra });
     return html`<div class="stack">
+    <section class="glass card slim gd-set"><span class="grow"><b>${t('gd_t')}</b> <span class="muted">${t('gd_set')}</span></span><button type="button" class="btn primary" data-guide="start">${t('gd_open')}</button></section>
     <div class="grid g-2"><section class="glass card"><h2>${t('appearance')}</h2><div id="setLook"></div></section><section class="glass card" id="pairing"><h2>${t('pair_title')}<span class="spacer"></span><button type="button" class="btn sm" id="outBtn">${t('logout')}</button></h2><div id="setPair"></div></section></div>
     <section class="glass card"><h2>${t('set_g_data')}</h2>${f('src', t('project_sources'), 'setSources', t('set_n_src'))}${f('mdir', t('model_dirs'), 'setModelDirs', t('set_n_mdir'))}${f('refresh', t('refresh_rates'), 'setRefresh', t('set_n_refresh'))}</section>
     <section class="glass card"><h2>${t('set_g_talk')}</h2>${f('notify', t('notifications'), 'setNotify', t('set_n_notify'))}${f('digest', t('digest'), 'setDigest', t('set_n_digest'))}${f('ai', t('assistant'), 'setAi', t('set_n_ai'))}</section>
@@ -589,6 +600,7 @@ async function editService(id, preset) {
   set(d, html`<form id="svcForm" class="form">
     <h3>${id ? t('edit_service') : t('add_service')}</h3>
     <div class="grid2">${field('ID', 'id', s.id, 'required pattern="[a-z0-9][a-z0-9-]*"')}${field(t('name'), 'name', s.name)}
+      <label class="fld wide"><span>${t('sv_about')}</span><input name="about" maxlength="160" value="${s.about || ''}" placeholder="${aboutSvc({ ...S.cfg.services.find((x) => x.id === id), ...(s.about ? { about: null } : {}) }) || t('sv_about_ph')}"></label>
       ${field(t('ports'), 'ports', (s.ports || []).join(', '), 'placeholder="8000, 8001"')}${field(t('health_url'), 'health', typeof s.health === 'string' ? s.health : s.health?.url, 'placeholder="http://127.0.0.1:8000/healthz"')}
       ${field(t('project_dir'), 'project', s.project)}${field(t('log_file'), 'log', s.log)}
       ${field(t('open_url'), 'url', s.url)}<label class="fld"><span>${t('optional')}</span><span class="row"><span class="switch"><input type="checkbox" name="optional" ${s.optional ? raw('checked') : ''}><i></i></span><span class="faint small">${t('optional_hint')}</span></span></label></div>
@@ -620,7 +632,7 @@ async function editService(id, preset) {
     const type = f.stype; const startup = { type };
     if (STARTUP_FIELD[type]) startup[STARTUP_FIELD[type]] = f.sref;
     if (type === 'command') { startup.argv = splitArgs(f.argv); if (f.scwd) startup.cwd = f.scwd; }
-    const body = { ...s, id: f.id.trim(), name: f.name.trim() || f.id.trim(), ports: f.ports.split(/[,\s]+/).map(Number).filter(Boolean), project: f.project || undefined, log: f.log || undefined, url: f.url || undefined, optional: chk('optional'), dependsOn: fd.getAll('dep'), startup,
+    const body = { ...s, id: f.id.trim(), name: f.name.trim() || f.id.trim(), about: f.about.trim() || undefined, ports: f.ports.split(/[,\s]+/).map(Number).filter(Boolean), project: f.project || undefined, log: f.log || undefined, url: f.url || undefined, optional: chk('optional'), dependsOn: fd.getAll('dep'), startup,
       health: f.health ? { url: f.health } : undefined, match: f.project ? (s.match?.length ? s.match : [f.project]) : s.match,
       gpu: chk('gpuOn') ? { ...(s.gpu || {}), priority: Number(f.prio), peakMB: Number(f.peak), preempt: f.preempt, unload: f.preempt === 'unload' && f.unload ? f.unload : undefined, idleUnloadMin: Number(f.idleMin) >= 1 ? Number(f.idleMin) : undefined, device: 'gdev' in f ? (f.gdev === '' ? undefined : f.gdev === 'auto' ? 'auto' : Number(f.gdev)) : s.gpu?.device } : undefined,
       restart: chk('rOn') ? { onCrash: true, maxPerHour: Number(f.rMax) || 3 } : undefined,
@@ -676,6 +688,7 @@ function nlWindow() {
 // ---------- projects: AI + repofolio columns ----------
 // ================= AI & API view =================
 async function loadAi() {
+  if (S.calls && S.keys && S.aiProjects) { aiView(); aiKeys(); }
   const [c, k, p] = await Promise.all([api('/api/ai/calls?days=30'), api('/api/ai/keys'), api('/api/ai/projects')]);
   if (c.ok) S.calls = c.data; if (k.ok) S.keys = k.data; if (p.ok) S.aiProjects = p.data;
   if (!S.models) { const m = await api('/api/models'); if (m.ok) S.models = m.data; }

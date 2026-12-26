@@ -28,6 +28,9 @@ src/fleet.js             all linked computers as one: brief, index, outage log
 src/update.js            LocalDeck updating itself from git
 src/carry.js             uncommitted work taken to the same project elsewhere, and back out
 src/crew.js              the idle computer, modes and rules elsewhere, borrowed models
+src/share.js             files between linked computers: pieces, going on after a break, the folder they arrive in
+src/batch.js             a list of work spread over the computers: who gets what, handing on, one report
+src/about.js             one sentence on what a service is for: own words, known programs, or its project
 src/agents/handoff.js    a conversation written down for another computer
 src/ai/setup.js          how the AI tools are set up, to compare computers
 src/repofolio.js         read repofolio inventory.json, publish localdeck.json
@@ -135,7 +138,7 @@ The result is cached in `.state/models.json` and refreshed every `models.scanHou
 **Read-only access.** `auth.readToken` (generated on first start) opens exactly two routes: `/api/widget` (flat JSON for dashboards, phones and LocalDeck on another computer, CORS `*`) and `/metrics` (Prometheus text).
 It is accepted as `Authorization: Bearer` or `?key=`. Every other route still needs the login token (linked computers: see below). `/widget` is the only page that may be framed (`frame-ancestors *`).
 
-**Linked computers.** `src/link.js`. `POST /api/peers/link` on one side sends its name, address and a new key to `POST /api/peers/accept` on the other, with a pairing code or the login token as proof; the answer carries a key for the way back. Each side stores the other one's key as `token` and a SHA-256 of its own as `linkKey`. A key opens `/api/widget`, `/metrics` and `POST /api/peers/ticket`; the last returns a ticket that `/api/pair/claim` takes once within a minute. Switching (`POST /api/peers/go`) checks that the other one answers and leads to `/at/<name>/`: `src/server/via.js` keeps a session with the other computer in memory and passes its files, API and live updates on. Page code asks for its API below `ROOT` (`web/base.js`), so the same files work in both places; the switcher asks the computer at the address itself. Only linked computers are shown this way, because their page code then runs at this address.
+**Linked computers.** `src/link.js`. `POST /api/peers/link` on one side sends its name, address and a new key to `POST /api/peers/accept` on the other, with a pairing code or the login token as proof; the answer carries a key for the way back. Each side stores the other one's key as `token` and a SHA-256 of its own as `linkKey`. A key opens `/api/widget`, `/metrics`, `POST /api/peers/ticket` and `POST /api/peers/code`; the ticket is one that `/api/pair/claim` takes once within a minute, and the code request asks whether a pairing code typed on the other computer was made here (whoever is signed in on one can work on both already). Switching (`POST /api/peers/go`) checks that the other one answers and leads to `/at/<name>/`: `src/server/via.js` keeps a session with the other computer in memory and passes its files, API and live updates on. Page code asks for its API below `ROOT` (`web/base.js`), so the same files work in both places; the switcher asks the computer at the address itself. Only linked computers are shown this way, because their page code then runs at this address.
 
 **Containers.** `applyEnv` maps `LOCALDECK_HOST`, `LOCALDECK_PORT`, `LOCALDECK_TOKEN`, `LOCALDECK_READ_TOKEN` and `LOCALDECK_STATE_DIR` onto the config. `serve` with no config anywhere writes one (`~/.localdeck/config.json` or `LOCALDECK_CONFIG`).
 

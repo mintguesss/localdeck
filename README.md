@@ -37,6 +37,9 @@ LocalDeck watches all of it:
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
 - **Daily digest.** One message a morning: what was down, crashes, VRAM peak, AI calls, disk space.
 - **Several computers, one place.** Link two LocalDecks with one code, then click the computer name at the top left to switch the whole dashboard to the other one, on the same page, at the same address and already signed in. See [Other machines](#other-machines).
+- **Send files to another computer.** Drag them into the window and drop them on the computer they should go to. Large files travel in pieces and continue where a lost connection stopped them. Nothing goes through a cloud, and it works from a phone.
+- **Hand over a whole list of work.** Together, Hand out: write a list, and LocalDeck gives each piece to a computer that has the project, is idle and still has quota. If a computer drops off, what it was still reading moves to another one. The results come together on one page, and no file changes until you agree.
+- **A guide inside.** Step by step for every feature, with a button that takes you to the spot. It is at the top of the settings, or press Ctrl+K.
 - **Who uses what.** The overview names the programs behind the processor, the graphics card (on Windows, counted the way Task Manager does), memory and each drive. The Models page groups weight files into models, says what each one does, and shows which project uses it and in which file.
 - **Projects you can work from.** A to-do list per project, its latest commits, unfinished files and GitHub checks, with buttons to push, update, or open the folder, a terminal or VS Code. The first page collects every open to-do and everything that needs a hand. Pushing shows the commits first; updating only fast-forwards; nothing is ever committed, merged or reset for you.
 - **See a project before it is deployed.** "Open it here" finds how a project runs (npm scripts, FastAPI, Flask, Streamlit, Django, or plain pages), starts it on this computer and opens localhost. Other devices on your tailnet get their own address, which works only with the key in the link and closes with the preview. It stops by itself after 4 hours. Keys typed into LocalDeck are not passed on.
@@ -45,11 +48,11 @@ LocalDeck watches all of it:
 - **A list for when the limit is used up.** Write down what should change, for each conversation. As soon as your 5-hour limit has room again, it is sent, one after the other. See [conversations](#conversations-and-waiting-work).
 - **AI at a glance.** Which models each project uses and in which file, Claude, GPT, Gemini and Grok models that are outdated or being retired (from the vendors' public lists), provider status, the AI tools and MCP servers on this computer (names only), and a box to ask two local models the same question.
 - **Make it yours.** Colours, light or dark, five backgrounds or your own picture, glass, corners and typeface, with eight ready-made looks. Text stays readable for any colour you pick. A look can be copied as a short code.
-- **Or a second style: a gaming rig.** Your computers stand on a black stage as 3D models, taken apart, and their lights are the numbers: memory sticks and drives light up as far as they are full, the chips on the graphics card glow in the colour of whoever uses them, a service that stopped is pulled out of its cabinet, and all lights turn amber when something needs a look. Click a part and the camera goes up to it, with who uses it, how it went and what you can do about it beside it. Turn them, put them together, or look at the mesh. Five colour sets, a white one included. All words stay ordinary text beside the picture.
-- **repofolio.** It reads repofolio's `inventory.json` to show stars, releases, deployments and health per project, and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
+- **A gaming rig, out of the box.** Your computers stand on a black stage as 3D models, taken apart, and their lights are the numbers: memory sticks and drives light up as far as they are full, the chips on the graphics card glow in the colour of whoever uses them, a service that stopped is pulled out of its cabinet, and all lights turn amber when something needs a look. Click a part and the camera goes up to it, with who uses it, how it went and what you can do about it beside it. Turn them, put them together, or look at the mesh. Five colour sets, a white one included. All words stay ordinary text beside the picture. Prefer something quieter? Switch to the pale lavender glass style.
+- **[repofolio](https://github.com/mintguesss/repofolio).** Give it the address of your portfolio (`"repofolio": { "site": "https://you.github.io/hub/" }`) and the projects page shows which projects are on it, what visitors read there and whether each website answers. It also reads repofolio's `inventory.json` and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
-- **Phone-friendly.** Liquid-glass UI in lavender or graphite, English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
+- **Phone-friendly.** English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
 - **Plays well with the rest of your homelab.** `/metrics` for Prometheus and Grafana, a JSON endpoint and an embeddable status card for Homepage, Homarr, Uptime Kuma and phone widgets, all behind a separate read-only token. On Windows, a tray icon shows VRAM next to the clock.
 - **Ask it.** A built-in assistant (an AI tool you are signed in to, with no API key; the Claude, Gemini, Grok or any OpenAI-compatible API; or a local Ollama model that takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button. It opens at the side of any page (`Ctrl+J`, or type a question into the search box, `Ctrl+K`) and knows what you have open; closed, only an icon is left.
 - **MCP server.** `localdeck mcp` gives Claude Code, Codex, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram` and your to-do lists. The AI page connects a tool with one button, after showing what it adds to which file.
@@ -72,7 +75,7 @@ No database and no build step. One dependency, optional (the Anthropic SDK for t
 
 ![Services](docs/screenshots/services.jpg)
 
-**The other style, a gaming rig.** This computer taken apart, and all linked computers side by side:
+**The gaming rig, the style you start with** (the pictures above show glass). This computer taken apart, and all linked computers side by side:
 
 ![A computer taken apart, with the numbers next to its lit parts](docs/screenshots/rig.jpg)
 
@@ -364,7 +367,7 @@ A computer that is off stays on the page with what it said last. Each one still 
 
 ## Signing in on another device
 
-On a device that is already signed in, open **Settings → Sign in another device**. A phone scans the QR code; another computer opens the same address and types the 8-character code. A code signs in one device, lasts three minutes, and stops working after 10 wrong tries.
+On a device that is already signed in, open **Settings → Sign in another device**. A phone scans the QR code; another computer opens the same address and types the 8-character code. A code signs in one device, lasts three minutes, and stops working after 10 wrong tries. Linked computers accept each other's codes.
 The QR code uses the address you are on, or the `tailscale serve` address when you are on localhost.
 
 If the login token is refused on another computer, press **Show** first: password managers go by host name and ignore the port, so they may fill in the password of another service on the same machine.

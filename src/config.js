@@ -64,6 +64,7 @@ export const DEFAULTS = {
   mcp: { allowActions: false },
   // work handed to AI tools (Claude Code, Codex, Grok, Antigravity, Gemini CLI); schedules: [{ id, kind, ai, at, days, … }]
   agents: { enabled: true, minutes: 15, turns: 40, perDay: 20, parallel: 2, workDir: '', schedules: [] },
+  share: { enabled: true, dir: '', maxGB: 50 }, // files from linked computers; dir: where they go (Downloads/LocalDeck)
   peers: [],                      // other LocalDeck instances: [{ name, url, token | tokenEnv, mac, linkKey }]; linkKey: see src/link.js
   proxy: {
     ollama: { enabled: false, port: 11435, upstream: 'http://127.0.0.1:11434', host: '127.0.0.1', waitSec: 120, borrow: false, lend: false }, // borrow, lend: use the models of a linked computer, let it use these

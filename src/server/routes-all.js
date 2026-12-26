@@ -47,6 +47,12 @@ export async function allRoutes({ req, res, p, url, hub, config, send, body, raw
   // -------- helping each other (src/crew.js) --------
   if (p === '/api/all/place' && post) { const b = await body(req); const key = b.key || repoKey(hub.projects.find((x) => x.id === b.project)?.git?.remote); return send(res, 200, { key: key || '', list: config.demo ? [] : await hub.crew.place(key, b.ai) }), true; }
   if (p === '/api/all/job' && post) { const b = await body(req); const r = config.demo ? { ok: false, code: 'demo' } : await hub.crew.job({ on: String(b.on || 'auto'), key: String(b.key || ''), text: String(b.text || '').slice(0, 4000), ai: String(b.ai || ''), model: String(b.model || ''), lang: b.lang }); return send(res, r.ok || r.here ? 200 : 409, r), true; }
+  if (p === '/api/batch' && !post) return send(res, 200, { list: hub.batches.all() }), true;
+  const bt = p.match(/^\/api\/batch\/([a-f0-9]{12})(?:\/([a-f0-9]{12}))?$/); if (bt && !post) { const b = hub.batches.view(bt[1]); if (b && !config.demo) hub.batches.tick().catch(() => {}); return send(res, b ? 200 : 404, b || { error: 'gone', code: 'gone' }), true; }
+  if ((p === '/api/batch' || bt) && post) {
+    if (config.demo) return send(res, 409, { error: 'not in demo mode', code: 'demo' }), true; const b = await body(req); if (config.agents?.enabled === false) return send(res, 409, { error: 'turned off in the config', code: 'off' }), true;
+    const r = bt ? await hub.batches.act(bt[1], bt[2] || '', String(b.op || ''), b) : hub.batches.add(b); if (r.ok) hub.batches.tick(true).catch((e) => hub.logger?.warn?.(`batch: ${e.message}`)); return send(res, r.ok || r.n ? 200 : 409, r.ok ? r : { error: r.message, ...r }), true;
+  }
   if (p === '/api/crew' && !post) return send(res, 200, hub.crew.own()), true;
   if (p === '/api/all/choices') return send(res, 200, config.demo ? [] : await hub.crew.choices()), true;
   if (p === '/api/crew/do' && post) { const b = await body(req); const r = config.demo ? { ok: false, message: 'demo' } : await hub.crew.forOther({ type: String(b.type || ''), target: String(b.target || '') }, actor); return send(res, r.ok === false ? 409 : 200, { ok: r.ok !== false, message: r.message || '' }), true; }

@@ -16,7 +16,7 @@ import { Hub, dropMisreads } from '../src/hub.js';
 import { TodoBook, gitDetail, github, opener, pull, push, weekly } from '../src/workbench.js';
 import { shortModel, story } from '../web/story.js';
 import { diskParts } from '../src/computer/disk.js';
-import { mergeSite } from '../src/repofolio.js';
+import { mergeSite, siteRows } from '../src/repofolio.js';
 import { evaluate } from '../src/alerts.js';
 import { qrMatrix, qrSvg } from '../web/qr.js';
 
@@ -183,4 +183,21 @@ test('models: settings and logs count when the code only has a variable', async 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-ev-')); const put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, x); }; put('app/data/run.log', 'ASR: models/breeze-asr-25'); put('app/data/bench.json', '{"m":"Qwen3-8B-Q4"}'); put('app/scripts/get.py', 'breeze-asr-25'); put('app/data/deep/x.json', 'other-model-7b');
   const g = groupModels(['breeze-asr-25', 'Qwen3-8B-Q4', 'other-model-7b'].map((n) => ({ id: n, source: 'ollama', name: n, bytes: 1 }))); await traceUse(g, { projects: [{ name: 'app', path: path.join(dir, 'app') }] });
   assert.deepEqual(Object.fromEntries(g.map((x) => [x.name, x.uses.map((u) => `${u.how}:${u.files}`).join()])), { 'breeze-asr-25': 'log:data/run.log', 'Qwen3-8B-Q4': 'settings:data/bench.json', 'other-model-7b': '' }); fs.rmSync(dir, { recursive: true });
+});
+
+test('repofolio: what the site publishes: on it or not, the public text, and whether the website answers', () => {
+  const j = { generatedAt: '2026-12-26T17:00:00Z', projects: [
+    { id: 'o-app', name: 'app', repo: 'o/app', summary: 'An app', status: 'active', stars: 2, release: 'v2', brief: { about: 'What visitors read' }, deployments: [{ name: 'production', url: 'https://app.example', ok: true, status: 200 }, { name: 'bad', url: 'javascript:alert(1)', ok: true }] },
+    { id: 'o-down', name: 'down', repo: 'o/down', deployments: [{ name: 'pages', url: 'https://down.example/x', ok: false, status: 404 }] }, { id: 'o-old', name: 'old', repo: 'o/old', deployments: [], links: [{ label: 'live', url: 'https://old.example' }, { label: 'live', url: 'data:text/html,x' }] }, { name: 'no repo' } ] };
+  const s = siteRows(j, 'https://o.github.io/hub/'); assert.equal(s.repos.length, 3); const [app, down, old] = s.repos; assert.deepEqual([app.on, app.about, app.release, app.page], [true, 'What visitors read', 'v2', 'https://o.github.io/hub/#/p/o-app']); assert.deepEqual(app.deployments, [{ name: 'production', url: 'https://app.example', ok: true, status: 200 }], 'only web addresses'); assert.deepEqual([down.deployments[0].ok, down.deployments[0].status], [false, 404]); assert.deepEqual(old.deployments, [{ name: 'live', url: 'https://old.example', ok: null, status: null }]);
+  assert.equal(siteRows(j, 'javascript:x').url, ''); assert.equal(siteRows({ generatedAt: 'x' }, 'https://o.github.io/').repos.length, 0);
+  const now = Date.parse('2026-12-26T18:00:00Z'); const inv = (generatedAt) => ({ source: 'out/inventory.json', generatedAt, repos: [{ fullName: 'O/app', status: 'done', deployments: [{ name: 'scan', url: 'https://scan.example', ok: true }], health: [{ message: 'no license' }] }, { fullName: 'o/private', status: 'active', deployments: [], health: [] }] });
+  const by = (m) => Object.fromEntries(m.repos.map((r) => [r.fullName.toLowerCase(), r])); const older = mergeSite(inv('2026-11-20T00:00:00Z'), s, { now }); assert.deepEqual([older.site, by(older)['o/app'].deployments[0].url, by(older)['o/app'].on, by(older)['o/private'].on], ['https://o.github.io/hub/', 'https://app.example', true, undefined], 'an old scan does not hide what the site knows');
+  const newer = by(mergeSite(inv('2026-12-26T17:30:00Z'), s, { now })); assert.deepEqual([newer['o/app'].status, newer['o/app'].deployments[0].url, newer['o/app'].on, newer['o/app'].about, newer['o/app'].health.length], ['done', 'https://scan.example', true, 'What visitors read', 1]);
+});
+
+test('repofolio: one failed look keeps what was known; another address does not', async () => {
+  const { Hub } = await import('../src/hub.js'); let up = true; const real = globalThis.fetch; globalThis.fetch = async () => (up ? { ok: true, json: async () => ({ generatedAt: new Date().toISOString(), projects: [{ id: 'a', name: 'a', repo: 'o/a' }] }) } : { ok: false, status: 503 });
+  const h = { config: { repofolio: { site: 'https://o.github.io/hub' } }, projects: [{ id: 'a', path: path.join(os.tmpdir(), 'ld-nowhere'), git: { remote: 'git@github.com:O/a.git' } }], logger: { warn() {} } }; const go = () => Hub.prototype.refreshRepofolio.call(h);
+  try { await go(); assert.equal(h.repofolioByProject.a.on, true); up = false; await go(); assert.equal(h.repofolioByProject.a?.on, true); assert.equal(h.repofolio.site, 'https://o.github.io/hub/'); h.config.repofolio.site = 'https://other.example'; await go(); assert.equal(h.repofolio, null); assert.deepEqual(h.repofolioByProject, {}); } finally { globalThis.fetch = real; }
 });

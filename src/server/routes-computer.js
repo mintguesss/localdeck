@@ -40,10 +40,10 @@ export async function computerRoutes({ req, res, p, url, hub, config, send, body
     if (part === 'jobs') return ok(c.jobList());
     if (part === 'disk') return ok(c.disk(url.searchParams.get('root'), url.searchParams.get('path')));
     if (part === 'duplicates') return ok(await c.duplicatesView(url.searchParams.get('root')));
-    if (part === 'cleanup') return ok(await c.cleanupView());
+    if (part === 'cleanup') return ok(await c.cleanupNow(url.searchParams.get('ahead') ? 86400000 : undefined));
     if (part === 'apps') return ok(c.appList());
     if (part === 'memory') return ok(c.memReport(Math.min(90, Math.max(0.05, Number(url.searchParams.get('days')) || 7))));
-    if (part === 'startup') return ok(await c.startupList());
+    if (part === 'startup') return ok(await c.startupNow(url.searchParams.get('ahead') ? 86400000 : undefined));
     if (part === 'updates') return ok(c.updates || { at: null, items: [] });
     if (part === 'network') return ok(c.network());
     if (part === 'backup') return ok(c.backupInfo());

@@ -13,6 +13,12 @@ const listText = (l) => l.join(document.documentElement.lang === 'en' ? ', ' : '
 export const STAGES = ['active', 'maintenance', 'paused', 'done', 'archived']; const ORDER = ['active', 'maintenance', 'none', 'paused', 'done', 'archived'];
 const W = { sel: null, q: '', detail: {}, busy: null, ways: {}, pv: {}, tab: {} }; // what this page remembers
 const repoFor = (p) => S.repo?.byProject?.[p.id];
+// What the portfolio site says about a project. Only there when a site is set.
+const pfOf = (p) => (S.repo?.site && repoFor(p)?.on ? repoFor(p) : null); const hostOf = (u) => { try { const x = new URL(u); return x.host + x.pathname.replace(/\/+$/, ''); } catch { return u; } };
+const siteBad = (p) => (days(S.repo?.siteAt) < 3 ? pfOf(p)?.deployments?.find((d) => d.ok === false) : null); // an old look proves nothing
+const pfState = (d) => (d.ok === false ? `${t('pf_down')}${d.status ? ` (${d.status})` : ''}` : t(d.ok ? 'pf_up' : 'pf_unknown'));
+const siteDot = (d) => html`<span class="li-d ${d.ok ? 'run' : d.ok === false ? 'warn' : ''}"></span>`;
+const out = (url, text) => html`<a href="${url}" target="_blank" rel="noopener">${text} ↗</a>`;
 const days = (at) => (at ? (Date.now() - Date.parse(at)) / 86400000 : Infinity);
 export function stageOf(p) { const s = S.groups?.[p.path] || repoFor(p)?.status; return STAGES.includes(s) ? s : p.git?.remote && days(p.git.lastCommitAt) < 30 ? 'active' : 'none'; }
 export const svcOf = (p) => S.cfg.services.filter((s) => s.project && String(s.project).replace(/[\\/]+$/, '').toLowerCase() === p.path.toLowerCase());
@@ -42,20 +48,21 @@ export function needs() {
     const g = p.git || {}; const stage = stageOf(p); const quiet = ['done', 'archived'].includes(stage); const idle = days(g.lastCommitAt);
     if (g.ahead) out.push({ p, rank: 0, ic: 'up', text: t('need_push', { n: g.ahead }), act: 'push', label: t('do_push') });
     const crash = svcOf(p).map((s) => ({ s, n: S.st.uptime?.[s.id]?.crashes24h || 0 })).filter((x) => x.n); for (const { s, n } of crash) out.push({ p, rank: 1, ic: 'pulse', text: t('need_crash', { x: s.name || s.id, n }), log: s.log ? s.id : null, svc: s.id, label: t('see_log') });
+    const bad = stage !== 'archived' && siteBad(p); if (bad) out.push({ p, rank: 1, ic: 'globe', text: t('need_site', { x: hostOf(bad.url), s: bad.status ? ` (${bad.status})` : '' }), url: bad.url, label: t('pf_look') });
     if (g.behind && !quiet) out.push({ p, rank: 2, ic: 'down', text: t('need_pull', { n: g.behind }), act: 'pull', label: t('do_pull') });
     const dirty = (g.changed || 0) + (g.untracked || 0); if (dirty && idle > 3) out.push({ p, rank: 3, ic: 'file', text: t('need_commit', { n: dirty, d: Math.floor(idle) }) });
     if (stage === 'active' && idle > 21 && idle < Infinity) out.push({ p, rank: 4, ic: 'clock', text: t('need_stage', { d: Math.floor(idle) }), stage: 'paused', label: t('to_paused') });
   }
   return out.sort((a, b) => a.rank - b.rank);
 }
-const needRow = (x, name = true) => html`<div class="need">${icon(x.ic)}<div class="grow">${name ? html`<a class="plainlink" href="#projects/${x.p.id}"><b>${x.p.name}</b></a> ` : ''}${x.text}</div>${x.act ? html`<button class="btn sm" data-do="${x.act}" data-p="${x.p.id}" ${W.busy === x.p.id + x.act ? raw('disabled') : ''}>${W.busy === x.p.id + x.act ? t('working') : x.label}</button>` : x.log ? html`<button class="btn sm" data-aisvc="${x.svc}">${icon('spark')} ${t('to_ai_why')}</button><button class="btn sm" data-log="${x.log}">${x.label}</button>` : x.stage ? html`<button class="btn sm" data-stage-to="${x.stage}" data-p="${x.p.id}">${x.label}</button>` : ''}</div>`;
+const needRow = (x, name = true) => html`<div class="need">${icon(x.ic)}<div class="grow">${name ? html`<a class="plainlink" href="#projects/${x.p.id}"><b>${x.p.name}</b></a> ` : ''}${x.text}</div>${x.act ? html`<button class="btn sm" data-do="${x.act}" data-p="${x.p.id}" ${W.busy === x.p.id + x.act ? raw('disabled') : ''}>${W.busy === x.p.id + x.act ? t('working') : x.label}</button>` : x.log ? html`<button class="btn sm" data-aisvc="${x.svc}">${icon('spark')} ${t('to_ai_why')}</button><button class="btn sm" data-log="${x.log}">${x.label}</button>` : x.url ? html`<a class="btn sm" href="${x.url}" target="_blank" rel="noopener">${x.label}</a>` : x.stage ? html`<button class="btn sm" data-stage-to="${x.stage}" data-p="${x.p.id}">${x.label}</button>` : ''}</div>`;
 const todoRow = (p, x, tag) => html`<div class="todo ${x.doneAt ? 'past' : ''}"><input type="checkbox" class="cb" data-tdone="${x.id}" data-p="${p.id}" ${x.doneAt ? raw('checked') : ''} aria-label="${x.text}"><span class="grow">${x.text}</span>${tag ? html`<a class="tag plainlink" href="#projects/${p.id}">${p.name}</a>` : ''}${x.doneAt ? '' : html`<button class="x ai" data-aitodo="${x.id}" data-p="${p.id}" title="${t('to_ai')}" aria-label="${t('to_ai')}: ${x.text}">${icon('spark')}</button>`}<button class="x" data-tdel="${x.id}" data-p="${p.id}" title="${t('remove')}" aria-label="${t('remove')}: ${x.text}">✕</button></div>`;
 
 // ---------- the list ----------
 function listItem(p) {
   const todo = openTodos(p); const g = p.git || {}; const run = svcOf(p).some((s) => S.st.statuses?.[s.id]?.up) || pvLive(pvOf(p.id));
   const sub = todo[0] ? todo[0].text : g.ahead ? t('ahead', { n: g.ahead }) : g.changed || g.untracked ? t('changed', { n: (g.changed || 0) + (g.untracked || 0) }) : repoFor(p)?.summary || g.lastCommitSubject || t('no_git');
-  return html`<a class="li ${W.sel === p.id ? 'on' : ''}" href="#projects/${p.id}" ${W.sel === p.id ? raw('aria-current="true"') : ''}><span class="li-d ${run ? 'run' : g.ahead ? 'warn' : ''}" title="${run ? t('running_here') : ''}"></span><span class="li-n ellipsis">${p.name}</span><span class="li-t">${todo.length ? html`<span class="cnt">${todo.length}</span>` : g.lastCommitAt ? ago(g.lastCommitAt) : ''}</span><span class="li-s ellipsis">${todo[0] ? '→ ' : ''}${sub}</span>${spark(p.weeks)}</a>`;
+  return html`<a class="li ${W.sel === p.id ? 'on' : ''}" href="#projects/${p.id}" ${W.sel === p.id ? raw('aria-current="true"') : ''}><span class="li-d ${run ? 'run' : g.ahead ? 'warn' : ''}" title="${run ? t('running_here') : ''}"></span><span class="li-n ellipsis">${p.name}${pfOf(p) ? html`<i class="pf-g ${siteBad(p) ? 'bad' : ''}" title="${t(siteBad(p) ? 'pf_down' : 'pf_on')}">${icon('globe')}</i>` : ''}</span><span class="li-t">${todo.length ? html`<span class="cnt">${todo.length}</span>` : g.lastCommitAt ? ago(g.lastCommitAt) : ''}</span><span class="li-s ellipsis">${todo[0] ? '→ ' : ''}${sub}</span>${spark(p.weeks)}</a>`;
 }
 function drawList() {
   const q = W.q.trim().toLowerCase(); const l = S.projects.filter((p) => !q || `${p.name} ${repoFor(p)?.summary || ''} ${(p.stack || []).join(' ')} ${homeOf(p.name)}`.toLowerCase().includes(q));
@@ -64,6 +71,17 @@ function drawList() {
 
 // ---------- right side: all projects ----------
 const range = () => { const l = S.projects.filter((p) => p.weeks?.some(Boolean)).sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt)).slice(0, 8); return l.length > 1 ? html`<section class="d-s"><h3>${t('pi_weeks')}</h3>${hills(l)}</section>` : ''; };
+// the portfolio at a glance: websites first, then what is on it without one
+function portfolioAll() {
+  const l = S.projects.filter(pfOf); if (!S.repo?.site) return ''; const live = l.filter((p) => pfOf(p).deployments?.length).sort((a, b) => Number(Boolean(siteBad(b))) - Number(Boolean(siteBad(a)))); const rest = l.filter((p) => !live.includes(p));
+  return html`<section class="d-s"><h3>${t('pf_t')} <span>${l.length}</span></h3>${live.length ? html`<div class="pf-l">${live.map((p) => { const d = siteBad(p) || pfOf(p).deployments[0]; return html`<div class="svl">${siteDot(d)}<div class="grow"><a class="plainlink" href="#projects/${p.id}"><b>${p.name}</b></a><div class="faint ellipsis">${pfState(d)} · ${out(d.url, hostOf(d.url))}</div></div></div>`; })}</div>` : ''}
+    ${rest.length ? html`<p class="muted">${t(live.length ? 'pf_rest' : 'pf_only')} ${raw(rest.map((p) => html`<a class="plainlink" href="#projects/${p.id}">${p.name}</a>`.s).join(document.documentElement.lang === 'en' ? ', ' : '、'))}</p>` : l.length ? '' : html`<p class="muted">${t('pf_none')}</p>`}<p class="pf-f">${out(S.repo.site, t('pf_open'))} <span class="faint">${t('pf_at', { x: ago(S.repo.siteAt) })}</span></p></section>`;
+}
+function portfolio(p) {
+  if (!S.repo?.site) return ''; const r = pfOf(p); const head = html`<h3>${t('pf_t')}</h3>`; if (!r) return html`<section class="d-s">${head}<p class="muted">${t(p.git?.remote ? 'pf_off' : 'pf_no_remote')}</p></section>`;
+  return html`<section class="d-s">${head}${(r.deployments || []).map((d) => html`<div class="svl">${siteDot(d)}<div class="grow"><b class="pf-u">${out(d.url, hostOf(d.url))}</b><div class="faint">${pfState(d)}</div></div></div>`)}
+    ${r.about && r.about !== r.summary ? html`<blockquote class="pf-q">${r.about}</blockquote>` : html`<p class="muted">${t('pf_same')}</p>`}<p class="pf-f">${out(r.page, t('pf_page'))} <span class="faint">${t('pf_at', { x: ago(S.repo.siteAt) })}</span></p></section>`;
+}
 function overview() {
   const nd = needs(); const td = S.projects.flatMap((p) => openTodos(p).map((x) => ({ p, x }))).sort((a, b) => ORDER.indexOf(stageOf(a.p)) - ORDER.indexOf(stageOf(b.p)));
   const recent = S.projects.filter((p) => p.git?.lastCommitAt).sort((a, b) => days(a.git.lastCommitAt) - days(b.git.lastCommitAt)).slice(0, 6); const sorted = [...S.projects].sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt));
@@ -72,6 +90,7 @@ function overview() {
       ${td.length ? td.slice(0, 12).map(({ p, x }) => todoRow(p, x, true)) : html`<p class="muted">${t('todos_empty')}</p>`}
       <form class="add" data-tadd=""><select name="p" aria-label="${t('project')}">${sorted.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form></section>
     <section class="d-s"><h3>${t('needs_hand')}${nd.length ? html` <span>${nd.length}</span>` : ''}</h3>${nd.length ? html`${nd.slice(0, 8).map((x) => needRow(x))}${nd.length > 8 ? html`<p class="faint">${t('and_more', { n: nd.length - 8 })}</p>` : ''}` : html`<p class="muted">${t('needs_none')}</p>`}</section>
+    ${portfolioAll()}
     <section class="d-s"><h3>${t('pj_recent')}</h3>${recent.map((p) => html`<a class="rec plainlink" href="#projects/${p.id}"><b class="ellipsis">${p.name}</b><span class="ellipsis muted">${p.git.lastCommitSubject}</span>${rig() ? spark(p.weeks) : ''}<span class="faint">${ago(p.git.lastCommitAt)}</span></a>`)}</section>`;
 }
 
@@ -125,6 +144,7 @@ function one(p) {
         <form class="add" data-tadd="${p.id}"><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form>${past.length ? html`<div class="mt-xs">${past.slice(-5).map((x) => todoRow(p, x))}</div>` : ''}</section>
       <section class="d-s"><h3>${t('commits')}</h3>${!g.isRepo ? html`<p class="muted">${t('fd_no_git')}</p>` : !d ? html`<div class="load" style="min-height:8rem"></div>` : html`<ol class="tl">${d.commits.map((c) => html`<li class="${c.waiting ? 'wait' : ''}"><span class="grow">${c.subject}${c.waiting ? html` <em>${t('not_pushed')}</em>` : ''}</span><time>${ago(c.at)}</time></li>`)}</ol>`}</section></div>
     <aside>
+      ${portfolio(p)}
       ${g.isRepo ? html`<section class="d-s"><h3>${t('sync')}</h3>${nd.length ? nd.map((x) => needRow(x, false)) : ''}${files.length ? html`<p>${t('unfinished', { n: files.length + (d.more || 0) })}</p><ul class="files">${files.slice(0, 7).map((f) => html`<li class="${f.kind}"><i>${FILE_KIND[f.kind]}</i><span class="ellipsis" title="${f.path}">${f.path}</span></li>`)}</ul>${files.length > 7 ? html`<p class="faint">${t('and_more', { n: files.length - 7 + (d.more || 0) })}</p>` : ''}` : !nd.length ? html`<p class="okline">${icon('check')} ${g.remote ? t('all_synced') : t('only_here')}</p>` : ''}
         ${gh ? html`<p class="ghl">${gh.checks ? html`<span class="${['failure', 'error'].includes(gh.checks) ? 'bad' : 'fine'}">${t(`checks_${['failure', 'error'].includes(gh.checks) ? 'bad' : gh.checks === 'success' ? 'ok' : 'run'}`)}</span>` : ''}<a href="https://github.com/${full}/issues" target="_blank" rel="noopener">${t('n_issues', { n: gh.issues })}</a><a href="https://github.com/${full}/pulls" target="_blank" rel="noopener">${t('n_prs', { n: gh.prs })}</a></p>` : ''}</section>` : ''}
       ${sv.length ? html`<section class="d-s"><h3>${t('services')}</h3>${sv.map((x) => { const k = svcState(x); const up = S.st.statuses?.[x.id]?.up; return html`<div class="svl"><span class="li-d ${up ? 'run' : ''}"></span><div class="grow"><b>${x.name || x.id}</b><div class="faint">${k.label}${x.ports?.length ? ` · ${x.ports.join(', ')}` : ''}</div></div>${x.self ? '' : html`<button class="btn sm" data-act="${up ? 'restart' : 'start'}" data-id="${x.id}">${t(up ? 'restart' : 'start')}</button>`}</div>`; })}</section>` : ''}

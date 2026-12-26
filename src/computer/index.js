@@ -33,7 +33,7 @@ const CORES = Math.max(1, os.cpus().length);
 export class Computer {
   constructor(hub, { sys = realSys, now = () => new Date() } = {}) {
     this.hub = hub; this.sys = sys; this.now = now; this.plans = new ConfirmBook({ now: () => now().getTime() });
-    this.jobs = []; this.scans = {}; this.apps = []; this.ports = []; this.portBook = hub.loadJson('ports.json', {});
+    this.jobs = []; this.lists = {}; this.scans = {}; this.apps = []; this.ports = []; this.portBook = hub.loadJson('ports.json', {});
     const h = hub.loadJson('health.json', null); this.health = h; this.updates = hub.loadJson('updates.json', null); this.copyLog = hub.loadJson('copies.json', {});
     this.usage = new UsageLog({ stateDir: hub.config.stateDir, keepDays: hub.config.history?.keepDays || 30, name: 'ram' }); this.memHistory = [];
     this.auto = new Automation({ run: (r) => this.runRule(r), now }); this.lowMem = 0; this.pendingPower = null; this.awake = null; this.sleptOn = null; this.slow = null;
@@ -159,6 +159,21 @@ export class Computer {
   async duplicatesView(root) { const list = await this.copiesOf(root); return list.map((d) => ({ ...d, extra: d.extra.map((x) => ({ path: x, ...this.verdict(x) })) })).filter((d) => d.extra.some((x) => x.can)); }
   // things inside a folder that a program manages (a Steam library, Docker's disk), from the last scan
   managedInside(p) { const out = []; for (const s of Object.values(this.scans)) if (s) for (const n of [...s.nodes, ...s.big]) if (n[0] !== p && within(n[0], p, this.sys.platform) && ['app', 'uninstall'].includes(explain(n[0])?.how)) out.push(path.basename(n[0])); return [...new Set(out)]; }
+  // Lists that take seconds to make: the last one is the answer, and a new one is made behind it.
+  kept(name, make, maxMs) {
+    const k = this.lists[name] ||= this.hub.loadJson(`list-${name}.json`, null) || { at: 0, v: null }; const now = this.now().getTime();
+    if (!k.run && now - k.at > maxMs) {
+      const run = make().then((v) => { if (k.run === run) { k.v = v; k.at = this.now().getTime(); this.hub.saveJson(`list-${name}.json`, { at: k.at, v }); } return v; }).finally(() => { if (k.run === run) k.run = null; });
+      k.run = run; if (k.v) run.catch((e) => this.hub.logger.warn(`${name}: ${e.message}`));
+    }
+    return k.v ? { ...(k.at ? { at: new Date(k.at).toISOString() } : {}), ...k.v, renewing: Boolean(k.run) } : k.run;
+  }
+  // after a change the old list is no answer any more, and neither is one still being made
+  forgetList(name, rest = () => null) { const v = this.lists[name]?.v; this.lists[name] = { at: 0, v: v ? rest(v) : null }; }
+  cleanupNow(maxMs = 600000) { return this.kept('cleanup', () => this.cleanupView(), maxMs); }
+  startupNow(maxMs = 60000) { return this.kept('startup', () => this.startupList(), maxMs); }
+  // made ahead, so the first look of the day is not the slow one
+  async readyLists() { if (!this.on || this.hub.config.demo) return; await this.startupNow(86400000); await this.lists.startup.run; await this.cleanupNow(86400000); await this.lists.cleanup.run; }
   async cleanupView() {
     const c = this.guardCtx(); const s = await survey(targets({ env: this.sys.env, home: this.sys.home, platform: this.sys.platform }), { processes: c.processes, now: this.now().getTime(), protect: c.protect });
     return { targets: s.map(({ items, ...t }) => ({ ...t, top: items.slice(0, 3).map((i) => path.basename(i.path)) })).filter((t) => t.bytes > MB), bins: (await this.sys.binInfo().catch(() => [])) || [] };
@@ -281,11 +296,11 @@ export class Computer {
       if (a.action === 'wake') return log(await this.sys.wake(a.mac), 'wake'); if (a.action === 'lock') return log(await this.sys.power('lock'), 'lock');
       const s = this.schedulePower(a.action, a.sec, actor); return log({ ok: true, message: `${a.action} at ${s.at}` }, a.action);
     }
-    if (p.kind === 'startup') { const r = log(await this.sys.setStartup(a.entry, a.on), a.entry.title); if (r.ok) await this.startupList().catch(() => {}); return r; }
+    if (p.kind === 'startup') { const r = log(await this.sys.setStartup(a.entry, a.on), a.entry.title); if (r.ok) { this.forgetList('startup'); await this.startupNow().catch(() => {}); } return r; }
     const titles = { trash: () => a.items.map((i) => path.basename(i.path)).join(', '), clean: () => a.targets.map((t) => t.id).join(', '), bin: () => a.drive, end: () => a.name, update: () => a.items.map((i) => i.name).join(', '), copy: () => a.id };
     const title = titles[p.kind]().slice(0, 160);
     const work = { trash: this.runTrash, clean: this.runClean, bin: async () => { const r = await this.sys.emptyBin(a.drive); return { ...r, message: r.ok ? 'emptied' : r.message }; }, end: this.runEnd, update: this.runUpdate, copy: this.runCopyJob }[p.kind];
-    const j = this.job(p.kind, title, async (job) => log(await work.call(this, a, job), title)); return { ok: true, job: j.id };
+    const j = this.job(p.kind, title, async (job) => { try { return log(await work.call(this, a, job), title); } finally { if (['clean', 'bin', 'trash'].includes(p.kind)) this.forgetList('cleanup', (v) => ({ targets: v.targets.filter((x) => p.kind !== 'clean' || !a.targets.some((y) => y.id === x.id)), bins: v.bins.filter((x) => p.kind !== 'bin' || x.drive !== a.drive) })); } }); return { ok: true, job: j.id };
   }
   async runTrash({ items, forever }, job) {
     let freed = 0; const failed = []; const c = this.guardCtx(); let n = 0;

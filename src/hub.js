@@ -53,6 +53,8 @@ import { Via } from './server/via.js';
 import { Fleet, PeerLog } from './fleet.js';
 import { Updater } from './update.js';
 import { Crew } from './crew.js';
+import { Batches, ownJobs } from './batch.js';
+import { Moves, Share } from './share.js';
 import { Carried } from './carry.js';
 import { AiSetup } from './ai/setup.js';
 import { Handoffs } from './agents/handoff.js';
@@ -116,6 +118,10 @@ export class Hub extends EventEmitter {
     this.peerLog = new PeerLog({ load: () => this.loadJson('peer-log.json', null), save: (d) => this.saveJson('peer-log.json', d), look: (u) => (config.demo ? {} : readOnline(this.tsExe, new URL(u).hostname)) });
     this.carried = new Carried({ dir: config.stateDir || '.', load: () => this.loadJson('carried.json', []), save: (l) => this.saveJson('carried.json', l) }); this.aiSetup = new AiSetup();
     this.handoffs = new Handoffs({ target: (q) => this.aiTarget(q), find: (id) => this.toolbox.find(id), quota: this.aiQuota, hide: () => this.keys?.lent?.() || [], dir: this.workDir, audit: (e) => this.audit({ actor: 'ai', ...e }) });
+    this.share = new Share({ config, load: () => this.loadJson('share.json', null), save: (d) => this.saveJson('share.json', d), trash: (l) => this.computer.sys.trash(l), onCome: (f) => { this.audit({ actor: f.from || 'ui', action: 'share-got', what: f.name, ok: true }); this.emit('share', { got: f }); }, logger: this.logger });
+    const mine = ownJobs(this); const far = async (c, p, o) => { const to = this.crew.peer(c); return to ? this.via.call(to, p, o) : { status: 404, code: 'gone', error: `${c} is not linked` }; };
+    this.batches = new Batches({ rows: () => this.fleet.all(), call: (c, p, o) => (c === this.links.name() ? mine(p, o) : far(c, p, o)), load: () => this.loadJson('batches.json', []), save: (l) => this.saveJson('batches.json', l), parallel: () => limitsOf(this.config.agents).parallel, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: () => this.emit('ai', null), tell: (x) => this.tellBatch(x) });
+    this.moves = new Moves({ share: this.share, via: this.via, me: () => this.links.name(), audit: (e) => this.audit({ actor: 'ui', ...e }), onChange: (m) => this.emit('share', { move: m.id }) });
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
@@ -150,7 +156,7 @@ export class Hub extends EventEmitter {
     this.runJob('projects');
     this.loop();
     setTimeout(() => this.toolbox.look({}).catch(() => {}), 9000).unref?.();
-    const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000, health: 20000, updatesDue: 90000, copiesDue: 150000, diskDue: 240000 };
+    const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000, health: 20000, updatesDue: 90000, copiesDue: 150000, diskDue: 240000, listsDue: 75000 };
     for (const [name, ms] of Object.entries(first)) setTimeout(() => this.runJob(name), ms);
     this.saveTimer = setInterval(() => { this.calls.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
     this.aiTimer = setInterval(() => this.watchAi().catch((e) => this.logger.warn(`ai: ${e.message}`)), 4000); this.aiTimer.unref?.();
@@ -174,6 +180,7 @@ export class Hub extends EventEmitter {
       updatesDue: { every: 3600000, run: () => this.computer.dueUpdates() },
       diskDue: { every: 3600000, run: () => this.computer.dueScan() },
       copiesDue: { every: 3600000, run: () => this.computer.dueCopies() },
+      listsDue: { every: 3600000, run: () => this.computer.readyLists() },
     };
   }
   startTimers() {
@@ -302,7 +309,7 @@ export class Hub extends EventEmitter {
       peers: this.peerList(), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };
     this.prevStatuses = resolved.services;
-    if (n === 1) { await this.resumeHold(); await this.previews.reap(this.snap?.processes || []); await this.aiJobs.reap(this.snap?.processes || []); await this.outbox.reap(this.snap?.processes || []); }
+    if (n === 1) { this.share.tidy(); await this.resumeHold(); await this.previews.reap(this.snap?.processes || []); await this.aiJobs.reap(this.snap?.processes || []); await this.outbox.reap(this.snap?.processes || []); }
     this.emit('state', this.state);
   }
 
@@ -727,8 +734,9 @@ export class Hub extends EventEmitter {
     const src = findInventory(this.config, this.projects);
     const url = this.config.repofolio?.site;
     if (!src && !url) { this.repofolio = null; this.repofolioByProject = {}; return; }
-    const site = await loadSite(url).catch((e) => { this.logger.warn(`repofolio site: ${e.message}`); return null; });
-    this.repofolio = mergeSite(src ? await loadInventory(src) : null, site);
+    // one failed look must not make every project seem to be gone from the portfolio
+    const site = await loadSite(url).catch((e) => { this.logger.warn(`repofolio site: ${e.message}`); return this.repoSite?.from === url ? this.repoSite.site : null; });
+    this.repoSite = site ? { from: url, site } : null; this.repofolio = mergeSite(src ? await loadInventory(src) : null, site);
     this.repofolioByProject = joinProjects(this.projects, this.repofolio);
   }
 
@@ -744,7 +752,7 @@ export class Hub extends EventEmitter {
   mcpCommand() { if (this.config.demo) return null; const c = command({ config: this.config.__file || '' }); return { command: c.node, args: c.args(['mcp']) }; }
   aiSessionList() { return this.demoSessions ? this.demoSessions() : this.aiSessions.list({ projects: this.projects, jobs: this.aiJobs.sessions(), workDir: this.workDir, doing: this.outbox.doing() }).map((s) => ({ ...s, linked: Boolean(this.outbox.linkedTo(s.key)) })); }
   aiRecent() { return this.demoRecent ? this.demoRecent() : this.aiSessions.recent({ projects: this.projects, workDir: this.workDir }); }
-  aiBrief() { const l = this.aiSessionList(); return { sessions: l.slice(0, 30), jobs: this.aiJobs.list().slice(0, 12), outbox: this.outbox.list(), quota: this.aiQuota.all() }; }
+  aiBrief() { const l = this.aiSessionList(); return { sessions: l.slice(0, 30), jobs: this.aiJobs.list().slice(0, 12), outbox: this.outbox.list(), quota: this.aiQuota.all(), batches: this.batches.brief() }; }
   // Linked computers on the same subscription take turns, the oldest wish first.
   async askTurn({ ai, at }) {
     const windows = this.aiQuota.get(ai)?.windows || []; const l = this.fleet.linked.filter((p) => this.peers[p.name]?.ok !== false); if (!l.length || !windows.length) return { go: true };
@@ -765,8 +773,9 @@ export class Hub extends EventEmitter {
     const x = item ? this.outbox.get(item) : null; if (item && !x) return { ok: false, code: 'gone' }; const id = x ? x.session || x.key : key; const s = this.aiSessions.raw(id); const l = s ? null : this.aiRecent().find((y) => y.key === id); if (!s && !l && !x) return { ok: false, code: 'gone' };
     const o = s ? { ...s, open: true } : { ...(l || {}), ai: x?.ai || 'claude', key: id, where: l?.where || x?.where, host: l?.host || null, cwd: l?.cwd || x?.cwd, open: false }; return openConversation(s?.attach && s.where === 'background' ? { ...o, key: s.attach } : o, { found: this.toolbox.find(o.ai), processes: this.snap?.processes || [] });
   }
+  tellBatch(x) { const zh = x.lang === 'zh-TW'; const l = zh ? [x.plans && `${x.plans} 個計畫等你看`, x.reviews && `${x.reviews} 份修改等你收下`, x.failed && `${x.failed} 件沒成功`] : [x.plans && `${x.plans} plans to read`, x.reviews && `${x.reviews} changes to accept`, x.failed && `${x.failed} failed`]; return this.notify({ level: 'info', key: `batch-${x.id}`, state: x.stage, force: true, title: zh ? `交代的 ${x.n} 件工作${x.stage === 'over' ? '都結束了' : '做到要你決定的地方了'}` : `${x.n} pieces of work ${x.stage === 'over' ? 'are finished' : 'wait for your decision'}`, body: l.filter(Boolean).join(zh ? '、' : ', ') }); }
   async watchAi(now = new Date()) {
-    if (this.config.demo || this.config.agents?.enabled === false) return; if (await this.aiSessions.refresh()) { const s = JSON.stringify(this.aiSessionList().map((x) => [x.key, x.state])); if (s !== this.aiSig) { this.aiSig = s; this.emit('ai', null); } }
+    if (this.config.demo || this.config.agents?.enabled === false) return; this.batches.tick().catch((e) => this.logger.warn(`batch: ${e.message}`)); if (await this.aiSessions.refresh()) { const s = JSON.stringify(this.aiSessionList().map((x) => [x.key, x.state])); if (s !== this.aiSig) { this.aiSig = s; this.emit('ai', null); } }
     this.outbox.tick().catch((e) => this.logger.warn(`outbox: ${e.message}`)); // may take a while: it asks how much is left
     for (const s of dueNow(this.config.agents?.schedules, this.ranSchedules, now)) await this.runSchedule(s, now);
   }

@@ -6,9 +6,10 @@ import { icon } from './icons.js';
 import { AT } from './base.js';
 import { asksSomething, search } from './compare.js';
 import { openAsk } from './ask.js';
+import { guideFind, openGuide } from './guide.js';
 
-const W = { list: [], at: 0, hits: [], i: 0 }; const IC = { page: 'list', project: 'folder', service: 'server', talk: 'chat', todo: 'check', model: 'part', ask: 'spark' };
-const PAGES = () => ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'].map((v) => ({ k: 'page', n: t(v), h: v, w: v, c: '' })).filter((x) => x.h !== 'assistant').concat(S.cfg?.linked ? [{ k: 'page', n: t('all_t'), h: 'all', w: 'all', c: '' }] : [], [['jobs', 'ai/jobs'], ['use', 'ai/use'], ['keys', 'ai/keys']].map(([k, h]) => ({ k: 'page', n: `${t('ai')} · ${t(`ai_tab_${k}`)}`, h, w: k, c: '' })));
+const W = { list: [], at: 0, hits: [], i: 0 }; const IC = { page: 'list', project: 'folder', service: 'server', talk: 'chat', todo: 'check', model: 'part', ask: 'spark', guide: 'eye' };
+const PAGES = () => ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'].map((v) => ({ k: 'page', n: t(v), h: v, w: v, c: '' })).filter((x) => x.h !== 'assistant').concat(S.cfg?.linked ? [{ k: 'page', n: t('all_t'), h: 'all', w: 'all', c: '' }] : [], [['jobs', 'ai/jobs'], ['use', 'ai/use'], ['keys', 'ai/keys']].map(([k, h]) => ({ k: 'page', n: `${t('ai')} · ${t(`ai_tab_${k}`)}`, h, w: k, c: '' })), S.cfg?.linked ? ['batch', 'files'].map((k) => ({ k: 'page', n: `${t('all_t')} · ${t(`al_tab_${k}`)}`, h: `all/${k}`, w: t(`gd_${k}_w`), c: '' })) : [], guideFind());
 const here = () => $('#findBox');
 
 export async function openFind() {
@@ -26,7 +27,7 @@ function draw() {
   $('#fdList .on')?.scrollIntoView({ block: 'nearest' });
 }
 function go(i) {
-  const x = W.hits[i]; if (!x) return; here().close(); if (x.k === 'ask') return openAsk(x.n); const page = x.k === 'page' && AT && x.h !== 'all'; const base = page ? '' : x.c ? `/at/${encodeURIComponent(x.c)}/` : '/';
+  const x = W.hits[i]; if (!x) return; here().close(); if (x.k === 'ask') return openAsk(x.n); if (x.k === 'guide') return openGuide(x.h); const page = x.k === 'page' && AT && x.h !== 'all'; const base = page ? '' : x.c ? `/at/${encodeURIComponent(x.c)}/` : '/';
   if (page || base === (AT ? `/at/${encodeURIComponent(AT)}/` : '/')) location.hash = `#${x.h}`; else location.href = `${base}#${x.h}`;
 }
 document.addEventListener('keydown', (e) => { if (!S.cfg) return; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable; if ((e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); openFind(); } });

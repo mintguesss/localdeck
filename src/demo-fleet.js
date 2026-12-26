@@ -21,7 +21,25 @@ export class DemoFleet {
   async find() { return [...index(this.hub).map((x) => ({ ...x, c: '' })), ...['laptop', 'nas'].flatMap((c) => { const r = this.rows().find((x) => x.name === c); return [...r.projects.map((p) => ({ k: 'project', n: p.name, h: `projects/${p.id}`, c })), ...r.ai.map((s) => ({ k: 'talk', n: s.title, h: 'ai', c })), ...(c === 'nas' ? [{ k: 'service', n: 'Photo library', h: 'services', c }] : [])]; })]; }
 }
 export const demoOutages = () => { const now = Date.now(); const six = new Date(now); six.setHours(6, 0, 0, 0); if (six > now) six.setDate(six.getDate() - 1); return { open: [], log: [{ name: 'nas', from: +six, to: +six + 130000, why: 'gone' }, { name: 'laptop', from: +six - 9 * H, to: +six - 1.5 * H, why: 'gone' }, { name: 'nas', from: +six - 24 * H, to: +six - 24 * H + 125000, why: 'gone' }] }; };
+export const demoShare = (of) => {
+  const now = Date.now(); const f = (name, mb, h, from = '') => ({ name, size: Math.round(mb * 1e6), at: now - h * H, from }); const G = 1e9;
+  const L = { '': { dir: 'D:\\Downloads\\LocalDeck', left: 318 * G, local: true, files: [f('lecture-07.mp4', 812, 0.4, 'laptop'), f('IMG_2041.jpg', 4.2, 3, 'iPhone'), f('notes-week-7.pdf', 1.9, 26, 'laptop')] }, laptop: { dir: 'C:\\Users\\demo\\Downloads\\LocalDeck', left: 211 * G, files: [f('diarize-model.zip', 1460, 1.2, 'demo-box'), f('slides-final.pptx', 23, 30, 'demo-box')], coming: [{ id: 'aaaaaaaaaaaa', name: 'recordings.zip', size: 2.4e9, at: 1.1e9, from: 'demo-box' }] }, nas: { dir: '/data/LocalDeck', left: 610 * G, files: [f('photos-2025.tar', 9300, 52, 'laptop')] } }[of]; if (!L) return { on: true, dir: '', left: null, n: 0, bytes: 0, files: [], coming: [], moves: [] };
+  return { on: true, coming: [], moves: [], ...L, n: L.files.length, bytes: L.files.reduce((a, x) => a + x.size, 0) };
+};
 export const demoSetup = (of) => {
   if (of === 'nas') return { claude: null }; const lap = of === 'laptop';
   return { tools: [{ id: 'claude-code', name: 'Claude Code', mcp: lap ? [] : ['localdeck', 'playwright'] }], agents: [{ id: 'claude', name: 'Claude Code', version: lap ? '2.1.340' : '2.1.353', signedIn: true, linked: !lap }], claude: { on: true, memo: lap ? 'b2' : 'a1', memoLines: lap ? 6 : 14, skills: lap ? [] : ['release-notes'], agents: [], commands: [], plugins: lap ? ['tidy-imports'] : [] } };
 };
+
+// A list of work half way: something to read, something to accept, something still going.
+export function demoBatches(hub) {
+  const zh = () => /^zh/i.test(hub.demoLang || 'zh'); const p = (z, e) => (zh() ? z : e); const at = Date.now() - 38 * 60000; const key = (n) => hub.projects?.find((x) => x.name === n)?.id || n;
+  const make = () => { const x = (n, name, phase, text, o = {}) => ({ id: `ba7c0000000${n}`, text, key: key(name), name, on: 'auto', phase, why: '', at: o.c ? { c: o.c, job: `10b00000000${n}` } : null, moved: [], can: true, files: 0, plan: '', did: '', step: null, ...o }); const me = hub.fleet.rows()[0].name;
+    return { id: 'ba7c00000000', at: new Date(at).toISOString(), ai: 'claude', lang: 'zh-TW', stage: 'working', items: [
+      x(1, 'side-webapp', 'plan', p('登入後要記住我，不要每次重開就登出', 'Stay signed in after the browser restarts'), { c: 'laptop', moved: [{ from: 'nas', why: 'gone' }], plan: p('**原因**：`src/routes/login.ts` 寫 cookie 時沒有給期限，所以瀏覽器一關就沒了。\n\n**做法**\n1. 勾了「記住我」就給 30 天，沒勾維持原樣\n2. `src/lib/session.ts` 讀到快到期的就順延\n3. 補兩個測試', '**Why**: `src/routes/login.ts` writes the cookie without an end date, so it goes when the browser closes.\n\n**What to do**\n1. With "remember me" ticked: 30 days, otherwise as now\n2. `src/lib/session.ts` extends one that is about to end\n3. Two tests') }),
+      x(2, 'notes-api', 'review', p('搜尋筆記時不分大小寫', 'Search notes without minding upper and lower case'), { c: me, files: 2, did: p('搜尋改成不分大小寫，也補了測試，全部通過。', 'Searching no longer minds upper and lower case. Tests added; all pass.') }),
+      x(3, 'lecture-transcriber', 'looking', p('字幕越後面越慢，找出原因', 'Subtitles get later and later: find out why'), { c: me, step: { kind: 'read', tool: 'read', what: 'server/export.py' } }),
+      x(4, 'side-webapp', 'waiting', p('頁尾的年份自動帶今年', 'Let the footer show the current year'), { why: 'busy' }),
+      x(5, 'dotfiles', 'taken', p('整理沒用到的 shell 別名', 'Clear out unused shell aliases'), { c: me, files: 1, did: p('拿掉了 6 個沒用到的別名。', 'Removed 6 unused aliases.') })] }; };
+  return { all: () => [make()], view: (id) => (id === 'ba7c00000000' ? make() : null), brief: () => [], tick: async () => {} };
+}

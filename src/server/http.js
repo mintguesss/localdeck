@@ -4,18 +4,21 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { aboutOf } from '../about.js';
 import { saveConfig } from '../config.js';
 import { validate } from '../config.js';
 import { extraRoutes } from './routes-extra.js';
 import { computerRoutes } from './routes-computer.js';
 import { agentRoutes } from './routes-agents.js';
 import { widgetData, metricsText } from './widgets.js';
-import { PairBook, isDirectLocal, reachableUrl } from './pair.js';
+import { PairBook, cleanCode, isDirectLocal, reachableUrl } from './pair.js';
 import { peerOf } from '../link.js';
 import { Via, atPath } from './via.js';
 import { allRoutes } from './routes-all.js';
+import { shareRoutes } from './routes-share.js';
 import { Picture } from '../look.js';
 export { isDirectLocal };
 
@@ -71,13 +74,13 @@ function send(res, status, data, headers = {}) {
   res.end(text);
 }
 
-export function publicConfig(cfg) {
+export function publicConfig(cfg) { // about: read from the projects' own files, kept for half an hour
   return {
     ui: cfg.ui, tickSeconds: cfg.tickSeconds,
-    services: cfg.services.map((s) => ({ id: s.id, name: s.name, project: s.project, ports: s.ports, health: s.health, optional: s.optional, dependsOn: s.dependsOn, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes, self: Boolean(s.self), restart: s.restart, deploy: s.deploy ? { steps: s.deploy.steps || [] } : undefined })),
+    services: cfg.services.map((s) => ({ id: s.id, name: s.name, about: aboutOf(s), project: s.project, ports: s.ports, health: s.health, optional: s.optional, dependsOn: s.dependsOn, startup: s.startup, gpu: s.gpu, log: Boolean(s.log), url: s.url, notes: s.notes, self: Boolean(s.self), restart: s.restart, deploy: s.deploy ? { steps: s.deploy.steps || [] } : undefined })),
     gpu: cfg.gpu, rules: cfg.rules, maintenance: cfg.maintenance,
     notify: { minLevel: cfg.notify.minLevel, channels: (cfg.notify.channels || []).map((c) => ({ type: c.type, enabled: c.enabled !== false })) },
-    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo), setupDone: Boolean(cfg.setupDone), computer: { enabled: cfg.computer?.enabled !== false }, linked: cfg.demo ? true : (cfg.peers || []).some((p) => p.linkKey),
+    ai: { provider: cfg.ai.provider }, mcp: cfg.mcp, demo: Boolean(cfg.demo), setupDone: Boolean(cfg.setupDone), computer: { enabled: cfg.computer?.enabled !== false }, linked: cfg.demo ? true : (cfg.peers || []).some((p) => p.linkKey), linkedTo: (cfg.peers || []).filter((p) => cfg.demo || p.linkKey).map((p) => p.name),
   };
 }
 
@@ -101,6 +104,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   hub.on('state', (s) => push('state', s));
   hub.on('projects', (p) => push('projects', p));
   let aiSoon = null; hub.on('ai', () => { aiSoon ||= setTimeout(() => { aiSoon = null; push('ai', hub.aiBrief()); }, 250); }); // many small steps, one message
+  let shareSoon = null; hub.on('share', (x) => { if (x.got) return push('share', x); shareSoon ||= setTimeout(() => { shareSoon = null; push('share', {}); }, 500); });
   setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
   setInterval(() => { if (clients.size && hub.pulse) push('pulse', hub.pulse()); }, 1500).unref();
 
@@ -127,7 +131,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         if (!peer || rest?.startsWith('/at/')) return fail('link_gone'); if (!rest) return away(atPath(name));
         return await via.show(req, res, peer, rest + url.search, req.method === 'GET' ? null : await rawBody(req, 13 * 1048576), fail);
       }
-      if (!p.startsWith('/api/')) return serveStatic(p, res);
+      if (!p.startsWith('/api/')) return serveStatic(p, req, res);
       if (p === '/api/health') return send(res, 200, { ok: true, name: 'localdeck', tick: hub.state.tick, demo: Boolean(config.demo) });
 
       if (p === '/api/login' && req.method === 'POST') {
@@ -143,8 +147,17 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if (p === '/api/pair/claim' && req.method === 'POST') {
         if (locked(req)) return send(res, 429, { error: 'too many attempts, wait a minute', code: 'login_locked' });
         const b = await body(req); const who = b.key && hub.links?.tickets.take(b.key); if (who) return signIn(req, res, `switched over from ${who}`);
-        if (!pairs.claim({ code: b.code, key: b.key })) { missed(req, 'wrong or expired pairing code'); return send(res, 401, { error: 'wrong or expired code', code: 'pair_wrong' }); }
+        if (!pairs.claim({ code: b.code, key: b.key })) {
+          const of = !b.key && !config.demo && cleanCode(b.code).length === 8 && await hub.links?.vouch(b.code); if (of) return signIn(req, res, `pairing code made on ${of}`);
+          missed(req, 'wrong or expired pairing code'); return send(res, 401, { error: 'wrong or expired code', code: 'pair_wrong' });
+        }
         return signIn(req, res, 'pairing code');
+      }
+      // A linked computer asks whether a code typed there was made here.
+      if (p === '/api/peers/code' && req.method === 'POST') {
+        const who = config.demo ? null : peerOf(req, config); if (!who) return send(res, 401, { error: 'not linked', code: 'link_need_code' });
+        if (!pairs.claim({ code: (await body(req)).code })) return send(res, 401, { error: 'wrong or expired code', code: 'pair_wrong' });
+        hub.audit?.({ actor: 'login', action: 'login', ok: true, message: `pairing code used to sign in at ${who.name}` }); return send(res, 200, { ok: true });
       }
       // Another LocalDeck: linking the two (with a pairing code or this one's login
       // token), and a sign-in for a browser that switches over from there.
@@ -251,6 +264,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       }
       const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
       if (hub.fleet && await allRoutes({ req, res, p, url, hub, config, send, body, rawBody, actor, restart })) return;
+      if (await shareRoutes({ req, res, p, url, hub, config, send, body, rawBody, actor })) return;
       if (await agentRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (await computerRoutes({ req, res, p, url, hub, config, send, body, actor })) return;
       if (p === '/api/peers/go' && req.method === 'POST' && !config.demo) { // is it there, and can it be shown?
@@ -277,17 +291,26 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
     }
   });
 
-  function serveStatic(p, res) {
+  // A page is some forty files. The browser asks about each one again (so an update shows at once), and gets only
+  // "still the same" for those it has; what it does not have goes out packed.
+  const packed = new Map(); // file -> { tag, body }
+  function serveStatic(p, req, res) {
     let file = p === '/' ? '/index.html' : p === '/widget' ? '/widget.html' : p;
     file = path.normalize(path.join(WEB, decodeURIComponent(file)));
-    if (!file.startsWith(WEB + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(WEB, 'index.html');
+    let st = file.startsWith(WEB + path.sep) ? fs.statSync(file, { throwIfNoEntry: false }) : null; if (!st?.isFile()) { file = path.join(WEB, 'index.html'); st = fs.statSync(file); }
+    const tag = `W/"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`; const type = TYPES[path.extname(file)] || 'application/octet-stream';
     // The status widget may be framed by another dashboard (Homarr, Homepage iframe); nothing else may.
     const frame = path.basename(file) === 'widget.html' ? '*' : "'none'";
-    res.writeHead(200, {
-      'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache',
+    const head = {
+      'content-type': type, 'cache-control': 'no-cache', etag: tag, vary: 'accept-encoding',
       'content-security-policy': `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors ${frame}`,
-    });
-    fs.createReadStream(file).pipe(res);
+    };
+    if (String(req.headers['if-none-match'] || '').includes(tag)) { res.writeHead(304, head); return res.end(); }
+    if (st.size > 1000 && /text|json|javascript|svg|manifest/.test(type) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      let k = packed.get(file); if (k?.tag !== tag) packed.set(file, k = { tag, body: zlib.gzipSync(fs.readFileSync(file)) });
+      res.writeHead(200, { ...head, 'content-encoding': 'gzip', 'content-length': k.body.length }); return res.end(req.method === 'HEAD' ? undefined : k.body);
+    }
+    res.writeHead(200, { ...head, 'content-length': st.size }); if (req.method === 'HEAD') return res.end(); fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }
 
   return server;

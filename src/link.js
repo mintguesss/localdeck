@@ -82,6 +82,14 @@ export class Links {
     return { ok: true, name: entry.name, back: this.heard.has(entry.name) };
   }
 
+  // A pairing code made on a linked computer signs in here too: whoever is
+  // signed in there can already work on this one. Says whose code it was.
+  async vouch(code) {
+    const l = this.list.filter((p) => p.linkKey && KEY.test(this.tokenOf(p) || ''));
+    const r = await Promise.all(l.map(async (p) => ((await ask(p.url.replace(/\/+$/, ''), '/api/peers/code', { key: this.tokenOf(p), body: { code }, ms: 3000, fetchImpl: this.fetchImpl })).data?.ok === true ? p.name : null)));
+    return r.find(Boolean) || null;
+  }
+
   // The other side answers; the caller has checked the code or the token.
   accept({ name, url, key, from }) {
     if (this.pending.has(key)) return { code: 'link_self' };

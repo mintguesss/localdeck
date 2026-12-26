@@ -7,17 +7,21 @@ import http from 'node:http';
 import https from 'node:https';
 import { ask, cleanUrl } from '../link.js';
 
-const THERE = ['accept', 'accept-language', 'content-type', 'x-localdeck', 'last-event-id', 'if-none-match', 'if-modified-since'];
-const BACK = ['content-type', 'content-length', 'content-disposition', 'content-security-policy', 'cache-control', 'etag', 'last-modified', 'x-accel-buffering'];
+const THERE = ['accept', 'accept-language', 'content-type', 'x-localdeck', 'last-event-id', 'if-none-match', 'if-modified-since', 'accept-encoding'];
+const BACK = ['content-type', 'content-length', 'content-disposition', 'content-security-policy', 'cache-control', 'etag', 'last-modified', 'x-accel-buffering', 'content-encoding', 'vary'];
 const pick = (h, names) => Object.fromEntries(names.filter((n) => h[n] != null).map((n) => [n, h[n]]));
 export const atPath = (name, page = '') => `/at/${encodeURIComponent(name)}/${/^[a-z]{2,12}$/.test(page) && page !== 'all' ? `#${page}` : ''}`;
 
 export class Via {
-  constructor({ connectMs = 8000 } = {}) { this.connectMs = connectMs; this.cookies = new Map(); } // key -> cookie of our session there
+  constructor({ connectMs = 8000 } = {}) { this.connectMs = connectMs; this.cookies = new Map(); this.coming = new Map(); } // key -> cookie of our session there, and the sign-in on its way
 
-  // Signs in over there with the pair's key. { cookie } or { code }.
+  // { cookie } or { code }. A page asks for many things at once: they share one sign-in.
   async session(peer, fresh = false) {
-    if (!fresh && this.cookies.has(peer.token)) return { cookie: this.cookies.get(peer.token) };
+    const k = peer.token; if (!fresh && this.cookies.has(k)) return { cookie: this.cookies.get(k) };
+    if (!this.coming.has(k)) this.coming.set(k, this.signIn(peer).finally(() => this.coming.delete(k))); return this.coming.get(k);
+  }
+  // Signs in over there with the pair's key.
+  async signIn(peer) {
     this.cookies.delete(peer.token); const base = cleanUrl(peer.url);
     const r = await ask(base, '/api/peers/ticket', { key: peer.token, ms: 6000 }); if (r.code) return { code: r.code === 'link_silent' ? 'peer_silent' : r.code === 'link_need_code' ? 'peer_ended' : r.code };
     if (!r.data.via) return { code: 'link_old' };
@@ -45,6 +49,17 @@ export class Via {
         const r = await fetch(cleanUrl(peer.url) + path, { method, redirect: 'manual', headers: { cookie: s.cookie, 'x-localdeck': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
         if (r.status === 401) { if (!fresh) continue; return { code: 'peer_ended' }; }
         const data = await r.json().catch(() => null); return r.ok ? { status: r.status, data } : { status: r.status, code: data?.code || '', error: data?.message || data?.error || `HTTP ${r.status}`, ...(Array.isArray(data?.files) ? { files: data.files } : {}) };
+      } catch { return { code: 'peer_silent' }; }
+    }
+  }
+
+  // A piece of a file, there or back: { ok, status, body } or { code }.
+  async piece(peer, path, { body = null, ms = 90000 } = {}) {
+    for (const fresh of [false, true]) {
+      const s = await this.session(peer, fresh); if (s.code) return { code: s.code };
+      try {
+        const r = await fetch(cleanUrl(peer.url) + path, { method: body ? 'POST' : 'GET', redirect: 'manual', headers: { cookie: s.cookie, 'x-localdeck': '1', ...(body ? { 'content-type': 'application/octet-stream' } : {}) }, body: body || undefined, signal: AbortSignal.timeout(ms) });
+        if (r.status === 401) { if (!fresh) continue; return { code: 'peer_ended' }; } const b = Buffer.from(await r.arrayBuffer()); return { ok: r.ok, status: r.status, body: b, ...(r.ok ? {} : { code: r.status === 404 ? 'gone' : 'failed' }) };
       } catch { return { code: 'peer_silent' }; }
     }
   }

@@ -8,7 +8,8 @@ import { FOLDER, laneOf } from '../pages.js';
 import { partAt } from '../base.js';
 import { AI_NAME, lasted } from '../agents.js';
 import { stateWord, talkAt, titleOf, writeTo } from '../talk.js';
-import { tracks } from '../pictures.js';
+import { bits } from '../pictures.js';
+import { aboutSvc } from '../pages.js';
 import { browseTo } from '../computer.js';
 import { openAsk, partName } from '../ask.js';
 
@@ -41,15 +42,15 @@ const PANEL = {
   disk(i) {
     const d = S.st.disks?.[i]; if (!d) return null; const all = d.usedGB + d.freeGB || 1; const n = (v) => `${v >= 10 ? Math.round(v) : one(v)} GB`; let left = d.usedGB; const l = [];
     for (const p of (S.st.diskBy?.[d.name]?.parts || []).slice(0, LIST)) { const v = Math.min(p.gb, left); if (v < all * 0.004) continue; left -= v; const k = FOLDER[p.name.toLowerCase()]; l.push(row(k ? t(k) : p.name, n(v), v / all)); } if (l.length && left > all * 0.004) l.push(row(t('dn_other'), n(left), left / all, { ink: 'var(--s-other)' }));
-    return { title: `${t('disk')} ${d.name}`, sub: '', head: top(Math.round(d.freeGB), `GB ${t('free')}`, d.usedGB / all, `${n(d.usedGB)} / ${n(all)}`), body: list(l, t('pn_scan')), foot: html`<span class="grow"></span>${ask(`disk${i}`)}${go('#computer/space', t('pn_space'))}` };
+    return { title: `${t('disk')} ${d.name}`, sub: '', head: top(Math.round(d.usedGB), `/ ${Math.round(all)} GB`, d.usedGB / all, `${t('free')} ${n(d.freeGB)}`), body: list(l, t('pn_scan')), foot: html`<span class="grow"></span>${ask(`disk${i}`)}${go('#computer/space', t('pn_space'))}` };
   },
   // one service in the cabinet
   svc(id) {
     const s = S.cfg.services.find((x) => x.id === id); if (!s) return null; const st = S.st.statuses?.[id] || {}; const k = svcState(s); const g = curGpu(); const m = S.st.mem; const lane = laneOf(id); const ports = (st.ports || []).map((x) => x.port).join(' · '); const crash = S.st.uptime?.[id]?.crashes24h; const wrong = [st.health && !st.health.ok ? st.health.error || `HTTP ${st.health.status}` : '', crash ? t('crashes_n', { n: crash }) : ''].filter(Boolean).join(' · ');
     const b = (what, cls = '') => html`<button type="button" class="btn sm ${cls}" data-pn-act="${what}" data-id="${id}">${t(what)}</button>`;
     return {
-      title: s.name || id, sub: ports ? `${t('ports')} ${ports}` : '', head: html`<p class="cl-v pn-w ${k.kind}">${k.label}</p>${wrong ? html`<p class="cl-s">${wrong}</p>` : ''}`,
-      body: html`${st.vramMB || st.memMB ? html`<ul class="pn-l">${st.vramMB && g?.totalMB ? row(t('vram'), gb(st.vramMB), st.vramMB / g.totalMB, { ink: seriesColor(id) }) : ''}${st.memMB && m ? row(t('ram'), gb(st.memMB), st.memMB / m.totalMB) : ''}</ul>` : ''}${lane ? html`<h3 class="pn-t3">${t('pi_two')}</h3><div class="pn-two">${tracks([{ ...lane, id, name: '', off: s.optional, up: st.up }])}</div>` : ''}`,
+      title: s.name || id, sub: aboutSvc(s) || (ports ? `${t('ports')} ${ports}` : ''), head: html`<p class="cl-v pn-w ${k.kind}">${k.label}</p>${wrong ? html`<p class="cl-s">${wrong}</p>` : ''}`,
+      body: html`${st.vramMB || st.memMB ? html`<ul class="pn-l">${st.vramMB && g?.totalMB ? row(t('vram'), gb(st.vramMB), st.vramMB / g.totalMB, { ink: seriesColor(id) }) : ''}${st.memMB && m ? row(t('ram'), gb(st.memMB), st.memMB / m.totalMB) : ''}</ul>` : ''}${lane ? html`<div class="two">${bits(lane, s.optional)}</div>` : ''}`,
       foot: html`${s.url && st.up ? html`<a class="btn sm primary" href="${s.url}" target="_blank" rel="noopener">${t('open')} ↗</a>` : ''}${s.self ? '' : st.up ? html`${b('restart')}${b('stop', 'danger')}` : b('start', 'primary')}<span class="grow"></span>${s.log ? html`<button type="button" class="btn sm" data-pn-log="${id}">${t('log')}</button>` : ''}${ask('svc', s.name || id)}`,
     };
   },

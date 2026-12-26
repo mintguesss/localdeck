@@ -50,6 +50,7 @@ const cleanService = (b) => {
   if (b.url) s.url = String(b.url);
   if (/^https?:\/\//.test(b.ollamaUrl || '')) s.ollamaUrl = String(b.ollamaUrl);
   if (b.notes) s.notes = String(b.notes).slice(0, 300);
+  if (typeof b.about === 'string' && b.about.trim()) s.about = b.about.replace(/\s+/g, ' ').trim().slice(0, 160);
   if (b.optional) s.optional = true;
   if (Array.isArray(b.dependsOn) && b.dependsOn.length) s.dependsOn = [...new Set(b.dependsOn.map(String))].filter((x) => x !== s.id).slice(0, 20);
   if (b.startup?.type) {
@@ -129,7 +130,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/ai/projects/rescan' && req.method === 'POST') { hub.scanAi().catch(() => {}); return send(res, 202, { ok: true }), true; }
 
   // ---- repofolio, peers, export ----
-  if (p === '/api/repofolio') return send(res, 200, hub.repofolio ? { source: hub.repofolio.source, generatedAt: hub.repofolio.generatedAt, byProject: hub.repofolioByProject } : { source: null, byProject: {} }), true;
+  if (p === '/api/repofolio') return send(res, 200, hub.repofolio ? { source: hub.repofolio.source, generatedAt: hub.repofolio.generatedAt, site: hub.repofolio.site || '', siteAt: hub.repofolio.siteAt || null, byProject: hub.repofolioByProject } : { source: null, byProject: {} }), true;
   if (p === '/api/export/localdeck.json') return send(res, 200, exportForRepofolio(hub, { machine: config.export?.machine })), true;
   if (p === '/api/peers' && req.method === 'GET') return send(res, 200, hub.peerList ? hub.peerList() : Object.values(hub.peers)), true;
   if (p === '/api/peers/link' && req.method === 'POST') { // refusals are 409: a 401 would sign this page out

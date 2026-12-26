@@ -7,7 +7,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { DEFAULTS, merge, newToken } from './config.js';
 import { Hub } from './hub.js';
-import { DemoFleet, demoOutages, demoSetup } from './demo-fleet.js';
+import { DemoFleet, demoBatches, demoOutages, demoSetup, demoShare } from './demo-fleet.js';
 import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
 import { DemoComputer } from './demo-computer.js';
@@ -28,12 +28,12 @@ export function demoConfig(stateDir, { gpus = 1 } = {}) {
     tickSeconds: 4,
     projectRoots: [DEMO_ROOT], projects: [{ path: path.join(DEMO_ROOT, 'dotfiles') }],
     services: [
-      { id: 'transcriber', name: 'Lecture transcriber', ports: [8000], startup: { type: 'scheduled-task', task: 'Transcriber' }, gpu: { priority: 100, peakMB: 7800, preempt: 'none' }, restart: { onCrash: true, maxPerHour: 3 }, deploy: { steps: [['npm', 'ci']] }, log: 'demo' },
+      { id: 'transcriber', name: 'Lecture transcriber', about: '把上課錄音變成逐字稿和重點', ports: [8000], startup: { type: 'scheduled-task', task: 'Transcriber' }, gpu: { priority: 100, peakMB: 7800, preempt: 'none' }, restart: { onCrash: true, maxPerHour: 3 }, deploy: { steps: [['npm', 'ci']] }, log: 'demo' },
       { id: 'comfyui', name: 'ComfyUI', ports: [8188], startup: { type: 'startup-folder', file: 'ComfyUI.lnk' }, gpu: { priority: 50, peakMB: 9000, preempt: 'unload', unload: 'comfyui', idleUnloadMin: 20 }, url: 'http://127.0.0.1:8188', log: 'demo' },
       { id: 'ollama', name: 'Ollama', ports: [11434], startup: { type: 'startup-folder', file: 'Ollama.lnk' }, gpu: { priority: 10, peakMB: 9500, preempt: 'ollama-unload', ...(gpus > 1 ? { device: 1 } : {}) } },
-      { id: 'webapp', name: 'Side-project web app', ports: [3000], startup: { type: 'pm2', name: 'webapp' }, restart: { onCrash: true }, deploy: {}, dependsOn: ['notes-api'], log: 'demo' },
-      { id: 'notes-api', name: 'Notes API', ports: [8790], startup: { type: 'docker', container: 'notes-api' } },
-      { id: 'backup', name: 'Nightly backup', optional: true, startup: { type: 'scheduled-task', task: 'Backup' } },
+      { id: 'webapp', name: 'Side-project web app', about: '還在做的小網站，朋友會來試用', ports: [3000], startup: { type: 'pm2', name: 'webapp' }, restart: { onCrash: true }, deploy: {}, dependsOn: ['notes-api'], log: 'demo' },
+      { id: 'notes-api', name: 'Notes API', about: '存筆記的地方，給網站和手機用', ports: [8790], startup: { type: 'docker', container: 'notes-api' } },
+      { id: 'backup', name: 'Nightly backup', about: '每天半夜把重要資料夾複製到另一顆硬碟', optional: true, startup: { type: 'scheduled-task', task: 'Backup' } },
       { id: 'localdeck', name: 'LocalDeck', ports: [8899], self: true, startup: { type: 'scheduled-task', task: 'LocalDeck' } },
     ],
     gpu: { windows: [{ for: 'transcriber', days: [DAYS[now.getDay()]], start: hh(start), end: hh(end) > hh(start) ? hh(end) : '23:59', label: 'Lecture', leadMin: 10, enabled: true }] },
@@ -53,7 +53,7 @@ function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 10139
 export class DemoHub extends Hub {
   constructor(config, { gpus = 1 } = {}) {
     super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
-    this.fleet = new DemoFleet(this); this.demoOutages = demoOutages; this.demoSetup = demoSetup;
+    this.fleet = new DemoFleet(this); this.demoOutages = demoOutages; this.demoSetup = demoSetup; this.demoShare = demoShare; this.batches = demoBatches(this);
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
     this.nGpus = gpus; this.pollMs = 400; this.computer = new DemoComputer(this); this.aiJobs = demoJobs({ stateDir: config.stateDir, hub: this, onChange: () => this.emit('ai', null) });
@@ -145,11 +145,11 @@ export class DemoHub extends Hub {
     const W = { 'lecture-transcriber': [2, 5, 3, 0, 4, 7, 6, 9, 3, 5, 8, 11], ComfyUI: [0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0], 'side-webapp': [0, 0, 0, 3, 8, 12, 9, 4, 6, 10, 7, 13], 'notes-api': [1, 0, 2, 0, 0, 1, 4, 2, 0, 0, 3, 2], dotfiles: [0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0] };
     for (const p of this.projects) p.weeks = W[p.name] || new Array(12).fill(0);
     if (!Object.keys(this.todos.data).length) { this.todos.change(this.projects[0].path, { op: 'add', text: 'Export speaker labels to SRT' }); this.todos.change(this.projects[0].path, { op: 'add', text: 'Try the smaller model on battery' }); this.todos.change(this.projects[2].path, { op: 'add', text: 'Yearly plan toggle on the pricing page' }); }
-    this.repofolio = { source: 'projects/out/inventory.json', generatedAt: new Date().toISOString(), repos: [] };
+    this.repofolio = { source: 'projects/out/inventory.json', generatedAt: new Date().toISOString(), site: 'https://example.com/portfolio/', siteAt: new Date(Date.now() - 3 * 3600000).toISOString(), repos: [] };
     this.repofolioByProject = {
-      'side-webapp': { fullName: 'example/side-webapp', category: 'web', summary: 'Landing page and billing for a side project', status: 'active', stars: 128, release: 'v1.4.0', deployments: [{ name: 'production', url: 'https://example.com', ok: true }], health: [] },
-      'lecture-transcriber': { fullName: 'example/lecture-transcriber', category: 'ai', summary: 'Live transcripts and notes for lectures, all on this machine', status: 'active', stars: 41, release: 'v0.9.2', deployments: [], health: [{ level: 'warn', message: 'No LICENSE' }] },
-      'old-experiment': { fullName: 'example/old-experiment', category: 'ai', summary: 'Trying retrieval on old notes', status: 'paused', stars: 3, deployments: [{ name: 'demo', url: 'https://old.example.com', ok: false }], health: [] },
+      'side-webapp': { fullName: 'example/side-webapp', category: 'web', summary: 'Landing page and billing for a side project', status: 'active', stars: 128, release: 'v1.4.0', deployments: [{ name: 'production', url: 'https://example.com', ok: true, status: 200 }], health: [], on: true, page: 'https://example.com/portfolio/#/p/side-webapp' },
+      'lecture-transcriber': { fullName: 'example/lecture-transcriber', category: 'ai', summary: 'Live transcripts and notes for lectures, all on this machine', status: 'active', stars: 41, release: 'v0.9.2', deployments: [], health: [{ level: 'warn', message: 'No LICENSE' }], on: true, page: 'https://example.com/portfolio/#/p/lecture-transcriber', about: 'Turns a lecture into a live transcript, section notes and a page you can copy by hand. Audio and text never leave the computer.' },
+      'old-experiment': { fullName: 'example/old-experiment', category: 'ai', summary: 'Trying retrieval on old notes', status: 'paused', stars: 3, deployments: [{ name: 'demo', url: 'https://old.example.com', ok: false, status: 404 }], health: [], on: true, page: 'https://example.com/portfolio/#/p/old-experiment' },
     };
     this.emit('projects', this.projects);
   }

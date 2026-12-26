@@ -6,17 +6,21 @@ import { $, S, html, raw, set, gb, ago, pill, toast, api, svcName, areaChart } f
 import { fold } from './pages.js';
 import { maintBind, maintSkeleton } from './library.js';
 import { pool, radar, shelf, tanks, tiles } from './pictures.js';
+import { recall, remember } from './ahead.js';
 import { rig } from './scene.js';
 
 // 1 GB = 1024³ here, so the numbers match what Windows Explorer shows
 const bytes = (b) => (b == null ? '–' : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.ceil(b / 1024))} KB`);
 
 const TABS = ['home', 'space', 'memory', 'startup', 'updates', 'network', 'backup', 'power', 'auto'];
-const C = { tab: 'home', data: {}, root: null, path: null, pick: new Set(), upd: new Set(), wait: new Set(), memDays: 0 };
+const C = { tab: 'home', data: {}, root: null, path: null, pick: new Set(), upd: new Set(), wait: new Set(), again: new Set(), opening: false, turn: 0, memDays: 0 };
 const has = (k) => t(k) !== k;
 const tx = (k, v, or = '') => (has(k) ? t(k, v) : or);
 const LEVEL = { error: 'critical', warn: 'warning', info: 'idle' };
-const get = async (p) => { const r = await api(`/api/computer/${p}`); return r.ok ? r.data : null; };
+// While a page opens, what is already known is the answer; C.again is what to ask once more behind it.
+const SLOW = ['startup', 'cleanup']; // fetched ahead, a list of today will do
+const get = async (p, early = false) => { const o = C.opening && p !== 'jobs' ? recall(p) : null; if (o) { C.again.add(p); return o; } const r = await api(`/api/computer/${p}${early && SLOW.includes(p) ? '?ahead=1' : ''}`); if (!r.ok) return null; if (p !== 'jobs') remember(p, r.data); if (r.data?.renewing) C.again.add(p); return r.data; };
+export const computerAhead = () => ['overview', 'disk?', 'apps', 'updates', 'network', 'backup', 'power', 'automation', ...SLOW].map((p) => () => (recall(p) ? null : get(p, true)));
 const base = (p) => String(p).split(/[\\/]/).filter(Boolean).pop() || p;
 const dir = (p) => String(p).slice(0, Math.max(0, String(p).length - base(p).length));
 // same limits as the health findings
@@ -30,11 +34,25 @@ export function computerBind() {
   C.tab = tabNow(); if (C.tab === 'home') maintBind();
   set($('#pcTabs'), TABS.map((x) => html`<a href="#computer/${x}" class="${x === C.tab ? 'on' : ''}" ${x === C.tab ? raw('aria-current="page"') : ''}>${t(`pc_${x}`)}</a>`));
   $('#pcTabs .on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-  set($('#pcBody'), html`<div class="faint">${t('pc_loading')}</div>`); load(); pollJobs();
+  set($('#pcBody'), html`<div class="faint">${t('pc_loading')}</div>`); open(); pollJobs();
 }
 export function computerUpdate() { const p = S.st?.computer?.pending; if (Boolean(p) !== Boolean(C.pending)) { C.pending = p; drawJobs(); } if ((S.st?.computer?.jobs || []).some((j) => j.status === 'running') && !C.poll) pollJobs(); }
 // someone who has moved on to another page leaves nothing for a late answer to fill
 async function load() { const tab = C.tab; try { await VIEW[tab](); } catch (e) { if (S.view === 'computer' && C.tab === tab) throw e; } }
+// Opens with what is known, then asks again and draws once more if something is new. A list the
+// other side is still renewing is asked for until it is done.
+async function open() {
+  const tab = C.tab; const turn = ++C.turn; const here = () => S.view === 'computer' && C.tab === tab && C.turn === turn; const draw = async () => { C.opening = true; try { await load(); } finally { C.opening = false; } };
+  const typing = () => $('#dlg').open || ($('#pcBody')?.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+  C.again.clear(); await draw(); let owed = false;
+  for (let i = 0; i < 20 && here(); i++) {
+    const list = [...C.again]; C.again.clear(); if (!list.length && !owed && i > 1) return;
+    for (const [p, r] of await Promise.all(list.map(async (q) => [q, await api(`/api/computer/${q}`).catch(() => null)]))) if (r?.ok) { if (remember(p, r.data)) owed = true; if (r.data?.renewing) C.again.add(p); }
+    if (!here()) return; const more = new Set(C.again);
+    if (owed && !typing()) { owed = false; const y = scrollY; await draw(); if (Math.abs(scrollY - y) > 2) scrollTo(0, y); C.again = more; }
+    await new Promise((ok) => setTimeout(ok, Math.min(6000, 1000 * (i + 1))));
+  }
+}
 const card = (title, body, extra = '', id = '') => html`<section class="glass card" id="${id}">${title ? html`<h2>${title}<span class="spacer"></span>${extra}</h2>` : ''}${body}</section>`;
 const body = (...x) => { if (S.view === 'computer') set($('#pcBody'), html`${x}`); };
 
@@ -113,8 +131,8 @@ async function home() {
   const slow = d.slow; const f = h?.findings || [];
   const need = f.filter((x) => x.level !== 'info'); const note = f.filter((x) => x.level === 'info');
   const hrow = (x) => row(html`<div class="name">${t(`hl_${x.code.replace(/-/g, '_')}`, x)}</div><div class="muted">${tx(`hf_${x.code.replace(/-/g, '_')}`)}</div>${x.list?.length ? html`<div class="faint small">${x.list.join(' · ')}</div>` : ''}`, x.level === 'info' ? '' : pill(LEVEL[x.level], t(`lv_${x.level}`)));
-  const tk = [m && { name: t('ram'), used: 1 - m.freeMB / m.totalMB, free: Math.round(m.freeMB / 1024), unit: t('pi_gbfree'), note: t('pi_of', { x: gb(m.totalMB) }), state: m.freeMB / m.totalMB < 0.05 ? 'bad' : m.freeMB / m.totalMB < 0.1 ? 'warn' : '', href: '#computer/memory' }, ...(d.disks || []).map((x) => ({ name: `${t('disk')} ${x.name}`, used: x.usedGB / (x.usedGB + x.freeGB || 1), free: Math.round(x.freeGB), unit: t('pi_gbfree'), note: t('pi_of', { x: `${Math.round(x.usedGB + x.freeGB)} GB` }), state: { 'var(--critical)': 'bad', 'var(--warning)': 'warn' }[fill(x)] || '', href: '#computer/space' }))].filter(Boolean);
-  set($('#pcTop'), card(t('pc_now'), html`${tanks(tk)}${d.uptimeDays != null ? html`<p class="pc-f">${t('uptime_days', { n: d.uptimeDays })}</p>` : ''}<div class="row mt">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div>`));
+  const tk = [m && { name: t('ram'), used: 1 - m.freeMB / m.totalMB, value: Math.round((m.totalMB - m.freeMB) / 1024), unit: `/ ${Math.round(m.totalMB / 1024)} GB`, state: m.freeMB / m.totalMB < 0.05 ? 'bad' : m.freeMB / m.totalMB < 0.1 ? 'warn' : '', href: '#computer/memory' }, ...(d.disks || []).map((x) => ({ name: `${t('disk')} ${x.name}`, used: x.usedGB / (x.usedGB + x.freeGB || 1), value: Math.round(x.usedGB), unit: `/ ${Math.round(x.usedGB + x.freeGB)} GB`, state: { 'var(--critical)': 'bad', 'var(--warning)': 'warn' }[fill(x)] || '', href: '#computer/space' }))].filter(Boolean);
+  set($('#pcTop'), card(t('pc_now'), html`<div class="pc-n">${tanks(tk)}<div class="pc-s">${d.uptimeDays != null ? html`<p class="pc-f">${t('uptime_days', { n: d.uptimeDays })}</p>` : ''}<div class="row">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div></div></div>`));
   body(card(t('slow_title'), html`<p class="muted small" style="margin-top:0">${t('slow_hint')}</p><div class="row"><button class="btn primary" id="slowGo">${t('slow_go')}</button>${slow ? html`<span class="faint small">${ago(slow.at)}</span>` : ''}</div>
       <div id="slowBox">${slow ? html`${slow.causes.some((c) => c.weight >= 30) ? '' : html`<div class="mt">${pill('good', t('slow_none'))}</div>`}${slow.causes.length ? html`<div class="list mt">${slow.causes.map(cause)}</div>` : ''}
         <div class="chips mt small faint num">CPU ${slow.facts.cpuPct}% · ${t('ram')} ${Math.round(100 - slow.facts.memFreeMB / slow.facts.memTotalMB * 100)}%${slow.facts.diskBusyPct != null ? ` · ${t('disk_busy')} ${slow.facts.diskBusyPct}%` : ''} · ${(slow.facts.cpuTop || []).slice(0, 3).map((c) => `${c.name} ${c.pct}%`).join(', ')}</div>` : ''}</div>`),
@@ -148,9 +166,9 @@ async function space() {
   const q = new URLSearchParams(); if (C.root) q.set('root', C.root); if (C.path) q.set('path', C.path);
   const d = await get(`disk?${q}`); if (!d) return; C.root = d.root; const s = d.scan; const max = d.biggest?.[0]?.bytes || 1; const fmax = d.folder?.children[0]?.bytes || 1;
   const kinds = (d.kinds || []).filter((k) => k.kind !== 'other').slice(0, 6); const ksum = s ? s.total : 1; const krest = s ? s.total - kinds.reduce((a, k) => a + k.bytes, 0) : 0;
-  const kindBar = s ? html`<div class="segbar" role="img" aria-label="${t('by_kind')}">${kinds.map((k, i) => html`<i style="width:${(k.bytes / ksum * 100).toFixed(2)}%;background:${KIND_ORDER[i]}" title="${t(`kd_${k.kind}`)}: ${bytes(k.bytes)}"></i>`)}<i style="width:${(krest / ksum * 100).toFixed(2)}%;background:var(--s-other)" title="${t('kd_other')}: ${bytes(krest)}"></i></div>
-        <div class="legend">${kinds.map((k, i) => html`<span><i class="sw" style="background:${KIND_ORDER[i]}"></i>${t(`kd_${k.kind}`)} <b class="num">${bytes(k.bytes)}</b></span>`)}<span><i class="sw" style="background:var(--s-other)"></i>${t('kd_other')} <b class="num">${bytes(krest)}</b></span></div>` : ''; const pic = !s ? '' : rig() || !d.biggest.length ? kindBar : map(d);
-  body(card(t('pc_space'), html`<div class="gpus">${d.drives.map((x) => { const tot = (x.usedGB || 0) + (x.freeGB || 0); return html`<button type="button" class="gpu-pick ${x.root === d.root ? 'on' : ''}" data-root="${x.root}" aria-pressed="${x.root === d.root}"><span class="row small"><b>${x.root}</b><span class="grow"></span><span class="num">${x.freeGB != null ? `${t('free')} ${Math.round(x.freeGB)} GB` : ''}</span></span><span class="meter"><i style="width:${tot ? (x.usedGB / tot * 100).toFixed(1) : 0}%;background:${fill(x)}"></i></span><span class="faint small">${x.scannedAt ? `${t('pc_scanned')} ${ago(x.scannedAt)}` : t('not_scanned')}</span></button>`; })}</div>
+  const kindBar = s ? html`<div class="kb"><div class="segbar" role="img" aria-label="${t('by_kind')}">${kinds.map((k, i) => html`<i style="width:${(k.bytes / ksum * 100).toFixed(2)}%;background:${KIND_ORDER[i]}" title="${t(`kd_${k.kind}`)}: ${bytes(k.bytes)}"></i>`)}<i style="width:${(krest / ksum * 100).toFixed(2)}%;background:var(--s-other)" title="${t('kd_other')}: ${bytes(krest)}"></i></div>
+        <div class="legend">${kinds.map((k, i) => html`<span><i class="sw" style="background:${KIND_ORDER[i]}"></i>${t(`kd_${k.kind}`)} <b class="num">${bytes(k.bytes)}</b></span>`)}<span><i class="sw" style="background:var(--s-other)"></i>${t('kd_other')} <b class="num">${bytes(krest)}</b></span></div></div>` : ''; const pic = !s ? '' : rig() || !d.biggest.length ? kindBar : map(d);
+  body(card(t('pc_space'), html`<div class="gpus dv">${d.drives.map((x) => { const tot = (x.usedGB || 0) + (x.freeGB || 0); return html`<button type="button" class="gpu-pick ${x.root === d.root ? 'on' : ''}" data-root="${x.root}" aria-pressed="${x.root === d.root}"><span class="row small"><b>${x.root}</b><span class="grow"></span><span class="num">${x.freeGB != null ? `${Math.round(x.usedGB)} / ${Math.round(tot)} GB` : ''}</span></span><span class="meter"><i style="width:${tot ? (x.usedGB / tot * 100).toFixed(1) : 0}%;background:${fill(x)}"></i></span><span class="faint small">${x.scannedAt ? `${t('pc_scanned')} ${ago(x.scannedAt)}` : t('not_scanned')}</span></button>`; })}</div>
       ${s ? html`${pic}<div class="faint small mt">${t('scan_note', { n: s.files.toLocaleString(), d: s.denied })}</div>` : html`<p class="muted">${t('scan_first')}</p>`}`, html`<button class="btn sm primary" id="scanGo">${t(s ? 'scan_again' : 'scan_now')}</button>`),
     card(t('pc_cleanup'), html`<div id="clBox" class="load"></div>`),
     s ? card(t('biggest'), html`${pic === kindBar ? '' : kindBar}${sizeGroups(d.biggest, max)}`) : '',
@@ -171,11 +189,11 @@ async function cleanupBox() {
   const d = await get('cleanup'); const el = $('#clBox'); if (!el || !d) return; const list = d.targets; const bins = d.bins.filter((b) => b.bytes > 0);
   if (!C.picked) { C.picked = true; for (const x of list) if (!x.busy && !['chrome', 'edge'].includes(x.id)) C.pick.add(x.id); }
   const sum = () => list.filter((x) => C.pick.has(x.id) && !x.busy).reduce((a, x) => a + x.bytes, 0); el.classList.remove('faint');
-  set(el, html`<p class="muted small" style="margin-top:0">${t('cleanup_hint')}</p>${list.length ? html`<div class="list">${list.map((x) => html`<label class="it"><input type="checkbox" class="cb" data-cl="${x.id}" ${C.pick.has(x.id) && !x.busy ? raw('checked') : ''} ${x.busy ? raw('disabled') : ''}><div class="grow"><div class="name">${t(`cl_${x.id}`)}</div><div class="faint small">${x.busy ? t('cl_busy', { x: '', y: x.busy }) : t(`cd_${x.id}`)}</div></div><span class="num">${bytes(x.bytes)}</span></label>`)}</div><div class="row mt"><span class="grow"></span><button class="btn danger" id="clGo"></button></div>` : html`<div>${pill('good', t('nothing_to_clean'))}</div>`}
+  set(el, html`<p class="muted small" style="margin-top:0">${t('cleanup_hint')}${d.at ? html` <span class="faint">${t(d.renewing ? 'ls_new' : 'ls_at', { x: ago(d.at) })}</span>` : ''}</p>${list.length ? html`<div class="list">${list.map((x) => html`<label class="it"><input type="checkbox" class="cb" data-cl="${x.id}" ${C.pick.has(x.id) && !x.busy ? raw('checked') : ''} ${x.busy ? raw('disabled') : ''}><div class="grow"><div class="name">${t(`cl_${x.id}`)}</div><div class="faint small">${x.busy ? t('cl_busy', { x: '', y: x.busy }) : t(`cd_${x.id}`)}</div></div><span class="num">${bytes(x.bytes)}</span></label>`)}</div><div class="row mt"><span class="grow"></span><button class="btn danger" id="clGo"></button></div>` : html`<div>${pill('good', t('nothing_to_clean'))}</div>`}
     ${bins.length ? html`<div class="list mt">${bins.map((b) => row(html`<div class="name">${t('bin_of', { x: b.drive })}</div><div class="faint small">${t('items_n', { n: b.items })}</div>`, html`<span class="num">${bytes(b.bytes)}</span><button class="btn sm danger" data-bin="${b.drive}">${t('empty_bin')}</button>`))}</div>` : ''}`);
   const go = $('#clGo'); const draw = () => { if (go) { go.textContent = t('clean_sel', { x: bytes(sum()) }); go.disabled = !sum(); } }; draw();
   el.querySelectorAll('[data-cl]').forEach((c) => { c.onchange = () => { if (c.checked) C.pick.add(c.dataset.cl); else C.pick.delete(c.dataset.cl); draw(); }; });
-  if (go) go.onclick = () => confirmRun('clean', { ids: [...C.pick] }); el.querySelectorAll('[data-bin]').forEach((b) => { b.onclick = () => confirmRun('bin', { drive: b.dataset.bin }); });
+  if (go) go.onclick = async () => { go.disabled = true; go.textContent = t('ls_look'); try { await confirmRun('clean', { ids: [...C.pick] }); } finally { draw(); } }; el.querySelectorAll('[data-bin]').forEach((b) => { b.onclick = () => confirmRun('bin', { drive: b.dataset.bin }); });
 }
 async function dupBox() {
   const d = await get(`duplicates?root=${encodeURIComponent(C.root)}`); const el = $('#dupBox'); if (!el || !d) return; el.classList.remove('faint');

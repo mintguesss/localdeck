@@ -23,7 +23,7 @@ const pick = () => { const l = usable(); return l.find((x) => x.id === saved('ld
 export async function loadAgents(fresh = false) { const r = await api(`/api/agents?lang=${getLang()}${fresh ? '&fresh=1' : ''}`); if (r.ok) { S.ag = r.data; agentsView(); aiBar(); } return S.ag; }
 
 // ---------- words ----------
-const PH = { looking: 'run', plan: 'you', answer: 'done', changing: 'run', review: 'you', nochange: 'done', taken: 'done', dropped: 'off', undone: 'off', failed: 'bad', stopped: 'off' };
+export const PH = { looking: 'run', plan: 'you', answer: 'done', changing: 'run', review: 'you', nochange: 'done', taken: 'done', dropped: 'off', undone: 'off', failed: 'bad', stopped: 'off' };
 const PH_ICON = { you: 'eye', done: 'check', off: 'stop', bad: 'alert' };
 const PLAIN = ['health', 'weekly']; // these have no title of their own
 const jobTitle = (j) => (j.title && !PLAIN.includes(j.kind) ? j.title : t(j.code));
@@ -94,9 +94,9 @@ export const lasted = (since) => { const m = (Date.now() - since) / 60000; retur
 // ---------- overview: only when something needs a look ----------
 export function aiBar() {
   const el = $('#aiBar'); const a = S.st?.ai; if (!el) return;
-  const wait = (a?.sessions || []).filter((s) => s.state === 'waiting' && !s.job); const you = (a?.jobs || []).filter((j) => PH[j.phase] === 'you' && !j.seen); const run = (a?.jobs || []).filter((j) => PH[j.phase] === 'run'); const box = (a?.outbox || []).filter((x) => x.state === 'waiting' && x.auto).length;
-  el.hidden = !(wait.length || you.length || run.length || box); if (el.hidden) return;
-  paint(el, html`<div class="aib">${wait.map((s) => html`<a class="aib-i wait" href="#ai" data-goto="${s.key}"><i></i><span><b>${s.title || placeName(s)}</b> ${t('bar_wait')}</span></a>`)}${you.slice(0, 3).map((j) => html`<a class="aib-i you" href="#ai/job/${j.id}">${icon('eye')}<b class="ellipsis">${jobTitle(j)}</b><span>${t(`ph_${j.phase}`)}</span></a>`)}${run.slice(0, 2).map((j) => html`<a class="aib-i" href="#ai/job/${j.id}"><span class="spin"></span><span class="ellipsis">${jobTitle(j)}</span></a>`)}${box ? html`<a class="aib-i" href="#ai">${icon('clock')}<span>${t('bar_box', { n: box })}</span></a>` : ''}</div>`);
+  const wait = (a?.sessions || []).filter((s) => s.state === 'waiting' && !s.job); const you = (a?.jobs || []).filter((j) => PH[j.phase] === 'you' && !j.seen); const run = (a?.jobs || []).filter((j) => PH[j.phase] === 'run'); const lists = (a?.batches || []).filter((b) => b.stage === 'yours'); const box = (a?.outbox || []).filter((x) => x.state === 'waiting' && x.auto).length;
+  el.hidden = !(wait.length || you.length || run.length || box || lists.length); if (el.hidden) return;
+  paint(el, html`<div class="aib">${wait.map((s) => html`<a class="aib-i wait" href="#ai" data-goto="${s.key}"><i></i><span><b>${s.title || placeName(s)}</b> ${t('bar_wait')}</span></a>`)}${lists.slice(0, 2).map((b) => html`<a class="aib-i you" href="#all/batch">${icon('list')}<b>${t('bq_bar_t', { n: b.n })}</b><span>${t('bq_st_yours', { n: b.you })}</span></a>`)}${you.slice(0, 3).map((j) => html`<a class="aib-i you" href="#ai/job/${j.id}">${icon('eye')}<b class="ellipsis">${jobTitle(j)}</b><span>${t(`ph_${j.phase}`)}</span></a>`)}${run.slice(0, 2).map((j) => html`<a class="aib-i" href="#ai/job/${j.id}"><span class="spin"></span><span class="ellipsis">${jobTitle(j)}</span></a>`)}${box ? html`<a class="aib-i" href="#ai">${icon('clock')}<span>${t('bar_box', { n: box })}</span></a>` : ''}</div>`);
 }
 
 // ---------- hand something over (from any page) ----------

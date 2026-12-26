@@ -6,6 +6,7 @@
 import { $, S, html, set, api, gb, pill, toast, dialog, loadSettings } from './app.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
+import { howBtn } from './guide.js';
 import { AT } from './base.js';
 
 const why = (p) => (p.code ? t(p.code === 'rejected' && p.linked ? 'peer_ended' : `peer_${p.code}`, { x: p.error }) : p.error || t('peer_wait'));
@@ -90,7 +91,7 @@ export function machinesView(s, save) {
       <div class="small muted">${how(p)}</div>
       <details class="mc-e"><summary>${t('peer_edit')}</summary><div class="chrow">${input(i, 'name', p.name, t('name'))}${input(i, 'url', p.url, 'https://other-pc.tailnet.ts.net:8800')}${p.linked ? '' : input(i, 'token', p.token, t('read_token'), 'password')}</div>
         <div class="row mt"><button class="btn sm danger" data-pdel="${i}">${t('remove')}</button><span class="grow"></span><button class="btn sm" data-psave>${t('save')}</button></div></details></div>`)}</div>
-    <form class="ma" id="linkForm"><h4>${t('link_title')}</h4><ol class="small muted"><li>${t('link_1')}</li><li>${t('link_2')}</li></ol>
+    <form class="ma" id="linkForm"><h4>${t('link_title')} ${howBtn('link')}</h4><ol class="small muted"><li>${t('link_1')}</li><li>${t('link_2')}</li></ol>
       <div class="chrow"><input id="lkUrl" placeholder="other-pc.tailnet.ts.net" aria-label="${t('link_addr')}" autocomplete="off" autocapitalize="off" spellcheck="false" required><input id="lkCode" class="code-in" placeholder="XXXX-XXXX" aria-label="${t('pair_code')}" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" required><button class="btn primary" type="submit">${t('link_do')}</button></div>
       <div class="small faint">${t('link_note')}</div></form>
     <details class="mc-e"><summary>${t('peer_only')}</summary><div class="small muted mt">${t('peers_note')}</div><form id="readForm" class="chrow"><input id="rdName" placeholder="${t('name')}" aria-label="${t('name')}" autocomplete="off" required><input id="rdUrl" placeholder="other-pc.tailnet.ts.net" aria-label="URL" autocomplete="off" required><input id="rdTok" type="password" placeholder="${t('read_token')}" aria-label="${t('read_token')}" autocomplete="off" required><button class="btn sm" type="submit">${t('add')}</button></form></details></div>`);

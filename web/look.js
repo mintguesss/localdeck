@@ -11,6 +11,8 @@ export const PRESETS = {
 // The other style: a gaming rig on a black stage, with looks of its own; every setting works in both.
 export const RIG = { style: 'rig', mode: 'dark', accent: '#a98bff', tone: '#8d80b8', colour: 40, background: 'studio', dim: 0, blur: 0, motion: true, glass: 92, frost: 0, corners: 10, font: 'system' };
 export const RIG_PRESETS = { neon: RIG, lava: { ...RIG, accent: '#ff8a5c', tone: '#a8857a', colour: 30 }, aurora: { ...RIG, accent: '#4fdcae', tone: '#7a9a92', colour: 30 }, sakura: { ...RIG, accent: '#ff8fc7', tone: '#a8809a', colour: 34 }, white: { ...RIG, mode: 'light', accent: '#8f79e0', tone: '#8d84a8', colour: 34 } };
+// What somebody sees who never chose a look. LOOK stays the base every saved look is measured from.
+export const START = { ...LOOK, ...RIG };
 export const presetsOf = (look) => (look.style === 'rig' ? RIG_PRESETS : PRESETS);
 const FONT = { system: '"Inter", "Segoe UI Variable", "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif', serif: 'Georgia, "Noto Serif TC", "Source Han Serif TC", "Songti TC", PMingLiU, serif', kai: '"Segoe UI", "DFKai-SB", "BiauKai", "Kaiti TC", "KaiTi", serif', mono: '"Cascadia Code", "SF Mono", Consolas, "Noto Sans Mono CJK TC", "Microsoft JhengHei", monospace' };
 

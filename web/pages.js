@@ -7,7 +7,7 @@ import { handOver } from './agents.js';
 import { icon } from './icons.js';
 import { alertText } from './signin.js';
 import { paint } from './projects.js';
-import { tracks } from './pictures.js';
+import { bits, gaps } from './pictures.js';
 import { sceneUpdate } from './scene.js';
 
 const listText = (l) => l.join(getLang() === 'en' ? ', ' : '、');
@@ -94,7 +94,7 @@ function usesBox() {
     const total = d.usedGB + d.freeGB; if (!total) continue; const known = st.diskBy?.[d.name]; let left = d.usedGB; const parts = [];
     for (const p of (known?.parts || []).slice(0, 3)) { const n = Math.min(p.gb, left); if (n < total * 0.01) continue; left -= n; const nice = FOLDER[p.name.toLowerCase()]; parts.push({ name: nice ? t(nice) : p.name, n }); }
     if (left > total * 0.005) parts.push({ name: parts.length ? t('dn_other') : t('used'), n: left, rest: parts.length > 0 });
-    out.push(useBar({ title: `${t('disk')} ${d.name}`, value: Math.round(d.freeGB), unit: `GB ${t('free')}`, parts, total, fmt: (n) => `${n >= 10 ? Math.round(n) : one(n)} GB`, note: d.freeGB / total < 0.1 ? html`<div class="use-n">${pill('warning', t('al_disk', { x: d.name }))}</div>` : '' }));
+    out.push(useBar({ title: `${t('disk')} ${d.name}`, value: Math.round(d.usedGB), unit: `/ ${Math.round(total)} GB`, parts, total, fmt: (n) => `${n >= 10 ? Math.round(n) : one(n)} GB`, note: d.freeGB / total < 0.1 ? html`<div class="use-n">${pill('warning', t('al_disk', { x: d.name }))}</div>` : '' }));
   }
   set(el, out);
 }
@@ -103,20 +103,22 @@ function usesBox() {
 const ORDER = { critical: 0, serious: 1, warning: 2, good: 3, idle: 4 };
 const byNeed = (a, b) => ORDER[svcState(a).kind] - ORDER[svcState(b).kind];
 const DOT = { good: '●', warning: '▲', serious: '◆', critical: '✕', idle: '○' };
+export const aboutSvc = (s) => s?.about?.[getLang() === 'en' ? 'en' : 'zh'] || '';
 export function svcTiles() {
   const el = $('#svcList'); if (!el) return;
   set(el, [...S.cfg.services].sort(byNeed).map((s) => {
     const k = svcState(s); const st = S.st.statuses?.[s.id] || {}; const uses = [st.vramMB ? `${t('vram')} ${gb(st.vramMB)}` : '', st.memMB >= 1000 ? `${t('ram')} ${gb(st.memMB)}` : ''].filter(Boolean);
-    return html`<a class="stile ${k.kind}" href="#services"><span class="dot" aria-hidden="true">${DOT[k.kind]}</span><span class="grow"><b class="ellipsis">${s.name || s.id}</b><span class="stile-s">${k.kind === 'good' ? uses[0] || k.label : k.label}</span></span></a>`;
+    return html`<a class="stile ${k.kind}" href="#services" title="${[aboutSvc(s), k.label, ...uses].filter(Boolean).join(' · ')}"><span class="dot" aria-hidden="true">${DOT[k.kind]}</span><span class="grow"><b class="ellipsis">${s.name || s.id}</b><span class="stile-s">${k.kind === 'good' || k.kind === 'idle' ? aboutSvc(s) || uses[0] || k.label : k.label}</span></span></a>`;
   }));
 }
 
 // two days of every service; read again every five minutes
 const line = { at: 0, d: new Map() };
+export const linesAhead = () => { if (Date.now() - line.at > 300000) return readLines(); };
 export function laneOf(id) { if (Date.now() - line.at > 300000) readLines(); const d = line.d.get(id); return d?.hours?.some((v) => v != null) ? d : null; }
-function readLines() { line.at = Date.now(); Promise.all(S.cfg.services.map(async (s) => { const r = await api(`/api/services/${encodeURIComponent(s.id)}/uptime`); if (r.ok) line.d.set(s.id, r.data); })).then(() => { if (S.view === 'services') { svcLine(); sceneUpdate(); } }); }
+function readLines() { line.at = Date.now(); return Promise.all(S.cfg.services.map(async (s) => { const r = await api(`/api/services/${encodeURIComponent(s.id)}/uptime`); if (r.ok) line.d.set(s.id, r.data); })).then(() => { if (S.view === 'services') { svcLine(); sceneUpdate(); } }); }
 export function svcLine() {
-  const el = $('#svcLine'); if (!el) return; const all = [...S.cfg.services].sort(byNeed); const show = () => { const l = all.filter((s) => line.d.get(s.id)?.hours?.some((v) => v != null)).map((s) => ({ ...line.d.get(s.id), id: s.id, name: s.name || s.id, off: s.optional, up: S.st.statuses?.[s.id]?.up })); el.hidden = !l.length; if (l.length) paint(el, html`<h2>${t('pi_two')}</h2>${tracks(l)}`); };
+  const el = $('#svcLine'); if (!el) return; const all = [...S.cfg.services].sort(byNeed); const show = () => { const l = all.filter((s) => line.d.get(s.id)?.hours?.some((v) => v != null)).map((s) => ({ ...line.d.get(s.id), id: s.id, name: s.name || s.id, off: s.optional, up: S.st.statuses?.[s.id]?.up })); for (const s of S.cfg.services) { const b = $(`#two-${CSS.escape(s.id)}`); const d = line.d.get(s.id); if (b) paint(b, d?.hours?.some((v) => v != null) ? bits(d, s.optional) : html``); } const cut = l.filter((x) => !x.off).map((x) => ({ x, g: gaps(x.hours) })).filter((y) => y.g.length); el.hidden = !cut.length; if (cut.length) paint(el, html`<h2>${t('sv_cut')}</h2><ul class="cut">${cut.map(({ x, g }) => html`<li><a href="#services" data-card="${x.id}">${x.name}</a><span class="muted">${g.slice(-3).map((y) => y.say).join(getLang() === 'en' ? ', ' : '、')}</span></li>`)}</ul>`); };
   show(); el.onclick = (e) => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); $(`#card-${CSS.escape(a.dataset.card)}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } };
   if (Date.now() - line.at > 300000) readLines();
 }
@@ -132,8 +134,10 @@ function svcCard(s) {
     <div class="row"><button class="btn sm" data-aisvc="${s.id}">${icon('spark')} ${t('to_ai_why')}</button>${s.log ? html`<button class="btn sm" data-log="${s.id}">${t('log')}</button>` : ''}${!s.self && (s.deploy || s.project) ? html`<button class="btn sm" data-act="deploy" data-id="${s.id}" title="${t('deploy_hint')}">${t('deploy')}</button>` : ''}<button class="btn sm" data-edit="${s.id}">${t('edit_service')}</button></div></div>`;
   return html`<article class="glass card svc ${k.kind}" id="card-${s.id}">
     <div class="svc-h"><span class="dot" aria-hidden="true">${DOT[k.kind]}</span><div class="grow"><div class="title">${s.name || s.id}</div><div class="svc-s">${k.label}</div></div></div>
+    ${aboutSvc(s) ? html`<p class="svc-a">${aboutSvc(s)}</p>` : ''}
     ${st.health && !st.health.ok ? html`<div>${pill('warning', st.health.error || `HTTP ${st.health.status}`)}</div>` : crash ? html`<div>${pill('serious', t('crashes_n', { n: crash }))}</div>` : ''}
     ${facts.length ? html`<dl class="facts">${facts.map(([x, y]) => html`<div><dt>${x}</dt><dd class="num">${y}</dd></div>`)}</dl>` : ''}
+    <div class="two" id="two-${s.id}">${laneOf(s.id) ? bits(line.d.get(s.id), s.optional) : ''}</div>
     <div class="actions">${s.url && st.up ? html`<a class="btn primary" href="${s.url}" target="_blank" rel="noopener">${t('open')} ↗</a>` : ''}
       ${s.self ? '' : st.up ? html`<button class="btn" data-act="restart" data-id="${s.id}">${t('restart')}</button><button class="btn danger" data-act="stop" data-id="${s.id}">${t('stop')}</button>` : html`<button class="btn primary" data-act="start" data-id="${s.id}">${t('start')}</button>`}</div>
     ${fold(`svc-${s.id}`, t('more'), more)}</article>`;

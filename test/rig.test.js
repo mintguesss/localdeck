@@ -11,7 +11,7 @@ import { cleanLook } from '../src/look.js';
 import { partAt } from '../web/base.js';
 import { kindOf } from '../web/compare.js';
 import { atPath } from '../src/server/via.js';
-import { RIG, RIG_PRESETS, LOOK, PRESETS, contrast, pack, palette, presetsOf, toLch, unpack } from '../web/look.js';
+import { RIG, RIG_PRESETS, LOOK, START, PRESETS, contrast, pack, palette, presetsOf, toLch, unpack } from '../web/look.js';
 
 const make = (fn) => { const m = new Model(); m.screens = []; m.spots = {}; fn(m); return m; };
 const triangles = (m) => Object.values(m.sets).flatMap((s) => { const b = s.bytes(); const f = new Float32Array(b.buffer, 0, b.length / 4); const n = new Int8Array(b.buffer, 0, b.length); const out = []; for (let v = 0; v + 2 < s.n; v += 3) out.push([0, 1, 2].map((k) => { const o = (v + k) * 24; return { p: [f[o / 4], f[o / 4 + 1], f[o / 4 + 2]], n: [n[o + 12], n[o + 13], n[o + 14]] }; })); return out; });
@@ -43,8 +43,8 @@ test('rig: text lands exactly on its screen, and a gauge knows its ends', () => 
   assert.deepEqual(apply(mul(place(1, 0, 0), turn(0, Math.PI / 2, 0)), [0, 0, 1]).map((v) => Math.round(v)), [2, 0, 0]); assert.equal(roundRect(2, 1, 0.2, 4).length, 20); const c = curve([[0, 0, 0], [1, 1, 0], [2, 0, 0]], 5); assert.deepEqual([c[0], c.at(-1)], [[0, 0, 0], [2, 0, 0]]);
 });
 
-test('rig is a second style: the first stays the default, and each keeps its own presets', () => {
-  assert.equal(LOOK.style, 'glass'); assert.equal(cleanLook({}).style, 'glass'); assert.equal(cleanLook({ style: 'rig', background: 'studio' }).style, 'rig'); assert.equal(cleanLook({ style: 'rig', background: 'studio' }).background, 'studio'); assert.equal(cleanLook({ style: 'x{}' }).style, 'glass'); assert.deepEqual(cleanLook(RIG), { ...LOOK, ...RIG }); assert.equal(presetsOf({ style: 'rig' }), RIG_PRESETS); assert.equal(presetsOf(LOOK), PRESETS); assert.equal(unpack(pack({ ...LOOK, ...RIG })).style, 'rig');
+test('rig is what a first visit shows; a look saved before that stays as it was, and each style keeps its own presets', () => {
+  assert.equal(START.style, 'rig'); assert.deepEqual(START, { ...LOOK, ...RIG_PRESETS.neon }); assert.equal(LOOK.style, 'glass', 'the base of looks that were saved before there were two'); assert.equal(cleanLook({}).style, 'glass'); assert.equal(cleanLook({ style: 'rig', background: 'studio' }).style, 'rig'); assert.equal(cleanLook({ style: 'rig', background: 'studio' }).background, 'studio'); assert.equal(cleanLook({ style: 'x{}' }).style, 'glass'); assert.deepEqual(cleanLook(RIG), { ...LOOK, ...RIG }); assert.equal(presetsOf({ style: 'rig' }), RIG_PRESETS); assert.equal(presetsOf(LOOK), PRESETS); assert.equal(unpack(pack({ ...LOOK, ...RIG })).style, 'rig');
   for (const [k, p] of Object.entries(RIG_PRESETS)) { const c = palette(p); for (const x of [c.text, c.text2]) { assert.ok(contrast(x, c.page) >= 6, `${k}: words on the page`); assert.ok(contrast(x, c.surface) >= 6, `${k}: words on paper`); } assert.ok(contrast(c.light ? c.strong : c.series, c.page) >= 3, `${k}: the fill stands out`); }
 });
 

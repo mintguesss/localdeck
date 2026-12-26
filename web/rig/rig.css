@@ -1,5 +1,8 @@
 /* The rig style: a gaming computer on a black stage. The light in the models is the data. */
 :root[data-style="rig"] {
+  /* what look.js works out for a first visit, so the opening screen has it too */
+  --bg: #282534; --surface: #1a1821; --page: #0b0a10; --text: #f5f4f9; --text-2: #d8d6e2; --text-3: #bbb8ca; --accent: #d6ccff; --accent-strong: #7f5dd0; --s7: #a587fa; --glass-tint: #1a1821; --blur: none; --r: 10px;
+  --wallpaper: radial-gradient(46rem 26rem at 10% 20rem, rgba(249,107,173,.09), transparent 70%), radial-gradient(46rem 26rem at 90% 18rem, rgba(16,223,229,.07), transparent 70%), #0b0a10;
   --num: "Bahnschrift", "DIN Alternate", "Barlow", "Roboto Condensed", "Segoe UI Variable", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
   --glass-sheen: none; --cl-line: rgba(var(--ink), .34);
 }
@@ -151,5 +154,5 @@ a.cl-tag:hover h3, .cl-tag.hot h3 { text-decoration: underline; text-decoration-
 
 /* a part one goes up to, on the other pages */
 .cl-panel .pn-w { font-size: 1.75rem; } .pn-w.good { color: var(--good-t, var(--good)); } .pn-w.warning, .pn-w.serious { color: var(--warning); } .pn-w.critical { color: var(--critical); } .pn-t3 { margin: .7rem 0 .5rem; font-size: 1rem; font-weight: 600; color: var(--text-2); } .pn-p { margin: 0; font-size: 1.0625rem; line-height: 1.7; } .pn-q { margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem; } .pn-q li { padding: .55rem .8rem; border-left: 2px solid var(--cl-fill, var(--accent)); background: rgba(var(--ink), .05); }
-.pn-two { pointer-events: none; } .pn-two .tr-r { grid-template-columns: 1fr auto; } .pn-two .tr-r > b { display: none; } .pn-two .tr-x .tr-b span:nth-child(even):not(.now) { display: none; }
+
 .cl-stage.near:not(.flat) .cl-caps { opacity: 0; visibility: hidden; } .cl-caps { transition: opacity .25s; } .cl-caps a.cl-cap { pointer-events: auto; color: inherit; text-decoration: none; }

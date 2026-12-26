@@ -30,33 +30,33 @@ export function targets({ env = process.env, home, platform = process.platform }
 }
 
 export async function sizeOf(p, { limit = 400000 } = {}) {
-  let bytes = 0; let files = 0; let newest = 0; const stack = [p];
-  while (stack.length && files < limit) {
-    const cur = stack.pop(); let st; try { st = await fsp.lstat(cur); } catch { continue; }
-    if (st.mtimeMs > newest) newest = st.mtimeMs;
-    if (st.isDirectory()) { let l; try { l = await fsp.readdir(cur); } catch { continue; } for (const n of l) stack.push(path.join(cur, n)); } else { bytes += st.size; files++; }
-  }
+  let bytes = 0; let files = 0; let newest = 0; const dirs = [];
+  const look = async (q) => { let st; try { st = await fsp.lstat(q); } catch { return; } if (st.mtimeMs > newest) newest = st.mtimeMs; if (st.isDirectory()) dirs.push(q); else { bytes += st.size; files++; } };
+  await look(p);
+  while (dirs.length && files < limit) await some(dirs.splice(-4), 4, async (d) => { let l; try { l = await fsp.readdir(d); } catch { return; } await some(l, 24, (n) => look(path.join(d, n))); });
   return { bytes, files, newest };
 }
+// a few at a time: one by one, ten thousand files take most of a minute
+async function some(list, n, fn) { let i = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) await fn(list[i++]); })); }
 
 const base = (n) => String(n || '').toLowerCase().replace(/\.exe$/, '');
 
 // What could go for each target right now.
 export async function survey(list, { processes = [], now = Date.now(), protect = [] } = {}) {
-  const out = [];
+  const out = []; const exes = processes.filter((p) => p.exe).map((p) => p.exe); const cmds = processes.map((p) => p.cmd || '').join('\n').toLowerCase();
   for (const t of list) {
     const busy = (t.app || []).find((a) => processes.some((p) => base(p.name) === a));
     const items = []; let kept = 0;
     for (const dir of t.dirs) {
       let names; try { names = await fsp.readdir(dir); } catch { continue; }
-      for (const n of names) {
+      await some(names, 6, async (n) => {
         const full = path.join(dir, n); const s = await sizeOf(full);
         const tooNew = t.minAgeDays && now - s.newest < t.minAgeDays * DAY;
-        const inUse = processes.some((p) => (p.exe && within(p.exe, full)) || (p.cmd && p.cmd.toLowerCase().includes(full.toLowerCase())));
+        const inUse = exes.some((e) => within(e, full)) || cmds.includes(full.toLowerCase());
         const ours = protect.some((x) => x && (within(x, full) || within(full, x)));
-        if (tooNew || inUse || ours) { kept++; continue; }
+        if (tooNew || inUse || ours) { kept++; return; }
         items.push({ path: full, bytes: s.bytes, files: s.files, newest: Math.round(s.newest) });
-      }
+      });
     }
     items.sort((a, b) => b.bytes - a.bytes);
     out.push({ id: t.id, dirs: t.dirs, busy: busy || null, minAgeDays: t.minAgeDays || 0, bytes: items.reduce((a, i) => a + i.bytes, 0), count: items.length, kept, items });

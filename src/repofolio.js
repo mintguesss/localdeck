@@ -31,20 +31,30 @@ export async function loadInventory(src) {
 
 // A repofolio site publishes projects.json (public repos only) every time it is
 // rebuilt, so it is usually fresher than a scan done by hand on this machine.
+// Its links end up on a page, so only plain web addresses are taken.
 export async function loadSite(url) {
   if (!url) return null;
-  const j = await (await fetch(new URL('projects.json', url.endsWith('/') || url.endsWith('.json') ? url : `${url}/`), { signal: AbortSignal.timeout(10000) })).json();
-  return { generatedAt: j.generatedAt, repos: (j.projects || []).filter((r) => r.repo).map((r) => ({ fullName: r.repo, name: r.name, status: r.status, stars: r.stars, archived: r.status === 'archived', category: r.category || null, summary: r.summary || '' })) };
+  const file = new URL('projects.json', /\/$|\.json$/.test(url) ? url : `${url}/`); const r = await fetch(file, { signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error(`${file.host} answered ${r.status}`);
+  return siteRows(await r.json(), new URL('.', file).href);
+}
+const web = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+export function siteRows(j, root) {
+  return { url: web(root), generatedAt: j.generatedAt, repos: (j.projects || []).filter((r) => r.repo).map((r) => {
+    let sites = Array.isArray(r.deployments) ? r.deployments.filter((d) => web(d.url)).map((d) => ({ name: d.name || '', url: d.url, ok: typeof d.ok === 'boolean' ? d.ok : null, status: Number(d.status) || null })) : null;
+    if (!sites?.length) { const live = (r.links || []).filter((l) => l.label === 'live' && web(l.url)); if (live.length) sites = live.map((l) => ({ name: 'live', url: l.url, ok: null, status: null })); }
+    return { fullName: r.repo, name: r.name, status: r.status, stars: r.stars, archived: r.status === 'archived', category: r.category || null, summary: r.summary || '', about: String(r.brief?.about || '').slice(0, 600), on: true, page: web(root) && r.id ? `${root}#/p/${encodeURIComponent(r.id)}` : web(root), ...(sites ? { deployments: sites } : {}), ...(typeof r.release === 'string' ? { release: r.release } : {}) };
+  }) };
 }
 // The newer one wins for what both know. Findings and uptime from an old scan
-// are dropped after a week: they are more likely wrong than useful.
+// are dropped after a week: they are more likely wrong than useful. Whether a
+// repo is on the portfolio, and what it says there, only the site knows.
 export function mergeSite(inv, site, { now = Date.now(), maxAgeMs = 7 * 86400000 } = {}) {
   const old = inv && now - Date.parse(inv.generatedAt) > maxAgeMs;
   const base = inv ? { ...inv, repos: inv.repos.map((r) => (old ? { ...r, deployments: [], health: [], release: null } : r)) } : null;
-  if (!site || (inv && Date.parse(inv.generatedAt) >= Date.parse(site.generatedAt))) return base;
-  const m = new Map((base?.repos || []).map((r) => [String(r.fullName).toLowerCase(), r]));
-  for (const r of site.repos) { const k = r.fullName.toLowerCase(); m.set(k, { deployments: [], health: [], release: null, ...m.get(k), ...r }); }
-  return { source: 'projects.json', generatedAt: site.generatedAt, repos: [...m.values()] };
+  if (!site) return base;
+  const scanned = Boolean(inv) && Date.parse(inv.generatedAt) >= Date.parse(site.generatedAt); const m = new Map((base?.repos || []).map((r) => [String(r.fullName).toLowerCase(), r]));
+  for (const r of site.repos) { const k = r.fullName.toLowerCase(); const b = m.get(k); m.set(k, { deployments: [], health: [], release: null, ...(scanned ? { ...r, ...b } : { ...b, ...r }) }); }
+  return { source: scanned ? base.source : 'projects.json', generatedAt: scanned ? base.generatedAt : site.generatedAt, site: site.url || '', siteAt: site.generatedAt, repos: [...m.values()] };
 }
 
 function slim(r) {
