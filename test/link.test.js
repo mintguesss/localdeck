@@ -40,7 +40,7 @@ test('linking: one code sets up both, and each can switch to the other', async (
     const r = await a.hub.links.link({ url: b.url, code, mine: a.url, actor: 'ui' }); assert.deepEqual(r, { ok: true, name: 'laptop', back: true });
     // each keeps its own way in and only a hash of what the other one uses
     const [pa] = a.config.peers; const [pb] = b.config.peers; assert.equal(pb.name, 'desk'); assert.equal(pb.url, a.url); assert.equal(pa.linkKey, hashKey(pb.token)); assert.equal(pb.linkKey, hashKey(pa.token)); assert.notEqual(pa.token, pb.token);
-    assert.ok(!JSON.stringify([a.config.peers, b.config.peers]).includes('LOGIN')); assert.equal(b.hub.peers.desk.ok, true); assert.ok(a.log.some((e) => e.action === 'link')); assert.ok(b.log.some((e) => e.action === 'link' && e.what === 'desk'));
+    assert.ok(!JSON.stringify([a.config.peers, b.config.peers]).includes('LOGIN')); for (let i = 0; i < 100 && !b.hub.peers.desk; i++) await new Promise((x) => setTimeout(x, 50)); assert.equal(b.hub.peers.desk?.ok, true, 'the other side looks on its own, a moment later'); assert.ok(a.log.some((e) => e.action === 'link')); assert.ok(b.log.some((e) => e.action === 'link' && e.what === 'desk'));
     // the key opens the status and a ticket, and nothing else
     const K = { authorization: `Bearer ${pa.token}` }; assert.equal((await b.call('GET', '/api/widget', null, K)).s, 200); for (const p of ['/api/state', '/api/config', '/api/settings', '/api/peers']) assert.equal((await b.call('GET', p, null, K)).s, 401, p);
     // a ticket signs in once

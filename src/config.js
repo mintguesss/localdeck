@@ -58,13 +58,13 @@ export const DEFAULTS = {
     openai: { model: '', baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' },
     google: { model: 'gemini-4-carbon' }, xai: { model: 'grok-4.7' }, // keys: GEMINI_API_KEY, XAI_API_KEY
     toolModel: '',                // with provider "tool:claude": opus, sonnet, haiku, or empty for its own default
-    ollama: { model: 'qwen3-vl:4b', baseUrl: 'http://127.0.0.1:11434', vramMB: 4000 },
+    ollama: { model: '', baseUrl: 'http://127.0.0.1:11434', vramMB: 0 }, // no model: the best one that is on this computer
     maxSteps: 6,
   },
   mcp: { allowActions: false },
   // work handed to AI tools (Claude Code, Codex, Grok, Antigravity, Gemini CLI); schedules: [{ id, kind, ai, at, days, … }]
   agents: { enabled: true, minutes: 15, turns: 40, perDay: 20, parallel: 2, workDir: '', schedules: [] },
-  share: { enabled: true, dir: '', maxGB: 50 }, // files from linked computers; dir: where they go (Downloads/LocalDeck)
+  share: { enabled: true, dir: '', maxGB: 50 }, // files from other computers; dir: where they go ('' the desktop, 'downloads', or a folder)
   peers: [],                      // other LocalDeck instances: [{ name, url, token | tokenEnv, mac, linkKey }]; linkKey: see src/link.js
   proxy: {
     ollama: { enabled: false, port: 11435, upstream: 'http://127.0.0.1:11434', host: '127.0.0.1', waitSec: 120, borrow: false, lend: false }, // borrow, lend: use the models of a linked computer, let it use these

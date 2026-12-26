@@ -197,7 +197,7 @@
       "apiKeyEnv": "OPENAI_API_KEY"
     },
     "ollama": {
-      "model": "qwen3-vl:4b",
+      "model": "",
       "baseUrl": "http://127.0.0.1:11434",
       "vramMB": 4000
     }

@@ -10,7 +10,11 @@ import { Fleet, PeerLog, brief, index, repoKey } from '../src/fleet.js';
 import { Updater, supervised } from '../src/update.js';
 import { parseGitStatus } from '../src/collectors/projects.js';
 import { DemoHub, demoConfig } from '../src/demo.js';
-import { asksSomething, needsOf, sameProjects, search } from '../web/compare.js';
+import { older, asksSomething, needsOf, sameProjects, search } from '../web/compare.js';
+
+test('which version is the older one', () => {
+  assert.equal(older('0.9.2', '0.10.0'), true); assert.equal(older('0.17.0', '0.16.4'), false); assert.equal(older('0.17.0', '0.17.0'), false); assert.equal(older('', '0.1.0'), true); assert.equal(older('1.0', '1.0.1'), true);
+});
 
 test('the same repository, however its address is written', () => {
   for (const u of ['https://github.com/Me/App.git', 'git@github.com:me/app.git', 'ssh://git@github.com/me/app', 'https://github.com/me/app/', 'https://token@github.com/me/app.git', 'ssh://git@github.com:22/me/app.git']) assert.equal(repoKey(u), 'github.com/me/app', u);

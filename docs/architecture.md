@@ -28,7 +28,7 @@ src/fleet.js             all linked computers as one: brief, index, outage log
 src/update.js            LocalDeck updating itself from git
 src/carry.js             uncommitted work taken to the same project elsewhere, and back out
 src/crew.js              the idle computer, modes and rules elsewhere, borrowed models
-src/share.js             files between linked computers: pieces, going on after a break, the folder they arrive in
+src/share.js             files between linked computers: pieces, going on after a break, where they arrive (the desktop, unless changed)
 src/batch.js             a list of work spread over the computers: who gets what, handing on, one report
 src/about.js             one sentence on what a service is for: own words, known programs, or its project
 src/agents/handoff.js    a conversation written down for another computer
@@ -59,9 +59,11 @@ src/server/pair.js       one-time codes and QR links that sign in another device
 src/server/http.js       JSON API, SSE, auth, static UI; routes-agents.js for AI jobs; routes-extra.js adds services CRUD, discovery,
                          AI calls/keys/projects, settings, peers, digest, export
 src/ai/assistant.js      chat with read-only tools + action proposals
+src/ai/local.js          picks an installed Ollama model, and says why one cannot answer
 src/mcp/server.js        stdio MCP server that proxies the HTTP API
 web/                     no-build UI (ES modules, one stylesheet)
 web/ask.js               the assistant's panel, on every page
+web/guide.js             the guide: topics.js (what there is and what each step points at), movies.js (the films, drawn in SVG), tour.js (dims the page and lights one element after the other)
 ```
 
 ## One tick (every `tickSeconds`, default 8)

@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { FILM_IDS, film } from '../web/movies.js';
+import { STRINGS } from '../web/i18n.js';
+import { GROUPS, TOPICS } from '../web/topics.js';
 import { aboutOf, aboutProject, firstLine, short } from '../src/about.js';
 
 const web = (f) => fs.readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
@@ -13,8 +16,19 @@ test('what a service is for: own words first, then known programs, then the proj
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-about-')); try { fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ description: 'A small tool. It does things.' })); fs.writeFileSync(path.join(d, 'README.zh-TW.md'), '# 工具\n\n一個很小很好用的工具，什麼都能做。\n'); assert.deepEqual(aboutProject(d), { zh: '一個很小很好用的工具，什麼都能做', en: 'A small tool' }); fs.writeFileSync(path.join(d, 'package.json'), '{ broken'); assert.equal(aboutProject(d).en, 'A small tool', 'kept for a while'); assert.equal(aboutProject(d, Date.now() + 3600000).en, '一個很小很好用的工具，什麼都能做'); } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
-test('the guide: every topic has its words in both languages, and points at something that exists', () => {
-  const src = web('guide.js'); const words = web('i18n.js'); const list = [...src.matchAll(/\{ id: '(\w+)',.*?steps: (\d+)(?:, go: \['([^']*)', '([^']*)'\])?(?:, more: (\d+))?/g)]; assert.ok(list.length >= 9); const twice = (k) => assert.equal((words.match(new RegExp(`^  ${k}: `, 'gm')) || []).length, 2, k); const all = fs.readdirSync(new URL('../web/', import.meta.url)).filter((f) => f.endsWith('.js') && f !== 'guide.js').map(web).join('\n');
-  for (const [, id, steps, , sel, more] of list) { for (const k of [`gd_${id}`, `gd_${id}_w`, ...Array.from({ length: +steps }, (_, i) => `gd_${id}_${i + 1}`), ...Array.from({ length: +(more || 0) }, (_, i) => `gd_${id}_x${i + 1}`)]) twice(k); assert.ok(!new RegExp(`^  gd_${id}_${+steps + 1}: `, 'm').test(words), `${id}: a step that never shows`); if (sel?.startsWith('#')) assert.ok(all.includes(`id="${sel.slice(1)}"`) || web('index.html').includes(`id="${sel.slice(1)}"`), sel); }
-  for (const [, id] of all.matchAll(/howBtn\('(\w+)'\)/g)) assert.ok(list.some((x) => x[1] === id), id); for (const [, k] of words.matchAll(/^  (gd_\w+|bq_\w+|sv_\w+|tw_\w+): /gm)) twice(k);
+test('the guide: every topic has its words in both languages, a film, and points at something that exists', () => {
+  const words = web('i18n.js'); const twice = (k) => assert.equal((words.match(new RegExp(`^  ${k}: `, 'gm')) || []).length, 2, k); const all = ['index.html', ...fs.readdirSync(new URL('../web/', import.meta.url)).filter((f) => f.endsWith('.js') && !['guide.js', 'tour.js', 'topics.js', 'movies.js'].includes(f)), ...fs.readdirSync(new URL('../web/rig/', import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => `rig/${f}`)].map(web).join('\n');
+  assert.equal(TOPICS.length, 12); assert.deepEqual([...FILM_IDS].sort(), TOPICS.map((x) => x.id).sort()); for (const g of GROUPS) twice(`gd_g_${g}`); assert.ok(TOPICS.every((x) => GROUPS[x.g]));
+  for (const x of TOPICS) {
+    for (const k of [`gd_${x.id}`, `gd_${x.id}_w`, ...x.tour.map((_, i) => `gd_${x.id}_${i + 1}`), ...Array.from({ length: x.more || 0 }, (_, i) => `gd_${x.id}_x${i + 1}`)]) twice(k); for (const k of [`gd_${x.id}_${x.tour.length + 1}`, `gd_${x.id}_x${(x.more || 0) + 1}`]) assert.ok(!new RegExp(`^  ${k}: `, 'm').test(words), `${k} never shows`);
+    for (const l of Object.keys(STRINGS)) x.tour.forEach((_, i) => assert.match(STRINGS[l][`gd_${x.id}_${i + 1}`], /^[^|]{2,60}\|[^|]{4,}$/, `${l} ${x.id} ${i + 1}: a title and a text`));
+    // every id, class and data name a step looks for is written somewhere in the page
+    for (const [, sel = ''] of x.tour) for (const [, a, b, c] of sel.matchAll(/#([\w-]+)|\.([\w-]+)|\[(data-[\w-]+)/g)) assert.ok(a ? all.includes(`id="${a}"`) || all.includes(`.id = '${a}'`) : all.includes(b || c), `${x.id}: ${a || b || c}`);
+  }
+  for (const [, id] of all.matchAll(/howBtn\('(\w+)'\)/g)) assert.ok(TOPICS.some((x) => x.id === id), id); for (const [, k] of words.matchAll(/^  (gd_\w+|bq_\w+|sv_\w+|tw_\w+): /gm)) twice(k);
+});
+
+test('the films: whole drawings, each with names of its own', () => {
+  for (const id of FILM_IDS) { const s = film(id); for (const tag of ['g', 'svg', 'rect', 'circle', 'path', 'clipPath', 'linearGradient']) assert.equal((s.match(new RegExp(`<${tag}[ >]`, 'g')) || []).length, (s.match(new RegExp(`</${tag}>|<${tag}\\b[^>]*/>`, 'g')) || []).length, `${id} ${tag}`); assert.ok(!/NaN|undefined|Infinity/.test(s), id); for (const [, v] of s.matchAll(/keyTimes="([^"]+)"/g)) { const l = v.split(';').map(Number); assert.ok(l[0] === 0 && l.at(-1) === 1 && l.every((x, i) => !i || x >= l[i - 1]), `${id}: ${v}`); } }
+  const ids = (s) => [...s.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]); assert.ok(!ids(film('look')).some((x) => ids(film('look')).includes(x)));
 });

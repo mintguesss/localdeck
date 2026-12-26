@@ -253,7 +253,7 @@ const SKELETON = {
   settings: () => {
     const f = (id, title, box, extra = '') => fold(`set-${id}`, title, html`<div id="${box}"></div>`, { note: extra });
     return html`<div class="stack">
-    <section class="glass card slim gd-set"><span class="grow"><b>${t('gd_t')}</b> <span class="muted">${t('gd_set')}</span></span><button type="button" class="btn primary" data-guide="start">${t('gd_open')}</button></section>
+    <section class="glass card slim gd-set"><span class="grow"><b>${t('gd_t')}</b> <span class="muted">${t('gd_set')}</span></span><button type="button" class="btn primary" data-guide="all">${t('gd_open')}</button></section>
     <div class="grid g-2"><section class="glass card"><h2>${t('appearance')}</h2><div id="setLook"></div></section><section class="glass card" id="pairing"><h2>${t('pair_title')}<span class="spacer"></span><button type="button" class="btn sm" id="outBtn">${t('logout')}</button></h2><div id="setPair"></div></section></div>
     <section class="glass card"><h2>${t('set_g_data')}</h2>${f('src', t('project_sources'), 'setSources', t('set_n_src'))}${f('mdir', t('model_dirs'), 'setModelDirs', t('set_n_mdir'))}${f('refresh', t('refresh_rates'), 'setRefresh', t('set_n_refresh'))}</section>
     <section class="glass card"><h2>${t('set_g_talk')}</h2>${f('notify', t('notifications'), 'setNotify', t('set_n_notify'))}${f('digest', t('digest'), 'setDigest', t('set_n_digest'))}${f('ai', t('assistant'), 'setAi', t('set_n_ai'))}</section>
@@ -824,7 +824,7 @@ function settingsView() {
     <label class="fld"><span>${t('set_tool_model')}</span><select name="tmodel">${opt('', s.ai.toolModel, t('model_default'))}${['opus', 'sonnet', 'haiku'].map((v) => opt(v, s.ai.toolModel, v[0].toUpperCase() + v.slice(1)))}</select></label>
     <label class="fld"><span>Claude ${t('model')}</span><select name="amodel">${['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'].map((v) => opt(v, s.ai.anthropic.model))}</select></label>
     <label class="fld"><span>Claude effort</span><select name="effort">${['low', 'medium', 'high', 'xhigh', 'max'].map((v) => opt(v, s.ai.anthropic.effort))}</select></label>
-    <label class="fld"><span>Ollama ${t('model')}</span><input name="omodel" value="${s.ai.ollama.model || ''}"></label>
+    <label class="fld"><span>Ollama ${t('model')}</span><input name="omodel" value="${s.ai.ollama.model || ''}" placeholder="${t('set_ollama_auto')}"></label>
     <label class="fld"><span>${t('set_gemini_model')}</span><input name="gmodel" value="${s.ai.google?.model || ''}"></label>
     <label class="fld"><span>${t('set_grok_model')}</span><input name="kmodel" value="${s.ai.xai?.model || ''}"></label>
     <label class="fld"><span>OpenAI-compatible ${t('model')}</span><input name="xmodel" value="${s.ai.openai.model || ''}" placeholder="gpt-6-luna"></label>

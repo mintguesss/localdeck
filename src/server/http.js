@@ -19,6 +19,7 @@ import { peerOf } from '../link.js';
 import { Via, atPath } from './via.js';
 import { allRoutes } from './routes-all.js';
 import { shareRoutes } from './routes-share.js';
+import { localAnswerer } from '../ai/assistant.js';
 import { Picture } from '../look.js';
 export { isDirectLocal };
 
@@ -104,7 +105,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   hub.on('state', (s) => push('state', s));
   hub.on('projects', (p) => push('projects', p));
   let aiSoon = null; hub.on('ai', () => { aiSoon ||= setTimeout(() => { aiSoon = null; push('ai', hub.aiBrief()); }, 250); }); // many small steps, one message
-  let shareSoon = null; hub.on('share', (x) => { if (x.got) return push('share', x); shareSoon ||= setTimeout(() => { shareSoon = null; push('share', {}); }, 500); });
+  hub.on('share', (x) => push('share', x));
   setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
   setInterval(() => { if (clients.size && hub.pulse) push('pulse', hub.pulse()); }, 1500).unref();
 
@@ -273,11 +274,11 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       }
       if (await extraRoutes({ req, res, p, url, hub, config, send, body, actor, rebuildAssistant })) return;
       if (p === '/api/assistant' && req.method === 'POST') {
-        if (!hub.assistant) return send(res, 503, { error: 'assistant not configured' });
+        if (!hub.assistant) return send(res, 503, { error: 'assistant not configured', code: 'none' });
         const b = await body(req, 512 * 1024);
         return send(res, 200, await hub.assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : [], { where: b.where }));
       }
-      if (p === '/api/assistant/info') return send(res, 200, hub.assistant ? hub.assistant.info() : { available: false });
+      if (p === '/api/assistant/info') return send(res, 200, { ...(hub.assistant ? await (hub.assistant.ready || hub.assistant.info).call(hub.assistant) : { available: false }), local: config.demo ? '' : await localAnswerer(config, hub) });
       if (p === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
         res.write(`event: state\ndata: ${JSON.stringify(hub.state)}\n\n`);

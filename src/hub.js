@@ -54,7 +54,7 @@ import { Fleet, PeerLog } from './fleet.js';
 import { Updater } from './update.js';
 import { Crew } from './crew.js';
 import { Batches, ownJobs } from './batch.js';
-import { Moves, Share } from './share.js';
+import { Share } from './share.js';
 import { Carried } from './carry.js';
 import { AiSetup } from './ai/setup.js';
 import { Handoffs } from './agents/handoff.js';
@@ -118,10 +118,9 @@ export class Hub extends EventEmitter {
     this.peerLog = new PeerLog({ load: () => this.loadJson('peer-log.json', null), save: (d) => this.saveJson('peer-log.json', d), look: (u) => (config.demo ? {} : readOnline(this.tsExe, new URL(u).hostname)) });
     this.carried = new Carried({ dir: config.stateDir || '.', load: () => this.loadJson('carried.json', []), save: (l) => this.saveJson('carried.json', l) }); this.aiSetup = new AiSetup();
     this.handoffs = new Handoffs({ target: (q) => this.aiTarget(q), find: (id) => this.toolbox.find(id), quota: this.aiQuota, hide: () => this.keys?.lent?.() || [], dir: this.workDir, audit: (e) => this.audit({ actor: 'ai', ...e }) });
-    this.share = new Share({ config, load: () => this.loadJson('share.json', null), save: (d) => this.saveJson('share.json', d), trash: (l) => this.computer.sys.trash(l), onCome: (f) => { this.audit({ actor: f.from || 'ui', action: 'share-got', what: f.name, ok: true }); this.emit('share', { got: f }); }, logger: this.logger });
+    this.share = new Share({ config, stateDir: config.stateDir, load: () => this.loadJson('share.json', null), save: (d) => this.saveJson('share.json', d), onCome: (f) => { this.audit({ actor: f.from || 'ui', action: 'share-got', what: f.name, ok: true }); this.emit('share', { got: f }); }, logger: this.logger });
     const mine = ownJobs(this); const far = async (c, p, o) => { const to = this.crew.peer(c); return to ? this.via.call(to, p, o) : { status: 404, code: 'gone', error: `${c} is not linked` }; };
     this.batches = new Batches({ rows: () => this.fleet.all(), call: (c, p, o) => (c === this.links.name() ? mine(p, o) : far(c, p, o)), load: () => this.loadJson('batches.json', []), save: (l) => this.saveJson('batches.json', l), parallel: () => limitsOf(this.config.agents).parallel, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: () => this.emit('ai', null), tell: (x) => this.tellBatch(x) });
-    this.moves = new Moves({ share: this.share, via: this.via, me: () => this.links.name(), audit: (e) => this.audit({ actor: 'ui', ...e }), onChange: (m) => this.emit('share', { move: m.id }) });
     this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
@@ -815,7 +814,7 @@ export class Hub extends EventEmitter {
   async traceModels(m) {
     try {
       const by = new Map(m.items.map((x) => [x.id, x])); const a = this.config.ai || {};
-      m.groups = await traceUse(groupModels(m.items, m.sources?.roots), { projects: this.projects, calls: this.calls.calls, assistant: a.provider === 'anthropic' || a.provider === 'openai' ? null : a.ollama?.model, skip: [path.resolve(import.meta.dirname, '..')], pathOf: (g) => by.get(g.ids[0])?.path });
+      m.groups = await traceUse(groupModels(m.items, m.sources?.roots), { projects: this.projects, calls: this.calls.calls, assistant: a.provider === 'anthropic' || a.provider === 'openai' ? null : a.ollama?.model || (this.assistant?.info?.().provider === 'ollama' ? this.assistant.info().model : ''), skip: [path.resolve(import.meta.dirname, '..')], pathOf: (g) => by.get(g.ids[0])?.path });
     } catch (e) { this.logger.warn(`model use: ${e.message}`); m.groups = groupModels(m.items, m.sources?.roots).map((g) => ({ ...g, uses: [] })); }
     return m;
   }

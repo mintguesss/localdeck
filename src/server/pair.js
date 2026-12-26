@@ -3,6 +3,7 @@
 // for the QR code. Either one signs in exactly one device, within three
 // minutes. Only one pairing exists at a time, and too many wrong codes end it.
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import os from 'node:os';
 
 const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; // nothing that looks like something else
@@ -58,4 +59,12 @@ export function isDirectLocal(req) {
 export function isHere(req, own = os.networkInterfaces) {
   if (isDirectLocal(req)) return true; const a = String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''); if (a !== '127.0.0.1' && a !== '::1') return false; const from = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   return Boolean(from) && Object.values(own()).flat().some((x) => x && x.address === from);
+}
+// The name of the computer the page is open on: this one, a linked one, or ''
+// for anything else, such as a phone.
+const found = new Map(); // host of a linked computer -> its addresses, for ten minutes
+export async function whereOpen(req, { name, peers = [], own, lookup = (h) => dns.lookup(h, { all: true }), now = Date.now() }) {
+  if (isHere(req, own)) return name; const a = String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''); const from = ['127.0.0.1', '::1'].includes(a) ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : a; if (!from) return '';
+  for (const p of peers) { if (!p.linkKey) continue; let host; try { host = new URL(p.url).hostname.replace(/^\[|\]$/g, ''); } catch { continue; } let e = found.get(host); if (!e || now - e.at > 600000) { e = { at: now, l: await lookup(host).then((l) => l.map((x) => x.address), () => []) }; found.set(host, e); } if (host === from || e.l.includes(from)) return p.name; }
+  return '';
 }

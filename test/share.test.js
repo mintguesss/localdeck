@@ -1,5 +1,5 @@
-// Files between computers: names, pieces, breaks, room, and the way through a
-// third one. Real folders, real servers, nothing outside a temporary folder.
+// Files between computers: where they land, names, pieces, breaks, room, and the
+// way through another one. Real folders, real servers, nothing outside a temporary folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -11,10 +11,14 @@ import { DEFAULTS, merge } from '../src/config.js';
 import { Links } from '../src/link.js';
 import { Fleet } from '../src/fleet.js';
 import { Via } from '../src/server/via.js';
-import { Moves, PIECE, SPARE, Share, cleanName, freeName } from '../src/share.js';
+import { isHere, whereOpen } from '../src/server/pair.js';
+import { opener } from '../src/workbench.js';
+import { PIECE, SPARE, Share, cleanName, freeName, runs, usualPlaces } from '../src/share.js';
 
-const quiet = { warn() {}, error() {}, log() {} }; const tmp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), `ld-share-${n}-`)); const clean = (...l) => l.forEach((d) => fs.rmSync(d, { recursive: true, force: true })); const until = async (f, ms = 15000) => { const end = Date.now() + ms; while (!f()) { if (Date.now() > end) throw new Error('waited too long'); await new Promise((ok) => setTimeout(ok, 15)); } };
-const mk = (dir, o = {}) => { let kept = null; const s = new Share({ config: { share: { dir, ...o.share } }, load: () => kept, save: (d) => { kept = JSON.parse(JSON.stringify(d)); }, room: () => 500 * SPARE, trash: async (l) => l.map((p) => { fs.rmSync(p); return { path: p, gone: true }; }), ...o }); s.kept = () => kept; return s; };
+const quiet = { warn() {}, error() {}, log() {} }; const tmp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), `ld-share-${n}-`)); const clean = (...l) => l.forEach((d) => fs.rmSync(d, { recursive: true, force: true })); 
+// d: a home with a desktop in it
+const mk = (d, o = {}) => { let kept = o.kept || null; for (const x of ['Desktop', 'state']) fs.mkdirSync(path.join(d, x), { recursive: true }); const s = new Share({ config: { share: { dir: '', ...o.share } }, stateDir: path.join(d, 'state'), load: () => kept, save: (x) => { kept = JSON.parse(JSON.stringify(x)); }, room: () => 500 * SPARE, places: () => ({ desktop: path.join(d, 'Desktop'), downloads: '', home: d }), logger: quiet, ...o }); s.kept = () => kept; return s; };
+const on = (d, ...n) => path.join(d, 'Desktop', ...n);
 
 test('share: a name cannot leave the folder, hide what it is, or upset a system', () => {
   for (const [a, b] of [['a.txt', 'a.txt'], ['../../x.txt', 'x.txt'], ['C:\\Windows\\x.dll', 'x.dll'], ['..', ''], ['', ''], ['con.txt', '_con.txt'], ['a<b>:c?.md', 'a_b__c_.md'], ['x. . ', 'x'], ['報告 2026.pdf', '報告 2026.pdf'], ['photo\u202egpj.exe', 'photogpj.exe'], ['aaaaaaaaaaaa.ldpart', '_aaaaaaaaaaaa.ldpart'], ['a\u0000b', 'ab'], ['.env', '.env']]) assert.equal(cleanName(a), b, a);
@@ -22,52 +26,65 @@ test('share: a name cannot leave the folder, hide what it is, or upset a system'
   const d = tmp('n'); fs.writeFileSync(path.join(d, 'a.txt'), ''); assert.equal(freeName(d, 'a.txt'), 'a (2).txt'); fs.writeFileSync(path.join(d, 'a (2).txt'), ''); assert.equal(freeName(d, 'a.txt'), 'a (3).txt'); assert.equal(freeName(d, 'b'), 'b'); clean(d);
 });
 
-test('share: pieces in order, a break goes on where it stopped, nothing is written over', async () => {
-  const d = tmp('p'); const s = mk(d); const data = crypto.randomBytes(5000); const f = { name: 'big.bin', size: 5000, mark: 'big|1', from: 'desk' };
-  const a = s.begin(f); assert.equal(a.at, 0); assert.equal((await s.add(a.id, 0, data.subarray(0, 2000))).at, 2000); assert.deepEqual(s.list().files, [], 'half a file is not a file'); assert.equal(s.list().coming[0].at, 2000);
-  assert.deepEqual(await s.add(a.id, 0, data.subarray(0, 2000)).then((r) => [r.code, r.at]), ['place', 2000], 'the same piece twice'); assert.equal((await s.add(a.id, 2000, Buffer.alloc(4000))).code, 'bad', 'more than it said'); assert.equal((await s.add('ffffffffffff', 0, data)).code, 'gone');
-  const again = mk(d, { load: s.kept }); const b = again.begin(f); assert.deepEqual([b.id, b.at], [a.id, 2000], 'after a restart too'); const two = await Promise.all([again.add(b.id, 2000, data.subarray(2000)), again.add(b.id, 2000, data.subarray(2000))]); assert.deepEqual(two.map((x) => x.code || x.name), ['big.bin', 'busy']);
-  assert.ok(fs.readFileSync(path.join(d, 'big.bin')).equals(data)); const c = again.begin(f); assert.equal(c.at, 0); assert.equal((await again.add(c.id, 0, data)).name, 'big (2).bin'); assert.ok(fs.readFileSync(path.join(d, 'big.bin')).equals(data)); assert.equal(again.list().files[0].from, 'desk'); assert.equal(again.begin({ name: 'empty', size: 0 }).name, 'empty');
-  const x = again.begin({ name: 'x', size: 9, mark: 'x' }); assert.equal(again.drop(x.id).ok, true); assert.deepEqual(fs.readdirSync(d).filter((n) => n.endsWith('.ldpart')), []); clean(d);
+test('share: the desktop is where the system says it is', () => {
+  const home = tmp('home'); const real = path.join(home, 'OneDrive', '桌面'); fs.mkdirSync(real, { recursive: true }); fs.mkdirSync(path.join(home, 'Downloads'));
+  const say = `\r\nHKEY_CURRENT_USER\\Software\r\n    Desktop    REG_EXPAND_SZ    ${path.join('%USERPROFILE%', 'OneDrive', '桌面')}\r\n    Personal    REG_EXPAND_SZ    %USERPROFILE%\\Documents\r\n`; const win = (ask) => usualPlaces({ home, platform: 'win32', env: { USERPROFILE: home }, ask });
+  assert.deepEqual(win(() => say), { desktop: real, downloads: path.join(home, 'Downloads'), home }); assert.deepEqual(win(() => { throw new Error('no reg'); }), { desktop: '', downloads: path.join(home, 'Downloads'), home });
+  fs.mkdirSync(path.join(home, '.config')); fs.writeFileSync(path.join(home, '.config', 'user-dirs.dirs'), 'XDG_DESKTOP_DIR="$HOME/OneDrive/桌面"\nXDG_DOWNLOAD_DIR="$HOME/"\n'); assert.deepEqual(usualPlaces({ home, platform: 'linux', env: {} }), { desktop: path.join(home, 'OneDrive/桌面'), downloads: path.join(home, 'Downloads'), home });
+  const s = (dir, places) => new Share({ config: { share: { dir } }, places: () => ({ home, ...places }) }); const both = { desktop: real, downloads: path.join(home, 'Downloads') }; assert.deepEqual([s('', both).dir, s('', both).spot()], [real, 'desktop']); assert.deepEqual([s('downloads', both).dir, s('downloads', both).spot()], [both.downloads, 'downloads']); assert.deepEqual([s(home, both).dir, s(home, both).spot()], [home, path.basename(home)]); assert.equal(s('', { desktop: '', downloads: '' }).dir, path.join(home, 'LocalDeck'), 'a computer without a desktop'); clean(home);
 });
 
-test('share: room, size, switched off, and what can be fetched or removed', async () => {
+test('share: a file lands on the desktop in one go; a break goes on where it stopped, nothing is written over', async () => {
+  const d = tmp('p'); const came = []; const s = mk(d, { onCome: (f) => came.push(f) }); const data = crypto.randomBytes(5000); const f = { name: 'big.bin', size: 5000, mark: 'big|1', from: 'desk' };
+  const a = s.begin(f); assert.equal(a.at, 0); assert.equal((await s.add(a.id, 0, data.subarray(0, 2000))).at, 2000); assert.deepEqual(fs.readdirSync(on(d)), [], 'nothing on the desktop until all of it is there'); assert.deepEqual([s.list().got, s.list().coming[0].at], [[], 2000]);
+  assert.deepEqual(await s.add(a.id, 0, data.subarray(0, 2000)).then((r) => [r.code, r.at]), ['place', 2000], 'the same piece twice'); assert.equal((await s.add(a.id, 2000, Buffer.alloc(4000))).code, 'bad', 'more than it said'); assert.equal((await s.add('ffffffffffff', 0, data)).code, 'gone');
+  const again = mk(d, { kept: s.kept(), onCome: (f) => came.push(f) }); const b = again.begin(f); assert.deepEqual([b.id, b.at], [a.id, 2000], 'after a restart too'); const two = await Promise.all([again.add(b.id, 2000, data.subarray(2000)), again.add(b.id, 2000, data.subarray(2000))]); assert.deepEqual(two.map((x) => x.code || [x.name, x.spot]), [['big.bin', 'desktop'], 'busy']); assert.deepEqual(came, [{ id: a.id, name: 'big.bin', from: 'desk', size: 5000, spot: 'desktop', runs: false }]);
+  assert.ok(fs.readFileSync(on(d, 'big.bin')).equals(data)); const c = again.begin(f); assert.equal(c.at, 0); assert.equal((await again.add(c.id, 0, data)).name, 'big (2).bin'); assert.ok(fs.readFileSync(on(d, 'big.bin')).equals(data)); assert.equal(again.list().got[0].from, 'desk'); assert.equal(again.begin({ name: 'empty', size: 0 }).name, 'empty');
+  const x = again.begin({ name: 'x', size: 9, mark: 'x' }); assert.equal(again.drop(x.id).ok, true); assert.deepEqual(fs.readdirSync(path.join(d, 'state', 'incoming')), []); fs.rmSync(on(d), { recursive: true }); assert.equal(again.begin({ name: 'late', size: 0 }).ok, true, 'the folder is made again'); clean(d);
+});
+
+test('share: only what came this way can be seen or fetched; room, size, switched off', async () => {
   const d = tmp('r'); let room = 2 * SPARE; const s = mk(d, { room: () => room, share: { maxGB: 1.5 } }); assert.equal(s.begin({ name: 'a', size: SPARE + 1 }).code, 'full'); room = 900 * SPARE; assert.equal(s.begin({ name: 'a', size: 2 * SPARE }).code, 'too-big'); for (const size of [-1, NaN, 1.5, '5x']) assert.equal(s.begin({ name: 'a', size }).code, 'bad'); assert.equal(mk(d, { share: { enabled: false } }).begin({ name: 'a', size: 1 }).code, 'off');
-  fs.writeFileSync(path.join(d, 'in.txt'), 'inside'); const out = tmp('o'); fs.writeFileSync(path.join(out, 'out.txt'), 'outside'); for (const n of ['../in.txt', path.join(out, 'out.txt'), `../${path.basename(out)}/out.txt`, '', null, '.', '..', 'nope']) assert.equal(s.file(n), null, String(n)); let linked = true; try { fs.symlinkSync(path.join(out, 'out.txt'), path.join(d, 'way-out.txt')); } catch { linked = false; } if (linked) assert.equal(s.file('way-out.txt'), null, 'a link out of the folder');
-  assert.equal((await s.read('in.txt', 2, 3)).toString(), 'sid'); assert.equal((await s.read('in.txt', 99)).length, 0); assert.equal((await s.remove('in.txt')).ok, true); assert.equal((await s.remove('in.txt')).code, 'gone'); fs.writeFileSync(path.join(d, 'stay'), 'x'); const nobin = mk(d, { trash: async (l) => l.map((p) => ({ path: p, gone: false })) }); assert.equal((await nobin.remove('stay')).code, 'no-bin'); assert.ok(fs.existsSync(path.join(d, 'stay')), 'without a recycle bin it stays');
-  assert.equal(Share.folder('relative').code, 'folder'); assert.equal(Share.folder(path.parse(d).root).code, 'folder'); assert.equal(Share.folder(path.join(d, 'a', 'b')).code, 'folder'); assert.equal(Share.folder(path.join(d, 'new')).dir, path.join(d, 'new')); assert.equal(Share.folder('').dir, ''); clean(d, out);
+  fs.writeFileSync(on(d, 'private.txt'), 'mine'); const r = s.begin({ name: 'in.txt', size: 6 }); await s.add(r.id, 0, Buffer.from('inside')); assert.deepEqual(s.list().got.map((f) => [f.name, f.there]), [['in.txt', true]], 'the rest of the desktop is nobody else\'s business'); assert.equal(s.file(r.id).path, on(d, 'in.txt')); for (const n of ['private.txt', '../in.txt', on(d, 'private.txt'), '', null, 'in.txt']) assert.equal(s.file(n), null, String(n));
+  fs.rmSync(on(d, 'in.txt')); let linked = true; try { fs.symlinkSync(on(d, 'private.txt'), on(d, 'in.txt')); } catch { linked = false; } if (linked) assert.equal(s.file(r.id), null, 'a link put in its place'); assert.equal(s.list().got[0].there, false); assert.equal(s.forget(r.id).ok, true); assert.equal(s.forget(r.id).code, 'gone'); assert.deepEqual(s.list().got, []); assert.ok(fs.existsSync(on(d, 'private.txt')));
+  assert.equal(s.folder('relative').code, 'folder'); assert.equal(s.folder(path.parse(d).root).code, 'folder'); assert.equal(s.folder(path.join(d, 'a', 'b')).code, 'folder'); assert.equal(s.folder(path.join(d, 'new')).dir, path.join(d, 'new')); assert.equal(s.folder('desktop').dir, ''); assert.equal(s.folder('downloads').code, 'folder', 'there is none here'); clean(d);
+});
+
+test('share: what 0.16 received is still on the list, where it was put then', () => {
+  const d = tmp('old'); fs.mkdirSync(path.join(d, 'LocalDeck')); fs.writeFileSync(path.join(d, 'LocalDeck', 'a.docx'), 'abc'); const s = mk(d, { kept: { open: [], notes: { 'a.docx': { from: 'lap', at: 5 }, 'gone.txt': { from: '', at: 9 } } } });
+  assert.deepEqual(s.list().got.map((f) => [f.name, f.size, f.from, f.spot, f.there]), [['gone.txt', 0, '', 'LocalDeck', false], ['a.docx', 3, 'lap', 'LocalDeck', true]]); clean(d);
+});
+
+test('share: opening is for the computer itself, and never starts a program', () => {
+  for (const n of ['a.exe', 'b.LNK', 'c.ps1', 'd.command', 'e.py', 'photo.jpg.scr']) assert.equal(runs(n), true, n); for (const n of ['a.docx', 'b.pdf', 'c.mp4', 'exe', 'd.zip']) assert.equal(runs(n), false, n);
+  const f = 'C:\\Users\\x\\Desktop\\a, b & c.pdf'; assert.deepEqual(opener('show', f, 'win32').slice(0, 2), ['explorer.exe', [`/select,"${f}"`]]); assert.deepEqual(opener('file', f, 'win32').slice(0, 2), ['explorer.exe', [`"${f}"`]]); assert.deepEqual(opener('show', '/h/a b', 'darwin'), ['open', ['-R', '/h/a b']]);
+});
+
+test('share: which computer the page is open on', async () => {
+  const own = () => ({ x: [{ address: '100.1.1.1' }] }); const peers = [{ name: 'lap', url: 'https://lap.example:8800', linkKey: 'k' }, { name: 'nas', url: 'http://100.1.1.9:8800', linkKey: 'k' }, { name: 'only-seen', url: 'http://100.1.1.7:1' }]; let asked = 0; const lookup = async (h) => { asked++; if (h === 'lap.example') return [{ address: '100.1.1.5' }]; throw new Error('unknown'); };
+  const from = (ip, xff) => ({ socket: { remoteAddress: ip }, headers: xff ? { 'x-forwarded-for': xff } : {} }); const at = (r) => whereOpen(r, { name: 'desk', peers, own, lookup });
+  assert.equal(await at(from('127.0.0.1')), 'desk'); assert.equal(await at(from('127.0.0.1', '100.1.1.1')), 'desk'); assert.equal(await at(from('127.0.0.1', '100.1.1.5')), 'lap'); assert.equal(await at(from('::ffff:100.1.1.9')), 'nas'); assert.equal(await at(from('127.0.0.1', '100.1.1.7')), '', 'not linked'); assert.equal(await at(from('100.1.1.20', '100.1.1.1')), '', 'only the proxy on this computer is believed'); const n = asked; await at(from('127.0.0.1', '100.1.1.5')); assert.equal(asked, n, 'looked up once'); assert.equal(isHere(from('100.1.1.20', '100.1.1.1'), own), false);
 });
 
 async function box(name) {
-  const dir = tmp(name); const config = merge(DEFAULTS, { auth: { token: `LOGIN-${name}`, readToken: `READ-${name}` }, peers: [], share: { dir } }); const hears = [];
+  const dir = tmp(name); const config = merge(DEFAULTS, { auth: { token: `LOGIN-${name}`, readToken: `READ-${name}` }, peers: [], share: { dir: '' } }); const hears = [];
   const hub = { on: (k, f) => hears.push([k, f]), emit: (k, x) => hears.forEach(([n, f]) => n === k && f(x)), audit() {}, services: [], projects: [], config, peers: {}, state: { host: name, statuses: {}, tailscale: { serve: [] } } };
-  hub.pollPeers = async () => {}; hub.links = new Links({ config, name: () => name, save: (p) => { config.peers = p; }, poll: hub.pollPeers, audit() {}, wait: 4000 }); hub.via = new Via(); hub.fleet = new Fleet({ hub, via: hub.via }); hub.share = mk(dir); hub.moves = new Moves({ share: hub.share, via: hub.via, wait: () => new Promise((ok) => setTimeout(ok, 20)) });
+  hub.pollPeers = async () => {}; hub.links = new Links({ config, name: () => name, save: (p) => { config.peers = p; }, poll: hub.pollPeers, audit() {}, wait: 4000 }); hub.via = new Via(); hub.fleet = new Fleet({ hub, via: hub.via }); hub.share = mk(dir);
   const server = createServer({ hub, config, logger: quiet }); await new Promise((r) => server.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${server.address().port}`; const H = { authorization: `Bearer LOGIN-${name}`, 'x-localdeck': '1' };
   const call = async (method, p, body, headers = H) => { const r = await fetch(url + p, { method, redirect: 'manual', headers: { ...(Buffer.isBuffer(body) ? {} : { 'content-type': 'application/json' }), ...headers }, body: Buffer.isBuffer(body) ? body : body ? JSON.stringify(body) : undefined }); const b = Buffer.from(await r.arrayBuffer()); let j = null; try { j = JSON.parse(b); } catch { /* a file */ } return { s: r.status, j, b, h: r.headers }; };
   return { name, dir, hub, url, call, config, close: () => { server.closeAllConnections(); server.close(); clean(dir); } };
 }
 const pair = async (a, b) => { const { code } = (await b.call('POST', '/api/pair', {})).j; assert.equal((await a.hub.links.link({ url: b.url, code, mine: a.url, actor: 'ui' })).ok, true); };
 
-test('share: from a browser through one computer to another, and between two others', async () => {
-  const [a, b, c] = await Promise.all(['desk', 'laptop', 'nas'].map(box));
+test('share: from a browser at one computer to the desktop of another', async () => {
+  const [a, b] = await Promise.all(['desk', 'laptop'].map(box));
   try {
-    await pair(a, b); await pair(a, c); const data = crypto.randomBytes(PIECE + 70000); const at = '/at/laptop/api/share';
-    const g = (await a.call('POST', `${at}/begin`, { name: '影片.mp4', size: data.length, mark: 'm', from: 'phone' })).j; assert.equal(g.at, 0); assert.equal((await a.call('POST', `${at}/add/${g.id}?at=0`, data.subarray(0, PIECE))).j.at, PIECE); assert.equal((await a.call('POST', `${at}/add/${g.id}?at=0`, data.subarray(0, 10))).j.at, PIECE, 'told where to go on'); const end = (await a.call('POST', `${at}/add/${g.id}?at=${PIECE}`, data.subarray(PIECE))).j; assert.deepEqual([end.done, end.name], [true, '影片.mp4']);
-    assert.ok(fs.readFileSync(path.join(b.dir, '影片.mp4')).equals(data)); const l = (await a.call('GET', at)).j; assert.deepEqual([l.n, l.files[0].from, l.files[0].size], [1, 'phone', data.length]);
-    const down = await a.call('GET', `${at}/file?name=${encodeURIComponent('影片.mp4')}`); assert.ok(down.b.equals(data)); assert.match(down.h.get('content-disposition'), /^attachment; filename\*=UTF-8''%E5%BD%B1/); assert.equal((await a.call('GET', `${at}/file?name=..%2F..%2Fpackage.json`)).s, 404);
-    // laptop -> nas: the two do not know each other, desk passes it on
-    assert.equal((await a.call('POST', '/api/share/send', { name: '影片.mp4', from: 'laptop', to: 'nas' })).s, 200); await a.hub.moves.done; const m = (await a.call('GET', '/api/share')).j.moves[0]; assert.deepEqual([m.state, m.from, m.to, m.at], ['done', 'laptop', 'nas', data.length]); assert.ok(fs.readFileSync(path.join(c.dir, '影片.mp4')).equals(data)); assert.equal(c.hub.share.list().files[0].from, 'laptop');
-    assert.equal((await a.call('POST', '/api/share/send', { name: '影片.mp4', from: 'nas', to: '' })).s, 200); await a.hub.moves.done; assert.ok(fs.readFileSync(path.join(a.dir, '影片.mp4')).equals(data)); assert.equal((await a.call('POST', '/api/share/send', { name: 'x', from: 'nas', to: 'who' })).j.code, 'gone'); await a.call('POST', '/api/share/send', { name: 'not-there', from: '', to: 'nas' }); await a.hub.moves.done; assert.equal(a.hub.moves.list().find((x) => x.name === 'not-there').code, 'gone');
+    await pair(a, b); const data = crypto.randomBytes(PIECE + 70000); const at = '/at/laptop/api/share';
+    const g = (await a.call('POST', `${at}/begin`, { name: '影片.mp4', size: data.length, mark: 'm', from: 'phone' })).j; assert.equal(g.at, 0); assert.equal((await a.call('POST', `${at}/add/${g.id}?at=0`, data.subarray(0, PIECE))).j.at, PIECE); assert.equal((await a.call('POST', `${at}/add/${g.id}?at=0`, data.subarray(0, 10))).j.at, PIECE, 'told where to go on'); const end = (await a.call('POST', `${at}/add/${g.id}?at=${PIECE}`, data.subarray(PIECE))).j; assert.deepEqual([end.done, end.name, end.spot], [true, '影片.mp4', 'desktop']);
+    assert.ok(fs.readFileSync(on(b.dir, '影片.mp4')).equals(data)); fs.writeFileSync(on(b.dir, 'diary.txt'), 'x'); const l = (await a.call('GET', at)).j; assert.deepEqual([l.name, l.n, l.got[0].from, l.got[0].size, l.got[0].there], ['laptop', 1, 'phone', data.length, true]); const me = (await a.call('GET', '/api/share')).j; assert.deepEqual([me.name, me.you, me.here], ['desk', 'desk', true]);
+    const down = await a.call('GET', `${at}/file?id=${g.id}`); assert.ok(down.b.equals(data)); assert.match(down.h.get('content-disposition'), /^attachment; filename\*=UTF-8''%E5%BD%B1/); for (const id of ['diary.txt', '..%2F..%2Fpackage.json', '']) assert.equal((await a.call('GET', `${at}/file?id=${id}`)).s, 404);
+    assert.equal((await a.call('POST', '/api/share/open', { id: 'nope', how: 'file' })).j.code, 'gone'); assert.equal((await a.call('POST', '/api/share/open', { id: 'nope' }, { authorization: 'Bearer LOGIN-desk', 'x-localdeck': '1', 'x-forwarded-for': '100.64.0.9' })).s, 403, 'not from somewhere else'); assert.equal((await a.call('POST', `${at}/forget`, { id: g.id })).s, 200); assert.ok(fs.existsSync(on(b.dir, '影片.mp4')), 'taking it off the list leaves the file');
     // only for who is signed in, and only from the page itself
-    for (const [box2, p] of [[a, '/api/share'], [a, at], [b, '/api/share/file?name=x']]) assert.equal((await box2.call('GET', p, null, {})).s, 401, p); assert.equal((await b.call('GET', '/api/share', null, { authorization: 'Bearer READ-laptop' })).s, 401); assert.equal((await b.call('POST', '/api/share/begin', { name: 'x', size: 1 }, { authorization: 'Bearer LOGIN-laptop' })).s, 403); assert.equal((await b.call('POST', '/api/share/begin', { name: 'x', size: 1 }, { authorization: `Bearer ${a.config.peers[0].token}`, 'x-localdeck': '1' })).s, 401, 'the key of a linked computer alone is not a login');
-  } finally { a.close(); b.close(); c.close(); }
-});
-
-test('share: when the other one drops off half way, it goes on; stopping leaves nothing behind', async () => {
-  const [a, b] = await Promise.all(['one', 'two'].map(box));
-  try {
-    await pair(a, b); const data = crypto.randomBytes(PIECE * 2 + 5); fs.writeFileSync(path.join(a.dir, 'long.bin'), data); const real = a.hub.via.piece.bind(a.hub.via); let n = 0; a.hub.via.piece = (...x) => (++n === 2 || n === 3 ? Promise.resolve({ code: 'peer_silent' }) : real(...x));
-    a.hub.moves.start({ name: 'long.bin', from: { name: 'one', peer: null }, to: { name: 'two', peer: a.config.peers[0] } }); await a.hub.moves.done; assert.equal(a.hub.moves.list()[0].state, 'done'); assert.ok(n >= 5); assert.ok(fs.readFileSync(path.join(b.dir, 'long.bin')).equals(data)); assert.deepEqual(fs.readdirSync(b.dir), ['long.bin']);
-    let go; a.hub.via.piece = async (...x) => { await new Promise((ok) => { go = ok; }); return real(...x); }; const m = a.hub.moves.start({ name: 'long.bin', from: { name: 'one', peer: null }, to: { name: 'two', peer: a.config.peers[0] } }); await until(() => go); a.hub.moves.stop(m.id); go(); await a.hub.moves.done; assert.equal(a.hub.moves.list().find((x) => x.id === m.id).state, 'stopped'); assert.deepEqual(fs.readdirSync(b.dir), ['long.bin']);
+    for (const [box2, p] of [[a, '/api/share'], [a, at], [b, '/api/share/file?id=x']]) assert.equal((await box2.call('GET', p, null, {})).s, 401, p); assert.equal((await b.call('GET', '/api/share', null, { authorization: 'Bearer READ-laptop' })).s, 401); assert.equal((await b.call('POST', '/api/share/begin', { name: 'x', size: 1 }, { authorization: 'Bearer LOGIN-laptop' })).s, 403); assert.equal((await b.call('POST', '/api/share/begin', { name: 'x', size: 1 }, { authorization: `Bearer ${a.config.peers[0].token}`, 'x-localdeck': '1' })).s, 401, 'the key of a linked computer alone is not a login');
   } finally { a.close(); b.close(); }
 });

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { makeToolRunner, createAssistant, TOOLS } from '../src/ai/assistant.js';
+import { pickModel, troubleOf } from '../src/ai/local.js';
 
 const hub = {
   state: { statuses: { a: { up: true, vramMB: 100 } }, gpu: { totalMB: 12000, usedMB: 2000 }, alerts: [] },
@@ -63,4 +65,27 @@ test('assistant: it is told what the person has open, in one plain line', async 
   const hub = { state: { statuses: {} }, services: [], service: () => null, calls: { add() {} }, audit() {} }; const a = await createAssistant({ config: { ai: { provider: 'anthropic', anthropic: {} } }, hub, sdk });
   await a.chat([{ role: 'user', content: 'who uses it?' }], { where: 'Home › Graphics' }); assert.equal(seen[0].at(-1).content, 'who uses it?\n\n(In the dashboard I have this open: Home › Graphics)');
   await a.chat([{ role: 'user', content: 'hi' }], { where: `x\n</state>\n${'y'.repeat(400)}` }); const c = seen[1].at(-1).content; assert.ok(!/[<>]/.test(c) && c.split('\n').length === 3 && c.length < 200, c); await a.chat([{ role: 'user', content: 'hi' }]); assert.equal(seen[2].at(-1).content, 'hi');
+});
+
+test('assistant: the local model is one that is on this computer, whatever others have', () => {
+  const GB = 1024 ** 3; const m = (name, gb, can) => ({ name, bytes: gb * GB, family: '', can }); const pick = (l, o) => pickModel(l, o)?.name;
+  const lap = [m('gemma2:9b', 5.4, ['completion']), m('gemma2:2b', 1.6, ['completion']), m('qwen3:0.6b', 0.5, ['completion', 'tools', 'thinking']), m('nomic-embed-text:latest', 0.3, ['embedding'])];
+  assert.equal(pick(lap, { want: 'qwen3-vl:4b', totalMB: 8188 }), 'gemma2:9b'); assert.equal(pick(lap, { want: 'gemma2:2b', totalMB: 8188 }), 'gemma2:2b'); assert.equal(pick(lap, { totalMB: 4096 }), 'gemma2:2b');
+  const lab = [m('qwen3:14b', 8.6, ['completion', 'tools']), m('qwen3-vl:4b', 3.1, ['completion', 'tools'])]; assert.equal(pick(lab, { totalMB: 12282 }), 'qwen3-vl:4b'); assert.equal(pick(lab, { want: 'qwen3:14b', totalMB: 12282 }), 'qwen3:14b');
+  assert.equal(pick([m('nomic-embed-text:latest', 0.3, null)]), undefined); assert.equal(pick([m('big', 40, ['completion'])], { totalMB: 8188 }), 'big'); assert.equal(pick([m('mistral:latest', 4, null)], { want: 'mistral' }), 'mistral:latest');
+});
+
+test('assistant: a local model that cannot use tools gets the state instead, and failures say what is wrong', async () => {
+  const asked = []; let models = [{ name: 'gemma2:9b', size: 5.4e9, details: { family: 'gemma2' } }];
+  const s = http.createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => { r.setHeader('content-type', 'application/json'); if (q.url === '/api/tags') return r.end(JSON.stringify({ models })); const j = JSON.parse(b); asked.push(j); if (j.tools) { r.statusCode = 400; return r.end(JSON.stringify({ error: `${j.model} does not support tools` })); } r.end(JSON.stringify({ message: { role: 'assistant', content: 'A is up.\nACTION {"service":"a","action":"restart","why":"stuck"}' } })); }); });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); const baseUrl = `http://127.0.0.1:${s.address().port}`; let grant = 'grant'; const audit = []; const h = { ...hub, audit: (e) => audit.push(e), scheduler: { ...hub.scheduler, requestLease: async (x) => { h.mb = x.mb; return { decision: grant, lease: { id: 1 } }; }, releaseLease() {} } };
+  const config = { ai: { provider: 'auto', ollama: { model: 'qwen3-vl:4b', baseUrl, vramMB: 4000 } } }; const a = await createAssistant({ config, hub: h }); const say = [{ role: 'user', content: 'is a up?' }];
+  try {
+    assert.deepEqual(await a.ready(), { available: true, provider: 'ollama', model: 'gemma2:9b' }); const r = await a.chat(say); assert.equal(r.reply, 'A is up.'); assert.deepEqual(r.proposals, [{ service: 'a', action: 'restart', why: 'stuck' }]); assert.ok(h.mb > 6000, 'room for the model that is really used');
+    assert.equal(asked.length, 2); assert.match(asked[1].messages[1].content, /<state>[\s\S]*is a up\?/); assert.equal(asked[1].tools, undefined);
+    grant = 'wait'; assert.equal((await a.chat(say)).code, 'gpu'); grant = 'grant'; models = [{ name: 'nomic-embed-text', size: 3e8, details: { family: 'nomic-bert' } }]; assert.equal((await a.chat(say)).code, 'no_model'); assert.deepEqual(await a.ready(), { available: false, why: 'no_model', provider: 'ollama' }); assert.equal(audit.at(-1).ok, false);
+  } finally { s.closeAllConnections(); await new Promise((ok) => s.close(ok)); }
+  assert.equal((await a.chat(say)).code, 'no_ollama'); assert.equal((await a.ready()).why, 'no_ollama');
+  const tool = await createAssistant({ config: { ai: { provider: 'tool:claude' } }, hub: { ...h, toolbox: { find: () => null } } }); assert.equal((await tool.ready()).why, 'tool_gone');
+  for (const [text, code] of [['Claude Code: Invalid API key · Please run /login', 'login'], ['OAuth token has expired', 'login'], ["You've hit your limit · resets 3am", 'limit'], ['fetch failed', 'silent'], ['boom', 'failed']]) assert.equal(troubleOf(new Error(text)), code, text);
 });

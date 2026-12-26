@@ -53,17 +53,6 @@ export class Via {
     }
   }
 
-  // A piece of a file, there or back: { ok, status, body } or { code }.
-  async piece(peer, path, { body = null, ms = 90000 } = {}) {
-    for (const fresh of [false, true]) {
-      const s = await this.session(peer, fresh); if (s.code) return { code: s.code };
-      try {
-        const r = await fetch(cleanUrl(peer.url) + path, { method: body ? 'POST' : 'GET', redirect: 'manual', headers: { cookie: s.cookie, 'x-localdeck': '1', ...(body ? { 'content-type': 'application/octet-stream' } : {}) }, body: body || undefined, signal: AbortSignal.timeout(ms) });
-        if (r.status === 401) { if (!fresh) continue; return { code: 'peer_ended' }; } const b = Buffer.from(await r.arrayBuffer()); return { ok: r.ok, status: r.status, body: b, ...(r.ok ? {} : { code: r.status === 404 ? 'gone' : 'failed' }) };
-      } catch { return { code: 'peer_silent' }; }
-    }
-  }
-
   // fail(code): what to answer when the other one cannot be shown.
   async show(req, res, peer, path, body, fail) {
     for (const fresh of [false, true]) {

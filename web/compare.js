@@ -39,3 +39,6 @@ export function search(list, q, max = 30) {
 
 // does this read like a question rather than a name to look for?
 export const asksSomething = (q) => /[?？]\s*$/.test(q) || /(為什麼|怎麼|如何|哪個|哪些|哪一|是誰|誰在|什麼|多少|幫我|可以嗎|有沒有|是不是|嗎$|呢$)/.test(q) || /^\s*(why|how|what|which|who|when|where|can|could|should|is|are|does|do|will)\s+\S/i.test(q);
+
+// Is version x older than version y? "0.9.2" is older than "0.10.0".
+export const older = (x, y) => { const n = (v) => String(v || '').split('.').map(Number); const [p, q] = [n(x), n(y)]; for (let i = 0; i < 3; i++) if ((p[i] || 0) !== (q[i] || 0)) return (p[i] || 0) < (q[i] || 0); return false; };

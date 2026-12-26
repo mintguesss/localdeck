@@ -35,5 +35,6 @@ export function aboutProject(dir, now = Date.now()) {
   const v = { zh: zh || (cjk ? main : '') || short(pkg) || main, en: short(pkg) || main || zh }; const out = v.zh || v.en ? v : null; seen.set(dir, { at: now, v: out }); return out;
 }
 export function aboutOf(s) {
-  if (s.about) return { zh: s.about, en: s.about }; const k = KNOWN.find(([re]) => re.test(s.id) || re.test(s.name || '')); if (k) return { zh: k[1], en: k[2] }; return aboutProject(s.project);
+  if (s.about) return { zh: s.about, en: s.aboutEn || s.about }; // aboutEn: the demo speaks both languages
+  const k = KNOWN.find(([re]) => re.test(s.id) || re.test(s.name || '')); if (k) return { zh: k[1], en: k[2] }; return aboutProject(s.project);
 }

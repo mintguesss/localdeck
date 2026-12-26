@@ -71,12 +71,14 @@ export async function pull(dir) {
 // ---------- on this computer's desktop ----------
 export function opener(what, dir, platform = process.platform) {
   if (what === 'folder') return platform === 'win32' ? ['explorer.exe', [dir]] : platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]];
+  if (what === 'show') return platform === 'win32' ? ['explorer.exe', [`/select,"${dir}"`], { windowsVerbatimArguments: true }] : platform === 'darwin' ? ['open', ['-R', dir]] : ['xdg-open', [path.dirname(dir)]]; // a file, picked out in its folder
+  if (what === 'file') return platform === 'win32' ? ['explorer.exe', [`"${dir}"`], { windowsVerbatimArguments: true }] : platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]];
   if (what === 'terminal') return platform === 'win32' ? ['powershell.exe', ['-NoLogo', '-NoExit']] : platform === 'darwin' ? ['open', ['-a', 'Terminal', dir]] : ['x-terminal-emulator', []];
   return null;
 }
 export function openHere(what, dir) {
   const o = opener(what, dir); if (!o) return { ok: false, message: 'unknown' };
-  const c = spawn(o[0], o[1], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: false }); c.on('error', () => {}); c.unref(); return { ok: true, message: 'opened' };
+  const c = spawn(o[0], o[1], { ...o[2], cwd: ['show', 'file'].includes(what) ? path.dirname(dir) : dir, detached: true, stdio: 'ignore', windowsHide: false }); c.on('error', () => {}); c.unref(); return { ok: true, message: 'opened' };
 }
 
 // ---------- GitHub, through the user's own gh sign-in; quietly absent without it ----------

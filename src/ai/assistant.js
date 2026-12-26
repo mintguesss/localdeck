@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ask } from '../agents/run.js';
 import { agentOf } from '../agents/tools.js';
+import { Trouble, estimateMB, localModels, pickModel, troubleOf } from './local.js';
 
 const ACTIONS = ['start', 'stop', 'restart', 'autostart-on', 'autostart-off', 'unload-ollama'];
 
@@ -207,23 +208,30 @@ export const COMPATIBLE = {
   xai: { baseUrl: 'https://api.x.ai/v1', apiKeyEnv: 'XAI_API_KEY', model: 'grok-4.7' },
 };
 
+// For one that cannot look things up itself: the state and the conversation in one
+// text. An action it wants comes back as a line of its own.
+const asText = (now, history) => ({
+  system: SYSTEM.replace(/^You cannot start.*$/m, `You cannot start, stop or change anything yourself. When an action would help, end your answer with a line of its own: ACTION {"service":"<id>","action":"${ACTIONS.join('|')}","why":"<short reason>"}. The dashboard turns it into a button and the person decides.`),
+  prompt: `<state>\n${clip(now).slice(0, 10000)}\n</state>\n\n<conversation>\n${history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n\n').slice(-9000)}\n</conversation>\n\nWrite your next answer, without a "You:" in front.`,
+});
+async function outOfText(text, runner) { const reply = []; for (const l of String(text).replace(/<think>[\s\S]*?<\/think>/g, '').split('\n')) { const m = l.match(/^\s*`?ACTION\s+(\{.*\})`?\s*$/); if (!m) { reply.push(l); continue; } try { await runner.run('propose_action', JSON.parse(m[1])); } catch { /* not a proposal */ } } return reply.join('\n').trim(); }
+
 // An AI tool on this computer answers, through the owner's own sign-in. It can
 // read, not act: an action it wants comes back as a line of text, is checked
 // like any other proposal, and becomes a button.
 function toolProvider(id, hub, model, track, askImpl = ask) {
   const agent = agentOf(id);
   const go = async (prompt) => {
-    const found = hub.toolbox?.find(id); if (!found) throw new Error(`${agent.name} is not installed on this computer`); const cwd = path.join(hub.workDir, 'blank'); await fs.promises.mkdir(cwd, { recursive: true }); const steps = [];
+    const found = hub.toolbox?.find(id); if (!found) throw new Trouble('tool_gone', agent.name); const cwd = path.join(hub.workDir, 'blank'); await fs.promises.mkdir(cwd, { recursive: true }); const steps = [];
     const r = await askImpl({ id, found, mode: 'text', cwd, prompt, model, minutes: 4, turns: 12, mcp: hub.mcpCommand?.(), hide: hub.keys?.lent?.() || [], tmp: hub.workDir, onEvent: (e) => { if (e.type === 'step') steps.push({ tool: e.tool }); } }).promise;
-    track({ provider: { claude: 'anthropic', codex: 'openai', grok: 'xai' }[id] || 'google', model: model || agent.name, ok: r.state === 'done', ms: r.ms }); if (r.state !== 'done') throw new Error(`${agent.name}: ${r.error || r.state}`); return { text: r.answer, steps };
+    track({ provider: { claude: 'anthropic', codex: 'openai', grok: 'xai' }[id] || 'google', model: model || agent.name, ok: r.state === 'done', ms: r.ms }); if (r.state !== 'done') throw new Trouble(r.state === 'timeout' ? 'slow' : troubleOf(r.error), `${agent.name}: ${r.error || r.state}`); return { text: r.answer, steps };
   };
   return {
     name: agent.name, model: model || '',
+    async ready() { if (!hub.toolbox?.find(id)) return 'tool_gone'; return hub.toolbox.list?.find((x) => x.id === id)?.signedIn === false ? 'login' : ''; },
     async chat(history, runner) {
-      const now = await runner.run('get_overview', {}); const said = history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n\n').slice(-9000);
-      const { text, steps } = await go(`${SYSTEM.replace(/^You cannot start.*$/m, `You cannot start, stop or change anything yourself. When an action would help, end your answer with a line of its own: ACTION {"service":"<id>","action":"${ACTIONS.join('|')}","why":"<short reason>"}. The dashboard turns it into a button and the person decides.`)}\n\n<state>\n${clip(now).slice(0, 10000)}\n</state>\n\n<conversation>\n${said}\n</conversation>\n\nWrite your next answer, without a "You:" in front.`);
-      const reply = []; for (const l of text.split('\n')) { const m = l.match(/^\s*`?ACTION\s+(\{.*\})`?\s*$/); if (!m) { reply.push(l); continue; } try { await runner.run('propose_action', JSON.parse(m[1])); } catch { /* not a proposal */ } }
-      return { reply: reply.join('\n').trim(), steps };
+      const q = asText(await runner.run('get_overview', {}), history); const { text, steps } = await go(`${q.system}\n\n${q.prompt}`);
+      return { reply: await outOfText(text, runner), steps };
     },
     async complete(system, prompt) { return (await go(`${system}\n\n${prompt}`)).text; },
   };
@@ -234,44 +242,44 @@ function trackOpenai(track, res, model) {
 }
 
 function ollamaProvider(cfg, hub, track = () => {}) {
-  const base = String(cfg.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+  const base = String(cfg.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, ''); let last = null;
+  // looked up every time: models come and go
+  const find = async () => { last = pickModel(await localModels(base), { want: cfg.model, totalMB: hub.state.gpu?.totalMB }); if (!last) throw new Trouble('no_model'); return last; };
+  // It needs VRAM: ask the scheduler like any other client would.
+  const withRoom = async (m, work) => {
+    const owner = hub.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id; const mb = cfg.vramMB && m.name === cfg.model ? cfg.vramMB : estimateMB(m.bytes);
+    const lease = await hub.scheduler.requestLease({ client: 'localdeck-assistant', mb, owner }, { gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} }); if (lease.decision !== 'grant') throw new Trouble('gpu', lease.reason || '');
+    try { return await work(); } finally { hub.scheduler.releaseLease(lease.lease.id); }
+  };
+  const say = async (m, messages, tools) => {
+    const res = await postJson(`${base}/api/chat`, { model: m.name, messages, ...(tools ? { tools } : {}), stream: false, keep_alive: '2m', ...(!m.can || m.can.includes('thinking') ? { think: false } : {}), options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
+    track({ provider: 'local', model: m.name }); if (!res.message) throw new Error('empty response from Ollama'); return res.message;
+  };
   return {
-    name: 'ollama', model: cfg.model,
+    name: 'ollama', get model() { return last?.name || cfg.model || ''; },
+    async ready() { try { await find(); return ''; } catch (e) { return troubleOf(e); } },
     async chat(history, runner, maxSteps) {
-      // A local model needs VRAM: ask the scheduler like any other client would.
-      const ctx = { gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} };
-      const owner = hub.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id;
-      const lease = await hub.scheduler.requestLease({ client: 'localdeck-assistant', mb: cfg.vramMB || 4000, owner }, ctx);
-      if (lease.decision !== 'grant') return { reply: `The GPU is reserved right now (${lease.reason || 'higher-priority work'}). Try again later, or switch the assistant to a cloud provider.`, steps: [] };
-      try {
-        const messages = [{ role: 'system', content: SYSTEM }, ...history];
+      const m = await find();
+      return withRoom(m, async () => {
         const steps = [];
-        for (let i = 0; i < maxSteps; i++) {
-          const res = await postJson(`${base}/api/chat`, { model: cfg.model, messages, tools: fnTools(), stream: false, keep_alive: '2m', think: false, options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
-          track({ provider: 'local', model: cfg.model });
-          const msg = res.message; if (!msg) throw new Error('empty response from Ollama');
-          messages.push(msg);
-          if (!msg.tool_calls?.length) return { reply: msg.content || '', steps };
-          messages.push(...await runFunctionCalls(msg, runner, steps, (c, content) => ({ role: 'tool', tool_name: c.function.name, content })));
-        }
-        return { reply: 'Stopped after too many tool steps.', steps };
-      } finally {
-        hub.scheduler.releaseLease(lease.lease.id);
-      }
+        if (m.can?.includes('tools') ?? true) try {
+          const messages = [{ role: 'system', content: SYSTEM }, ...history];
+          for (let i = 0; i < maxSteps; i++) {
+            const msg = await say(m, messages, fnTools()); messages.push(msg); if (!msg.tool_calls?.length) return { reply: msg.content || '', steps };
+            messages.push(...await runFunctionCalls(msg, runner, steps, (c, content) => ({ role: 'tool', tool_name: c.function.name, content })));
+          }
+          return { reply: 'Stopped after too many tool steps.', steps };
+        } catch (e) { if (!/does not support tools/i.test(e.message)) throw e; }
+        // it cannot look things up: it gets the state along with the question
+        const q = asText(await runner.run('get_overview', {}), history); const msg = await say(m, [{ role: 'system', content: q.system }, { role: 'user', content: q.prompt }]); return { reply: await outOfText(msg.content || '', runner), steps };
+      });
     },
-    async complete(system, prompt) {
-      const ctx = { gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} };
-      const owner = hub.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id;
-      const lease = await hub.scheduler.requestLease({ client: 'localdeck-assistant', mb: cfg.vramMB || 4000, owner }, ctx);
-      if (lease.decision !== 'grant') throw new Error(`GPU reserved (${lease.reason || 'higher-priority work'})`);
-      try {
-        const res = await postJson(`${base}/api/chat`, { model: cfg.model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], stream: false, keep_alive: '2m', think: false, options: { num_ctx: cfg.numCtx || 8192 } }, {}, 180000);
-        track({ provider: 'local', model: cfg.model });
-        return res.message?.content || '';
-      } finally { hub.scheduler.releaseLease(lease.lease.id); }
-    },
+    async complete(system, prompt) { const m = await find(); return withRoom(m, async () => (await say(m, [{ role: 'system', content: system }, { role: 'user', content: prompt }])).content || ''); },
   };
 }
+
+// The local model that would answer here, or '' when there is none.
+export async function localAnswerer(config, hub) { try { const o = config.ai?.ollama || {}; return pickModel(await localModels(String(o.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '')), { want: o.model, totalMB: hub.state.gpu?.totalMB })?.name || ''; } catch { return ''; } }
 
 // ---------------------------------------------------------------- factory
 
@@ -286,16 +294,18 @@ export async function createAssistant({ config, hub, sdk = null, askImpl }) {
   else if (want === 'openai' && ai.openai?.model) provider = openaiProvider(ai.openai, track);
   else if (want === 'google' || want === 'xai') { const c = { ...COMPATIBLE[want], ...(ai[want]?.model ? { model: ai[want].model } : {}) }; if (process.env[c.apiKeyEnv]) provider = openaiProvider(c, (e) => track({ provider: want, ...e }), want); }
   else if (want.startsWith('tool:') && agentOf(want.slice(5))) provider = toolProvider(want.slice(5), hub, want === 'tool:claude' ? ai.toolModel || '' : '', track, askImpl);
-  else if (want === 'ollama' && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub, track);
+  else if (want === 'ollama') provider = ollamaProvider(ai.ollama || {}, hub, track);
   else if (want === 'auto') {
     if (process.env[ai.anthropic?.apiKeyEnv || 'ANTHROPIC_API_KEY'] || process.env.ANTHROPIC_AUTH_TOKEN) provider = await tryAnthropic();
     if (!provider && ai.openai?.model && process.env[ai.openai.apiKeyEnv || 'OPENAI_API_KEY']) provider = openaiProvider(ai.openai, track);
-    if (!provider && ai.ollama?.model) provider = ollamaProvider(ai.ollama, hub, track);
+    if (!provider && ai.ollama) provider = ollamaProvider(ai.ollama, hub, track);
   }
   if (!provider) return null;
   const maxSteps = Math.max(1, Math.min(12, ai.maxSteps || 6));
   return {
     info: () => ({ available: true, provider: provider.name, model: provider.model }),
+    // the same, after looking whether it can answer right now
+    async ready() { const why = await provider.ready?.(); return why ? { available: false, why, provider: provider.name } : this.info(); },
     // one-shot text tasks (explain a log, write the daily digest, read a schedule sentence)
     async complete(system, prompt) {
       const text = await provider.complete(system, prompt.slice(0, 60000));
@@ -316,7 +326,8 @@ export async function createAssistant({ config, hub, sdk = null, askImpl }) {
         hub.audit?.({ actor: 'assistant', action: 'chat', provider: provider.name, tools: r.steps.map((s) => s.tool), proposals: runner.proposals.length });
         return { ...r, proposals: runner.proposals };
       } catch (e) {
-        return { reply: '', error: e.message, steps: [], proposals: runner.proposals };
+        hub.audit?.({ actor: 'assistant', action: 'chat', provider: provider.name, ok: false, message: String(e.message).slice(0, 200) });
+        return { reply: '', error: e.message, code: troubleOf(e), steps: [], proposals: runner.proposals };
       }
     },
   };

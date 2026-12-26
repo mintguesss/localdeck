@@ -7,7 +7,7 @@ import { t, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { paint } from './projects.js';
 import { alertText } from './signin.js';
-import { kindOf, needsOf, sameProjects } from './compare.js';
+import { older, kindOf, needsOf, sameProjects } from './compare.js';
 import { goTo } from './machines.js';
 import { rig, sceneUpdate } from './scene.js';
 import { ACROSS, acrossClick, handBtn, setupBind, waitBind, waitList } from './across.js';
@@ -15,7 +15,7 @@ import { BATCH, batchBind, batchClick, batchSkeleton, batchView } from './batch.
 import { SHARE, filesBind, filesLoad, filesSkeleton, filesView, shareClick } from './share.js';
 import { PC_ICON, map, sharedBind, sharedSkeleton, sharedStay, sharedView } from './shared.js';
 
-const W = { rows: null, open: [], log: [], up: {}, busy: '', t: null };
+const W = { rows: null, open: [], log: [], up: {}, busy: new Set(), pull: '', t: null };
 export const at = (r) => (r.here ? '' : `/at/${encodeURIComponent(r.name ?? r.c)}`); // where that computer's API and pages are, from here
 export const link = (r, hash) => (r.here ? `#${hash}` : `${at(r)}/#${hash}`);
 export const post = async (base, path, body) => { if (S.demo && (base || path === '/api/all/watch')) return { ok: false, status: 409, data: { message: t('link_demo') } }; const r = await fetch(base + path, { method: 'POST', credentials: 'same-origin', headers: { 'x-localdeck': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }; };
@@ -77,20 +77,33 @@ function plate(r) {
 }
 
 // ---------- keeping them up to date ----------
+// One look covers all of them, and one yes can too. The others go first: this
+// one takes the page and the way to them along when it restarts.
 function upd(r, u) {
-  if (!r.ok || r.code === 'old') return ''; if (W.busy === r.name) return html`<span class="small"><span class="spin"></span> ${t('up_doing')}</span>`;
-  if (!u) return html`<button class="btn sm" data-up="look" data-c="${r.name}">${t('up_look')}</button>`; if (u.wait) return html`<span class="small muted"><span class="spin"></span> ${t('up_looking')}</span>`;
-  if (u.can) return html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_do', { n: u.behind })}</button>`; return html`<span class="small muted">${u.why ? t(`up_${u.why.replace('-', '_')}`) : t('up_ok')}</span>`;
+  if (!r.ok || r.code === 'old') return ''; if (W.busy.has(r.name)) return html`<span class="small"><span class="spin"></span> ${t('up_doing')}</span>`; const top = W.rows.reduce((v, x) => (older(v, x.version) ? x.version : v), r.version);
+  if (!u) return older(r.version, top) ? html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_to', { v: top })}</button>` : html`<button class="btn sm" data-up="look" data-c="${r.name}">${t('up_look')}</button>`; if (u.wait) return html`<span class="small muted"><span class="spin"></span> ${t('up_looking')}</span>`;
+  if (u.can) return html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_do', { n: u.behind })}</button>`; return html`<span class="small muted">${why(u)}</span>`;
 }
-async function look(r) { if (S.demo) { W.up[r.name] = r.name === 'laptop' ? { can: true, behind: 2, commits: ['Demo: a faster overview', 'Demo: fixes'], auto: true } : {}; return allView(); } W.up[r.name] = { wait: true }; allView(); const x = await fetch(`${at(r)}/api/update?fresh=1`, { credentials: 'same-origin' }).then((y) => y.json()).catch(() => null); W.up[r.name] = x && !x.error ? x : { why: 'offline' }; allView(); }
-async function update(r) {
-  const u = W.up[r.name]; if (!await dialog(html`<h3>${t('up_ask', { x: r.name })}</h3><p class="muted">${t(u.auto ? 'up_ask_s' : 'up_ask_hand')}</p><ul class="lead-l">${u.commits.slice(0, 8).map((c) => html`<li>${c}</li>`)}</ul>${u.behind > 8 ? html`<p class="faint">${t('and_more', { n: u.behind - 8 })}</p>` : ''}`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'primary' }])) return;
-  W.busy = r.name; allView(); let x = await post(at(r), '/api/update', {}); if (x.data.code === 'working') { if (!await dialog(html`<h3>${t('up_working')}</h3><p class="muted">${t('up_working_s')}</p>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'danger' }])) { W.busy = ''; return allView(); } x = await post(at(r), '/api/update', { force: true }); }
-  if (!x.ok) { W.busy = ''; delete W.up[r.name]; allView(); return toast(`✕ ${x.data.message || t(`up_${String(x.data.code || 'failed').replace('-', '_')}`)}`, 7000); }
-  if (!x.data.restarts) { W.busy = ''; delete W.up[r.name]; allView(); return dialog(html`<h3>${t('up_done')}</h3><p class="muted">${t('up_by_hand')}</p>`, [{ label: t('ok'), value: true }]); }
+const why = (u) => (u.why ? t(`up_${u.why.replace('-', '_')}`) : t('up_ok'));
+const upRows = () => (W.rows || []).filter((r) => (r.ok || r.here) && r.code !== 'old');
+async function look() {
+  if (S.demo) { for (const r of upRows()) W.up[r.name] = r.name === 'nas' ? {} : { can: true, behind: 2, commits: ['Demo: a faster overview', 'Demo: fixes'], auto: r.here }; return allView(); }
+  for (const r of upRows()) W.up[r.name] = { wait: true }; allView(); await Promise.all(upRows().map(async (r) => { const x = await fetch(`${at(r)}/api/update?fresh=1`, { credentials: 'same-origin' }).then((y) => y.json()).catch(() => null); W.up[r.name] = x && !x.error ? x : { why: 'offline' }; allView(); }));
+}
+async function update(first) {
+  if (!W.up[first.name]?.can) await look(); const l = upRows(); const can = l.filter((r) => W.up[r.name]?.can && !W.busy.has(r.name)); if (!can.length) return toast(`${first.name}：${why(W.up[first.name] || {})}`, 6000); const on = new Set(can.map((r) => r.name)); const most = can.map((r) => W.up[r.name]).sort((x, y) => y.behind - x.behind)[0];
+  const yes = dialog(html`<h3>${t('up_ask')}</h3><div class="fbx-o" id="upPick">${l.map((r) => { const u = W.up[r.name] || {}; return html`<label class="fbx-r ${u.can ? '' : 'off'}"><input type="checkbox" value="${r.name}" ${u.can ? raw('checked') : raw('disabled')}><span class="grow"><b>${r.name}</b><small>${u.can ? `${t('up_n', { n: u.behind })}${u.auto ? '' : ` · ${t('up_hand')}`}` : why(u)}</small></span></label>`; })}</div>
+    <p class="muted">${t('up_ask_s')}</p><details><summary>${t('up_what', { n: most.behind })}</summary><ul class="lead-l">${most.commits.slice(0, 12).map((c) => html`<li>${c}</li>`)}</ul></details>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'primary' }]);
+  $('#upPick').onchange = (e) => { if (e.target.checked) on.add(e.target.value); else on.delete(e.target.value); }; if (!await yes) return; const pick = can.filter((r) => on.has(r.name)); if (S.demo) return toast(t('up_demo'));
+  for (const r of pick) W.busy.add(r.name); allView(); await Promise.all(pick.filter((r) => !r.here).map(updateOne)); const me = pick.find((r) => r.here); if (me) await updateOne(me); else load(true, true);
+}
+async function updateOne(r) {
+  const over = () => { W.busy.delete(r.name); delete W.up[r.name]; allView(); }; let x = await post(at(r), '/api/update', {}); if (x.data.code === 'working') { if (!await dialog(html`<h3>${t('up_working', { x: r.name })}</h3><p class="muted">${t('up_working_s')}</p>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'danger' }])) return over(); x = await post(at(r), '/api/update', { force: true }); }
+  if (!x.ok) { over(); return toast(`✕ ${r.name}：${x.data.message || t(`up_${String(x.data.code || 'failed').replace('-', '_')}`)}`, 7000); }
+  if (!x.data.restarts) { over(); return dialog(html`<h3>${t('up_done', { x: r.name })}</h3><p class="muted">${t('up_by_hand')}</p>`, [{ label: t('ok'), value: true }]); }
   // it ends and is started again; that takes up to half a minute
-  const old = r.version; for (let i = 0; i < 40; i++) { await new Promise((ok) => setTimeout(ok, 3000)); const v = await fetch(`${at(r)}/api/update`, { credentials: 'same-origin' }).then((y) => (y.ok ? y.json() : null)).catch(() => null); if (v && i > 1 && (v.version !== old || i > 12)) { W.busy = ''; W.up[r.name] = v; toast(`✓ ${t('up_now', { x: r.name, v: v.version })}`, 6000); if (r.here) return setTimeout(() => location.reload(), 1200); return load(true, true); } }
-  W.busy = ''; delete W.up[r.name]; allView(); toast(`✕ ${t('up_silent', { x: r.name })}`, 9000);
+  const old = r.version; for (let i = 0; i < 40; i++) { await new Promise((ok) => setTimeout(ok, 3000)); const v = await fetch(`${at(r)}/api/update`, { credentials: 'same-origin' }).then((y) => (y.ok ? y.json() : null)).catch(() => null); if (v && i > 1 && (v.version !== old || i > 12)) { over(); W.up[r.name] = v; toast(`✓ ${t('up_now', { x: r.name, v: v.version })}`, 6000); if (r.here) setTimeout(() => location.reload(), 1200); return; } }
+  over(); toast(`✕ ${t('up_silent', { x: r.name })}`, 9000);
 }
 
 // ---------- what needs a hand ----------
@@ -109,7 +122,7 @@ function todo(rows) {
   const l = rows.filter((r) => r.ok).flatMap((r) => (r.todos || []).map((x) => ({ c: r.name, here: r.here, x })));
   paint($('#alTodo'), l.length ? l.slice(0, 20).map(({ c, here, x }) => html`<div class="todo"><input type="checkbox" class="cb" data-tick="${x.id}" data-pid="${x.pid}" data-c="${c}" aria-label="${x.text}"><a class="grow plainlink" href="${link({ here, name: c }, `projects/${x.pid}`)}">${x.text} <span class="faint">${x.project}</span></a>${tag({ c })}</div>`) : html`<p class="muted">${t('todos_empty')}</p>`);
 }
-export const pullBtn = (o) => (o.ok && o.behind && !o.dirty ? html`<button class="btn sm primary" data-pull="${o.id}" data-c="${o.c}">${W.busy === o.c + o.id ? html`<span class="spin"></span>` : t('do_pull')}</button>` : '');
+export const pullBtn = (o) => (o.ok && o.behind && !o.dirty ? html`<button class="btn sm primary" data-pull="${o.id}" data-c="${o.c}">${W.pull === o.c + o.id ? html`<span class="spin"></span>` : t('do_pull')}</button>` : '');
 
 // ---------- when one was gone ----------
 const span = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? t('n_min', { n: m }) : m < 2880 ? t('n_hour', { n: (m / 60).toFixed(m < 600 ? 1 : 0).replace(/\.0$/, '') }) : t('n_day', { n: Math.round(m / 1440) }); };
@@ -128,5 +141,5 @@ async function click(e) {
   if (d.watch) { const x = await post('', '/api/all/watch', { name: d.watch, on: b.checked }); const p = (S.st?.peers || []).find((y) => y.name === d.watch); if (p) p.watch = b.checked; return toast(x.ok ? t('saved') : `✕ ${x.data.error}`); }
   if (d.tick) { await post(at(r), '/api/projects/todo', { id: d.pid, item: d.tick, op: 'done' }); return load(true, true); }
   if (d.start) { b.disabled = true; const x = await post(at(r), `/api/services/${encodeURIComponent(d.start)}/start`, {}); toast(x.ok ? t('al_started') : `✕ ${x.data.message || x.data.error}`, 6000); return setTimeout(() => load(true, true), 2500); }
-  if (d.pull) { W.busy = d.c + d.pull; allView(); const x = await post(at(r), '/api/projects/do', { id: d.pull, what: 'pull' }); W.busy = ''; toast(x.ok ? `✓ ${x.data.message}` : `✕ ${x.data.message || x.data.error}`, 6000); return load(true, true); }
+  if (d.pull) { W.pull = d.c + d.pull; allView(); const x = await post(at(r), '/api/projects/do', { id: d.pull, what: 'pull' }); W.pull = ''; toast(x.ok ? `✓ ${x.data.message}` : `✕ ${x.data.message || x.data.error}`, 6000); return load(true, true); }
 }

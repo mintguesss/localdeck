@@ -560,6 +560,7 @@ pre.log.words { word-break: normal; overflow-wrap: anywhere; } #hoText { max-hei
 #askBtn { position: relative; } #askBtn.busy::after, #askBtn.news::after { content: ""; position: absolute; top: .2rem; right: .25rem; width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); } #askBtn.busy::after { animation: breathe 1.4s ease-in-out infinite; } .top-right .btn.on { color: var(--text); background: rgba(var(--ink),.1); } .top-right a.btn { display: inline-flex; color: inherit; }
 .bottomnav .ico { display: block; width: 1.35rem; height: 1.35rem; margin: 0 auto .15rem; }
 @media (max-width: 1180px) { .bottomnav { overflow: visible; justify-content: space-between; } .bottomnav a { flex: 1 1 0; min-width: 0; } }
+@media (max-width: 520px) { html[lang^="en"] .bottomnav a { font-size: clamp(.64rem, 2.8vw, .875rem); padding-left: 0; padding-right: 0; letter-spacing: -.01em; } } /* seven English words side by side */
 @media (min-width: 1200px) { .asking .shell { max-width: none; margin-right: 28.5rem; } } /* the page makes room, so nothing one asks about is covered */
 @media (max-width: 760px) { .ask { width: auto; max-height: 78vh; } }
 
