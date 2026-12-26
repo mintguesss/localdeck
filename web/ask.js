@@ -17,7 +17,7 @@ const keep = () => { try { sessionStorage.setItem('ld-chat', JSON.stringify(A.ch
 const HOME = ['all', 'overview'];
 export function whereNow(hash = location.hash, view = S.view) {
   const [, a] = hash.split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } }); const page = t(HOME.includes(view) ? (view === 'all' ? 'all_t' : 'nav_home') : view === 'gpu' ? 'nav_gpu' : view); let at = '';
-  if (view === 'projects' && a) at = S.projects.find((p) => p.id === a)?.name || a; else if (view === 'models' && a) at = hash.split('/').slice(1).map(decodeURIComponent).join('/'); else if (view === 'computer' && a && has(`pc_${a}`)) at = t(`pc_${a}`); else if (view === 'overview' && a) at = partName(a); else if (view === 'ai' && a && has(`ai_tab_${a}`)) at = t(`ai_tab_${a}`);
+  if (view === 'projects' && a) at = S.projects.find((p) => p.id === a)?.name || a; else if (view === 'models' && a) at = hash.split('/').slice(1).map(decodeURIComponent).join('/'); else if (view === 'computer' && a && has(`pc_${a}`)) at = t(`pc_${a}`); else if (view === 'overview' && a) at = partName(a); else if (['services', 'gpu'].includes(view) && a) at = S.cfg.services.find((s) => s.id === a)?.name || (a === '_other' ? t('other') : a); else if (view === 'ai' && a && has(`ai_tab_${a}`)) at = t(`ai_tab_${a}`);
   return at ? `${page} › ${at}` : page;
 }
 export const partName = (id) => (/^disk\d$/.test(id) ? `${t('disk')} ${S.st?.disks?.[Number(id.slice(4))]?.name || ''}`.trim() : id === 'cpu' ? 'CPU' : id === 'gpu' ? t('nav_gpu') : id === 'ram' ? t('ram') : id);

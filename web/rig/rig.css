@@ -148,3 +148,8 @@ a.cl-tag:hover h3, .cl-tag.hot h3 { text-decoration: underline; text-decoration-
 .cl-stage[data-scene="overview"]:not(.wait) ~ .stack :is(.hero-card, .two > :first-child, #peersCard) { display: none; }
 :root[data-style="rig"] #view > .subtabs { width: auto; }
 .cl-stage.near.wide .cl-ctl { right: auto; left: 0; }
+
+/* a part one goes up to, on the other pages */
+.cl-panel .pn-w { font-size: 1.75rem; } .pn-w.good { color: var(--good-t, var(--good)); } .pn-w.warning, .pn-w.serious { color: var(--warning); } .pn-w.critical { color: var(--critical); } .pn-t3 { margin: .7rem 0 .5rem; font-size: 1rem; font-weight: 600; color: var(--text-2); } .pn-p { margin: 0; font-size: 1.0625rem; line-height: 1.7; } .pn-q { margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem; } .pn-q li { padding: .55rem .8rem; border-left: 2px solid var(--cl-fill, var(--accent)); background: rgba(var(--ink), .05); }
+.pn-two { pointer-events: none; } .pn-two .tr-r { grid-template-columns: 1fr auto; } .pn-two .tr-r > b { display: none; } .pn-two .tr-x .tr-b span:nth-child(even):not(.now) { display: none; }
+.cl-stage.near:not(.flat) .cl-caps { opacity: 0; visibility: hidden; } .cl-caps { transition: opacity .25s; } .cl-caps a.cl-cap { pointer-events: auto; color: inherit; text-decoration: none; }

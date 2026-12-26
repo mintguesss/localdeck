@@ -333,8 +333,8 @@ Link two computers and each can switch to the other: click the computer name at 
 
 That sets up both sides. Each computer's name can be changed in the same place. The overview also shows the other one's VRAM, CPU, services and alerts.
 
-**All computers.** Once linked, LocalDeck opens on **All computers**: what needs a hand on any of them, the open AI conversations, to-dos, and how full each one is.
-- *The same project in two places*: for every repository that sits on more than one computer it shows which copy is behind and which has work that is not committed, with a button to update the older one.
+**Together.** Everything about several computers has its own entry in the menu, for any number of them: how each one is doing, what needs a hand, the open AI conversations and to-dos.
+- *Shared projects*: a project that sits on more than one computer is drawn as a line with one stop per computer, so you see which copy is behind and which has work that is not committed. Open one for every copy side by side, its to-dos and conversations, a button to update the older one, and one that gives the next piece of work to the idlest computer.
 - *Updates*: `Check for updates` looks on GitHub, shows the changes, and updates LocalDeck on that computer (a git clone without changes of its own, started by the installer).
 - *When one was gone*: a computer that drops off cannot say so, so the others write down from when to when, and whether the computer or only LocalDeck was gone. Computers without a battery also raise an alert; you can choose per computer.
 - *Search*: `Ctrl+K` or `/` finds pages, projects, services, conversations, to-dos and models on all of them.

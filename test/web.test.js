@@ -75,6 +75,6 @@ test('i18n: the AI helpers have words for every state, step and refusal', () => 
 });
 
 test('the menu: every page has a place in it, a tab, or an icon', () => {
-  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8'); const nav = [.../const NAV = (\[\[.*?\]\]);/.exec(app)[1].matchAll(/\['([a-z]+)',/g)].map((m) => m[1]); assert.deepEqual(nav, ['home', 'computer', 'services', 'gpu', 'ai', 'projects']); const views = [.../const VIEWS = \[([^\]]+)\]/.exec(app)[1].matchAll(/'([a-z]+)'/g)].map((m) => m[1]); const place = Object.fromEntries([.../const PLACE = \{([^}]+)\}/.exec(app)[1].matchAll(/([a-z]+): '([a-z]+)'/g)].map((m) => [m[1], m[2]]));
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8'); const nav = [.../const NAV = (\[\[.*?\]\]);/.exec(app)[1].matchAll(/\['([a-z]+)',/g)].map((m) => m[1]); assert.deepEqual(nav, ['home', 'computer', 'services', 'gpu', 'ai', 'projects', 'all']); const views = [.../const VIEWS = \[([^\]]+)\]/.exec(app)[1].matchAll(/'([a-z]+)'/g)].map((m) => m[1]); const place = Object.fromEntries([.../const PLACE = \{([^}]+)\}/.exec(app)[1].matchAll(/([a-z]+): '([a-z]+)'/g)].map((m) => [m[1], m[2]]));
   for (const v of views) assert.ok(nav.includes(place[v] || v) || ['settings', 'setup'].includes(v), v); assert.match(app, /v === 'maint'/); assert.match(app, /v === 'assistant'/); // addresses from before still lead somewhere
 });

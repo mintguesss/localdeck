@@ -10,7 +10,7 @@ import { ask, cleanUrl } from '../link.js';
 const THERE = ['accept', 'accept-language', 'content-type', 'x-localdeck', 'last-event-id', 'if-none-match', 'if-modified-since'];
 const BACK = ['content-type', 'content-length', 'content-disposition', 'content-security-policy', 'cache-control', 'etag', 'last-modified', 'x-accel-buffering'];
 const pick = (h, names) => Object.fromEntries(names.filter((n) => h[n] != null).map((n) => [n, h[n]]));
-export const atPath = (name, page = '') => `/at/${encodeURIComponent(name)}/${/^[a-z]{2,12}$/.test(page) ? `#${page}` : ''}`;
+export const atPath = (name, page = '') => `/at/${encodeURIComponent(name)}/${/^[a-z]{2,12}$/.test(page) && page !== 'all' ? `#${page}` : ''}`;
 
 export class Via {
   constructor({ connectMs = 8000 } = {}) { this.connectMs = connectMs; this.cookies = new Map(); } // key -> cookie of our session there

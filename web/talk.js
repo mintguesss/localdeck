@@ -9,6 +9,8 @@ import { homeOf, paint } from './projects.js';
 import { icon } from './icons.js';
 import { md } from './md.js';
 import { cmdBox } from './agent-tools.js';
+import { rig } from './scene.js';
+import { days } from './pictures.js';
 import { AI_NAME, aiBar, codeWord, isReady, lasted, loadAgents, stepWord } from './agents.js';
 
 const W = { to: '', text: '', can: '', auto: true, edit: null, wide: new Set(), read: new Set() }; // what this page remembers
@@ -18,7 +20,7 @@ const zhJoin = (l) => l.filter(Boolean).join(' · ');
 
 // ---------- names and times ----------
 export const placeName = (s) => { const p = S.projects.find((x) => x.id === s.project); return p ? homeOf(p.name) || p.name : s.folder; };
-const titleOf = (s) => s.title || placeName(s);
+export const titleOf = (s) => s.title || placeName(s);
 const near = (s) => { const p = placeName(s); return !s.title || p === s.title || /^scratch-\d{4}-\d\d-\d\d-/.test(p) ? '' : p; }; // the desktop app's own folders say nothing
 const at = (w) => (w ? t(`at_${w.replace(/ /g, '_').toLowerCase()}`) : '');
 const clock = (ms) => { const d = new Date(ms); const o = { hour: '2-digit', minute: '2-digit', hour12: false }; return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString(getLang(), o) : d.toLocaleString(getLang(), { weekday: 'short', ...o }); };
@@ -37,18 +39,21 @@ export async function goTo(id, item = false) {
 document.addEventListener('click', (e) => { const a = e.target.closest?.('[data-goto]'); if (!a) return; e.preventDefault(); goTo(a.dataset.goto, 'item' in a.dataset); });
 
 // ---------- the page ----------
-export const talkSkeleton = () => html`<section class="glass card calm load" id="tkQuota"></section>
+export const talkSkeleton = () => html`<section class="glass card calm load" id="tkQuota"></section>${rig() ? '' : html`<section class="glass card calm" id="tkDay" hidden></section>`}
   <div class="grid talk"><section class="glass card calm"><h2>${t('tk_t')}</h2><div class="load" id="tkList"></div></section>
     <section class="glass card calm"><h2>${t('wt_t')}<span class="spacer"></span><button class="btn sm" id="wtClear" hidden>${t('wt_clear')}</button></h2><form id="wtNew" class="load"></form><div id="wtList"></div></section></div>`;
 let again = null; // while someone looks, the limit is read again now and then
 export function talkBind() {
-  W.can ||= get('ld-can') || 'edit'; loadAgents(); clearInterval(again); again = setInterval(() => { if (!$('#tkList')) return clearInterval(again); if (!document.hidden) loadAgents(); }, 200000); $('#tkList').onclick = (e) => { const b = e.target.closest('[data-write]'); if (b) { W.to = b.dataset.write; write(true); } };
+  W.can ||= get('ld-can') || 'edit'; loadAgents(); clearInterval(again); again = setInterval(() => { if (!$('#tkList')) return clearInterval(again); if (!document.hidden) loadAgents(); }, 200000); $('#tkList').onclick = (e) => { const b = e.target.closest('[data-write]'); if (b) writeTo(b.dataset.write); };
   const f = $('#wtNew'); f.onsubmit = add; f.oninput = (e) => { if (e.target.name === 'text') W.text = e.target.value; }; f.onchange = (e) => { const c = e.target; if (c.name === 'to') W.to = c.value; else if (c.name === 'can') { W.can = c.value; keep('ld-can', c.value); } else if (c.name === 'auto') W.auto = c.checked; else return; c.blur(); write(); };
   f.onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.name === 'text') { e.preventDefault(); f.requestSubmit(); } };
   $('#wtList').onclick = act; $('#wtList').addEventListener('toggle', (e) => { const id = e.target.dataset?.said; if (id) W.read[e.target.open ? 'add' : 'delete'](id); }, true); $('#wtClear').onclick = () => op({ op: 'clear' });
   $('#tkQuota').onchange = async (e) => { if (e.target.name !== 'stopAt') return; const v = Number(e.target.value); e.target.blur(); const r = await api('/api/agents/limits', { method: 'POST', body: { stopAt: v } }); if (r.ok) { S.ag.limits = r.data.limits; toast(t('saved')); talkView(); } };
 }
-export function talkView() { if (!S.ag || !$('#tkList')) return; quota(); talks(); write(); waits(); }
+export function talkView() { if (!S.ag || !$('#tkList')) return; quota(); day(); talks(); write(); waits(); }
+function day() {
+  const el = $('#tkDay'); if (!el) return; const v = Object.values(S.ag.quota || {}).find((x) => x?.windows?.length); const until = v?.until || v?.windows?.find((x) => x.id !== 'week')?.resetsAt; const l = S.ag.sessions.filter((s) => !s.job); const pic = days(l, S.ag.recent || [], (S.ag.outbox || []).filter((x) => x.state === 'waiting'), until ? new Date(until).getTime() : 0, titleOf); el.hidden = !pic; if (pic) paint(el, html`<h2>${t('pi_day')}</h2>${pic}`);
+}
 
 // ---------- is there room ----------
 function quota() {
@@ -65,8 +70,10 @@ function quota() {
 }
 
 // ---------- the conversations ----------
+export const stateWord = (s) => (s.own ? t('ses_own') : s.state === 'waiting' ? t(s.needs === 'ok' ? 'ses_ok' : 'ses_answer') : s.state === 'closed' ? t('ses_closed', { x: ago(s.since) }) : t(s.state === 'busy' ? 'ses_busy_for' : 'ses_idle_for', { x: lasted(s.since) }));
+export const talkAt = (w) => at(w); export function writeTo(key) { W.to = key; write(true); }
 function row(s) {
-  const n = (S.ag.outbox || []).filter((x) => x.key === s.key && x.state === 'waiting').length; const wait = s.state === 'waiting'; const word = s.own ? t('ses_own') : wait ? t(s.needs === 'ok' ? 'ses_ok' : 'ses_answer') : s.state === 'closed' ? t('ses_closed', { x: ago(s.since) }) : s.state === 'busy' ? t('ses_busy_for', { x: lasted(s.since) }) : t('ses_idle_for', { x: lasted(s.since) });
+  const n = (S.ag.outbox || []).filter((x) => x.key === s.key && x.state === 'waiting').length; const wait = s.state === 'waiting'; const word = stateWord(s);
   const can = S.ag.here ? s.go?.how : s.go?.web || s.go?.how; const main = html`<span class="cv-i">${icon(LOOK[s.where] || 'spark')}<i></i></span><span class="cv-m"><b class="ellipsis">${titleOf(s)}</b><span class="cv-s ellipsis">${html`<em>${word}</em>`} · ${zhJoin([mixed() ? AI_NAME[s.ai] : '', at(s.where), near(s)])}</span></span>`;
   return html`<div class="cv ${s.state}">${can ? html`<a class="cv-a" href="${S.ag.here && s.go.how === 'link' ? s.go.app : s.go.web || '#ai'}" data-goto="${s.key}" title="${t('open_it')}">${main}<span class="cv-go">${wait ? t('ses_reply') : t('open_it')} ${icon('up', 'out')}</span></a>` : html`<div class="cv-a off">${main}</div>`}<button type="button" class="cv-w ${n ? 'has' : ''}" data-write="${s.key}" title="${t('wt_write')}" aria-label="${t('wt_write')}">${n ? html`<span class="num">${n}</span>` : icon('plus')}</button></div>`;
 }

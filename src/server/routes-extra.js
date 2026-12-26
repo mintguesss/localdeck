@@ -209,7 +209,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   // to-dos, details and actions for one project
   if (p === '/api/projects/todos' && req.method === 'GET') return send(res, 200, { todos: hub.todos.all(hub.projects), local: isDirectLocal(req), platform: process.platform }), true;
   if ((p === '/api/projects/detail' && req.method === 'GET') || (['/api/projects/todo', '/api/projects/do'].includes(p) && req.method === 'POST')) {
-    const b = req.method === 'POST' ? await body(req) : { id: url.searchParams.get('id') }; const pr = hub.projects.find((x) => x.id === b.id); if (!pr) return send(res, 404, { error: 'unknown project' }), true;
+    const b = req.method === 'POST' ? await body(req) : { id: url.searchParams.get('id') }; const pr = hub.projects.find((x) => x.id === b.id); const far = !pr && req.method === 'GET' && hub.fleet?.detail?.(b.id); if (far) return send(res, 200, far), true; if (!pr) return send(res, 404, { error: 'unknown project' }), true;
     if (p === '/api/projects/todo') { const r = hub.todos.change(pr.path, { op: b.op, id: b.item, text: b.text }); return send(res, r.ok ? 200 : 400, r), true; }
     if (p === '/api/projects/detail') { if (hub.demoDetail) return send(res, 200, hub.demoDetail(pr)), true; const [g, gh] = await Promise.all([gitDetail(pr.path), pr.git?.remote ? github(repoOf(pr.git.remote)) : null]); return send(res, 200, { ...g, github: gh }), true; }
     if (['folder', 'terminal'].includes(b.what)) { if (!isDirectLocal(req)) return send(res, 403, { error: 'only on the computer itself' }), true; return send(res, 200, config.demo ? { ok: true, message: 'demo' } : openHere(b.what, pr.path)), true; }

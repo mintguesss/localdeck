@@ -9,6 +9,8 @@ import { icon, ROLE_ICON } from './icons.js';
 import { handOver } from './agents.js';
 import { homeOf, modelTag, paint } from './projects.js';
 import { shortModel, story } from './story.js';
+import { rig } from './scene.js';
+import { skyline } from './pictures.js';
 
 const listText = (l) => l.join(getLang() === 'en' ? ', ' : '、');
 const has = (k) => t(k) !== k; const tx = (k, v, or = '') => (has(k) ? t(k, v) : or);
@@ -39,10 +41,15 @@ export function modelsView() {
   paint($('#moItems'), html`<a class="li all ${M.sel ? '' : 'on'}" href="#models">${icon('disk')}<span class="li-n">${t('mo_all')}</span><span class="li-t">${bytes(sum(all))}</span></a>${order.map(([k, l]) => html`<h4>${k ? `${k}${homeOf(k) ? ` · ${homeOf(k)}` : ''}` : t('unused_models')}</h4>${l.map((g) => html`<a class="li mo ${M.sel === g.name ? 'on' : ''}" href="#models/${encodeURIComponent(g.name)}">${icon(ROLE_ICON[g.role] || 'part')}<span class="li-n ellipsis">${nice(g.name)}</span><span class="li-t">${bytes(g.bytes)}</span><span class="li-s ellipsis">${roleText(g)}</span></a>`)}`)}${shown.length ? '' : html`<p class="muted">${t('nothing')}</p>`}`);
   const g = M.sel && all.find((x) => x.name === M.sel); paint($('#moMain'), g ? oneModel(g) : allModels(all, sum));
 }
+// what each model needs, against what the card has
+function city(all) {
+  const g = curGpu(); if (!g?.totalMB) return ''; const l = all.map((x) => ({ g: x, m: mainOf(x) })).filter((x) => x.m?.fit?.mb).sort((a, b) => b.m.fit.mb - a.m.fit.mb).slice(0, 16); if (l.length < 2) return '';
+  return html`<section class="d-s"><h3>${t('pi_city')}</h3>${skyline(l.map(({ g: x, m }) => ({ name: nice(x.name), mb: m.fit.mb, href: `#models/${encodeURIComponent(x.name)}`, state: okNow(m) ? 'k1' : m.fit.mb > g.totalMB ? 'k3' : 'k2' })), Math.max(0, g.totalMB - g.usedMB), g.totalMB)}</section>`;
+}
 function allModels(all, sum) {
   const m = S.models; const homes = new Map(); for (const g of all) homes.set(ownerOf(g), (homes.get(ownerOf(g)) || 0) + g.bytes); const list = [...homes.entries()].sort((a, b) => b[1] - a[1]); const total = sum(all) || 1; const loose = all.filter((g) => !g.uses?.length); const side = all.filter((g) => g.uses?.length && g.uses.every((u) => u.how === 'scripts')); const loaded = m.items.filter((x) => x.loaded);
   return html`<header class="d-h"><div class="grow"><h1>${t('model_lead', { n: all.length, x: bytes(total) })}</h1><p>${loaded.length ? t('model_now', { x: listText(loaded.map((x) => x.name)) }) : t('model_now_none')}</p></div><button class="btn sm" id="moScan">${icon('refresh')} ${t('rescan')}</button></header>
-    <section class="d-s"><h3>${t('mo_where')}</h3><div class="homes">${list.map(([k, v]) => html`<div class="home"><div class="home-h"><b>${k ? homeOf(k) || k : t('unused_models')}</b><span class="num">${bytes(v)}</span></div><div class="mono"><i class="t0" style="flex:${v}"></i><i class="tr" style="flex:${Math.max(0, list[0][1] - v)}"></i></div><p class="muted">${t('mo_count', { n: all.filter((g) => ownerOf(g) === k).length })}${homeOf(k) ? ` · ${k}` : ''}</p></div>`)}</div></section>
+    ${rig() ? '' : city(all)}<section class="d-s"><h3>${t('mo_where')}</h3><div class="homes">${list.map(([k, v]) => html`<div class="home"><div class="home-h"><b>${k ? homeOf(k) || k : t('unused_models')}</b><span class="num">${bytes(v)}</span></div><div class="mono"><i class="t0" style="flex:${v}"></i><i class="tr" style="flex:${Math.max(0, list[0][1] - v)}"></i></div><p class="muted">${t('mo_count', { n: all.filter((g) => ownerOf(g) === k).length })}${homeOf(k) ? ` · ${k}` : ''}</p></div>`)}</div></section>
     <section class="d-s"><h3>${t('mo_fit')}</h3><p>${t('mo_fit_s', { n: all.filter((g) => g.items.some(okNow)).length, m: all.filter((g) => g.items.some((x) => x.fit)).length })} <button class="linkbtn" data-fit>${t(M.fit ? 'mo_show_all' : 'mo_show_fit')}</button></p></section>
     ${loose.length || side.length ? html`<section class="d-s"><h3>${t('mo_maybe')}</h3><p class="muted">${t('mo_maybe_s')}</p>${[...loose, ...side].map((g) => html`<a class="rec three plainlink" href="#models/${encodeURIComponent(g.name)}"><b class="ellipsis">${nice(g.name)}</b><span class="muted ellipsis">${g.uses?.length ? t('mo_only_scripts') : t('use_none')}</span><span class="num">${bytes(g.bytes)}</span></a>`)}</section>` : ''}
     <p class="faint">${t('scanned')} ${ago(m.at)}。${t('use_note')}</p>`;

@@ -4,15 +4,16 @@
 import { S, html, gb, big, one, bytes, curGpu, svcName, seriesColor, svcState } from '../app.js';
 import { t } from '../i18n.js';
 import { alertText } from '../signin.js';
-import { needsOf } from '../compare.js';
+import { kindOf, needsOf } from '../compare.js';
 import { rowsNow } from '../all.js';
 import { FOLDER } from '../pages.js';
 import { needs, stageOf } from '../projects.js';
 import { AI_NAME } from '../agents.js';
 import { okNow } from '../library.js';
-import { focusNow, panelOf } from './panels.js';
+import { focusNow, lotsFrom, panelOf, partNow } from './panels.js';
 import { partName } from '../ask.js';
 import { goTo } from '../machines.js';
+import { sceneUpdate } from '../scene.js';
 import { bubble, cabinet, cable, card, cubes, dominoes, laptop, monitor, nas, shelf, sign, tank, tower, town, tray } from './things.js';
 
 const pct = (v) => Math.round(v ?? 0); const portable = () => S.cfg?.battery ?? /laptop|mobile/i.test(S.st?.gpu?.name || '');
@@ -59,7 +60,6 @@ const lcd = (v) => (v == null ? '' : html`<div class="cl-lcd"><b class="num">${p
 const warn = (v, a = 0.88, b = 0.95) => (v >= b ? 'bad' : v >= a ? 'warn' : '');
 
 // ---------- all computers ----------
-const kindOf = (r) => (r.battery || /laptop|mobile/i.test(r.gpu?.name || '') ? 'laptop' : !r.gpu && (r.disks || []).length > 1 ? 'nas' : 'tower');
 // one that runs an older LocalDeck still says the basics, so it is not left blank
 const rows = () => rowsNow().map((r) => { if (r.version) return r; const p = (S.st?.peers || []).find((x) => x.name === r.name); return p?.ok ? { ...r, gpu: p.gpu, cpuPct: p.cpuPct, memPct: p.memPct, battery: p.battery, live: true } : r; });
 const ramOf = (r) => (r.mem ? 1 - r.mem.freeMB / r.mem.totalMB : r.memPct != null ? r.memPct / 100 : null);
@@ -71,7 +71,7 @@ function face(r) {
 const all = {
   // one's own computer opens here, another one is switched to
   tip(p) { const r = rows()[Number(p.pick.split(':')[0])]; return r ? (r.here ? t('pn_open', { x: r.name }) : t('pn_switch', { x: r.name })) : ''; }, click(p) { const r = rows()[Number(p.pick.split(':')[0])]; if (r) { if (r.here) location.hash = '#overview'; else goTo(r.name); } },
-  title: 'all_t', apart: false, slim: 0.4, room() { return rows().length > 2 ? [0.01, 0.27, 0.99, 0.97] : [0.01, 0.06, 0.99, 0.97]; }, cam: { yaw: 0, pitch: 0.2, fov: 0.24 }, narrow: [0.02, 0.05, 0.98, 0.95],
+  title: 'all_t', when: () => !sub(), apart: false, slim: 0.4, room() { return rows().length > 2 ? [0.01, 0.27, 0.99, 0.97] : [0.01, 0.06, 0.99, 0.97]; }, cam: { yaw: 0, pitch: 0.2, fov: 0.24 }, narrow: [0.02, 0.05, 0.98, 0.95],
   key() { const l = rows(); return l.length ? l.map((r) => `${r.name}:${kindOf(r)}:${(r.disks || []).length}`).join('|') : null; },
   build(m) {
     const l = rows(); const width = { tower: 9.6, laptop: 4.9, nas: 6.3 }; const gap = l.length === 2 ? 7.4 : 1.6; const total = l.reduce((a, r) => a + width[kindOf(r)], 0) + gap * (l.length - 1); let x = -total / 2; const feet = []; this.mids = [];
@@ -103,31 +103,32 @@ const short = (l, n) => l.slice(0, n);
 // ---------- services: a cabinet, and whatever has stopped is pulled out ----------
 const cols = (n) => (innerWidth < 860 ? 2 : n > 10 ? 6 : n < 5 ? Math.max(3, n) : 5);
 const services = {
-  title: 'cl_t_services', slim: 1.02, apart: true, plain: true, cam: { yaw: -0.3, pitch: 0.2, fov: 0.24 }, room: () => under(0.97), narrow: [0.02, 0.05, 0.98, 0.96],
+  title: 'cl_t_services', slim: 1.02, apart: true, plain: true, focus: () => partNow('services', 'svc:'), panel: panelOf, stand: () => [-0.36, 0.14], close: (f, w) => (w ? [0.07, 0.3, 0.5, 0.74] : [0.08, 0.2, 0.92, 0.8]), way: (p) => (p.pick.startsWith('svc:') ? `#services/${encodeURIComponent(p.pick.slice(4))}` : ''), cam: { yaw: -0.3, pitch: 0.2, fov: 0.24 }, room: () => under(0.97), narrow: [0.02, 0.05, 0.98, 0.96],
   list() { return S.cfg.services.map((s) => ({ id: s.id, name: s.name || s.id, st: S.st.statuses?.[s.id] || {}, k: svcState(s) })); },
   key() { return S.st?.statuses ? `${cols(S.cfg.services.length)}|${this.list().map((s) => s.id + s.k.kind).join('|')}` : null; },
   build(m) { const l = this.list(); cabinet(m, l.map((s) => ({ id: s.id, dim: s.k.kind === 'idle', pull: s.k.kind === 'critical' ? 1.15 : s.k.kind === 'idle' ? 0.7 : s.k.kind === 'good' ? 0 : 0.35 })), cols(l.length)); },
   data(m, { tone, ink: colour }) { const dark = (v) => (tone.neon ? v.map((x) => x ** 1.2 * 0.17) : v.map((x) => 1 - (1 - x) * 0.5)); for (const s of this.list()) { const box = m.get(`svc:${s.id}`); if (box) box.fill = s.k.kind === 'idle' ? tone.grey : dark(S.cfg.services.find((x) => x.id === s.id)?.gpu ? colour(seriesColor(s.id)) : tone.rgb[0]); const p = m.get(`led:${s.id}`); if (p) { p.fill = { good: tone.good, warning: tone.warning, serious: tone.warning, critical: tone.critical }[s.k.kind] || tone.empty; p.glow = s.k.kind === 'idle' ? 0 : tone.neon ? 1.6 : 0.45; } } },
   screens() { return Object.fromEntries(this.list().map((s) => [s.id, html`<div class="cl-plate ${s.k.kind}"><b>${s.name}</b><span>${s.k.kind === 'good' ? (s.st.vramMB ? `${t('vram')} ${gb(s.st.vramMB)}` : s.st.memMB ? `${t('ram')} ${gb(s.st.memMB)}` : s.k.label) : s.k.label}</span></div>`])); },
   mid() { const l = this.list().filter((s) => s.k.kind !== 'idle'); const up = l.filter((s) => s.k.kind === 'good').length; return say(up === l.length ? t('cl_sv_ok', { n: up }) : t('cl_sv', { n: l.length - up }), t('cl_sv_s'), up === l.length ? '' : 'bad'); },
-  click(p) { const e = document.querySelector(`[data-edit="${CSS.escape(p.pick.slice(4))}"]`)?.closest('article'); if (e) { e.scrollIntoView({ behavior: 'smooth', block: 'center' }); e.classList.add('cl-here'); setTimeout(() => e.classList.remove('cl-here'), 1800); } },
+ 
 };
 
 // ---------- the graphics card: memory blocks in the colour of whoever fills them ----------
 const chips = (g) => { const n = Math.round(g.totalMB / 1024); return n <= 16 ? Math.max(4, n) : Math.min(16, Math.round(n / 2)); };
 const gpu = {
+  focus: () => partNow('gpu', 'own:'), panel: panelOf, stand: () => [-0.34, 0.12], close: (f, w) => (w ? [0.1, 0.24, 0.5, 0.84] : [0.1, 0.14, 0.9, 0.86]), way: (p) => (p.pick.startsWith('own:') ? `#gpu/${encodeURIComponent(p.pick.slice(4))}` : ''),
   title: 'cl_t_gpu', slim: 0.42, cam: { yaw: -0.68, pitch: 0.24, fov: 0.2 },
   key() { const g = curGpu(); return S.st?.at ? `${g?.totalMB ? chips(g) : 0}` : null; },
   build(m) { m.floor = -2.0; card(m, { blocks: chips(curGpu() || { totalMB: 12288 }) }); },
   data(m, tools) {
     const g = curGpu(); if (!g?.totalMB) return; const n = chips(g) * 4; const cell = g.totalMB / n; const l = vramBy(); const sys = g.usedMB - l.reduce((a, x) => a + x[1], 0); if (sys > 64) l.push(['system', sys, null]); let i = 0; let from = 0; this.home = {};
-    const cells = m.parts.filter((p) => p.id.startsWith('cell')); for (const c of cells) { c.level = tools.tone.free ? 1 : 0; c.fill = tools.tone.free; c.owner = null; } for (const [, mb, id] of l) { const to = Math.min(g.totalMB, from + mb); const mine = []; for (; i < cells.length; i++) { const a = i * cell; const share = Math.min(to, a + cell) - Math.max(from, a); if (share >= cell / 2 || (share > 0 && to - from < cell && a + cell > from && !cells[i].owner)) { cells[i].owner = 1; cells[i].level = 1; cells[i].fill = id ? tools.ink(seriesColor(id)) : tools.tone.other; mine.push(cells[i].id); } else if (a >= to || share < cell / 2) break; } this.home[id ?? '_sys'] = mine[Math.floor(mine.length / 2)]; from = to; }
+    const cells = m.parts.filter((p) => p.id.startsWith('cell')); for (const c of cells) { c.level = tools.tone.free ? 1 : 0; c.fill = tools.tone.free; c.owner = null; c.pick = 'mem'; } for (const [, mb, id] of l) { const to = Math.min(g.totalMB, from + mb); const mine = []; for (; i < cells.length; i++) { const a = i * cell; const share = Math.min(to, a + cell) - Math.max(from, a); if (share >= cell / 2 || (share > 0 && to - from < cell && a + cell > from && !cells[i].owner)) { cells[i].owner = 1; cells[i].level = 1; cells[i].fill = id ? tools.ink(seriesColor(id)) : tools.tone.other; if (id !== null) cells[i].pick = `own:${id || '_other'}`; mine.push(cells[i].id); } else if (a >= to || share < cell / 2) break; } this.home[id ?? '_sys'] = mine[Math.floor(mine.length / 2)]; from = to; }
     level(m, 'shroud', g.usedMB / g.totalMB, tools);
   },
   tags() {
     const g = curGpu(); if (!g?.totalMB) return []; const l = vramBy(); const top = l.slice(0, 5); const rest = l.slice(5).reduce((a, x) => a + x[1], 0);
     return [{ id: 'use', pick: '', pin: 'blade2', side: 'r', rank: 0, html: label(t('gpu_util'), S.pulse?.gpuPct ?? g.utilPct ?? '–', '%', { full: (S.pulse?.gpuPct ?? g.utilPct ?? 0) / 100, sub: [g.tempC != null && `${g.tempC}°C`, g.powerW != null && `${Math.round(g.powerW)} W`].filter(Boolean).join(' · ') }) },
-      ...top.map(([n, mb, id], i) => this.home?.[id] && { id: `v${id}`, pick: '', pin: this.home[id], side: i < 4 ? 'l' : 'r', rank: i + 1, html: html`<h3><i class="cl-dot" style="background:${seriesColor(id)}"></i>${n}</h3><p class="cl-v sm num">${gb(mb)}</p>` }), rest > 0 && { id: 'vrest', pin: 'pcb', side: 'r', rank: 9, html: html`<h3>${t('dn_other')}</h3><p class="cl-v sm num">${gb(rest)}</p>` }];
+      ...top.map(([n, mb, id], i) => this.home?.[id] && { id: `v${id}`, pick: `own:${id || '_other'}`, href: `#gpu/${encodeURIComponent(id || '_other')}`, pin: this.home[id], side: i < 4 ? 'l' : 'r', rank: i + 1, html: html`<h3><i class="cl-dot" style="background:${seriesColor(id)}"></i>${n}</h3><p class="cl-v sm num">${gb(mb)}</p>` }), rest > 0 && { id: 'vrest', pin: 'pcb', side: 'r', rank: 9, html: html`<h3>${t('dn_other')}</h3><p class="cl-v sm num">${gb(rest)}</p>` }];
   },
   room: (w, h, c) => [c, 0.26, 1 - c, 0.97], mid() { const g = curGpu(); return g?.totalMB ? say(t('cl_gp', { x: gb(g.totalMB - g.usedMB) }), html`${g.name.replace(/^NVIDIA (GeForce )?/, '')} · ${gb(g.usedMB)} / ${gb(g.totalMB)}`, warn(g.usedMB / g.totalMB, 0.92, 0.97)) : say(t('no_gpu'), ''); },
 };
@@ -157,8 +158,9 @@ const projects = {
 
 // ---------- space: every drive a town ----------
 const computer = {
+  focus: () => partNow('computer/space', 'lot'), panel: panelOf, stand: () => [-0.3, 0.5], close: (f, w) => (w ? [0.1, 0.26, 0.48, 0.84] : [0.14, 0.14, 0.86, 0.86]), way: (p) => (p.pick.startsWith('lot') ? `#computer/space/${p.pick.slice(3)}` : ''),
   title: 'cl_t_computer', slim: 0.46, apart: false, cam: { yaw: -0.16, pitch: 0.78, fov: 0.16 }, room: () => [0.03, 0.24, 0.97, 0.86], narrow: [0.02, 0.04, 0.98, 0.86], when: () => sub() === 'space',
-  drives() { return (S.st.disks || []).filter((d) => d.usedGB + d.freeGB > 0).slice(0, wide() ? 3 : 2).map((d) => { let left = d.usedGB; const l = []; for (const p of (S.st.diskBy?.[d.name]?.parts || []).slice(0, 7)) { const n = Math.min(p.gb, left); if (n < (d.usedGB + d.freeGB) * 0.008) continue; left -= n; const k = FOLDER[p.name.toLowerCase()]; l.push({ name: k ? t(k) : p.name, n }); } l.sort((a, b) => b.n - a.n); if (left > (d.usedGB + d.freeGB) * 0.004) l.push({ name: l.length ? t('dn_other') : t('used'), n: left, rest: true }); return { ...d, items: [...l, { free: true, n: d.freeGB }] }; }); },
+  drives() { return (S.st.disks || []).filter((d) => d.usedGB + d.freeGB > 0).slice(0, wide() ? 3 : 2).map((d) => { let left = d.usedGB; const l = []; for (const p of (S.st.diskBy?.[d.name]?.parts || []).slice(0, 7)) { const n = Math.min(p.gb, left); if (n < (d.usedGB + d.freeGB) * 0.008) continue; left -= n; const k = FOLDER[p.name.toLowerCase()]; l.push({ name: k ? t(k) : p.name, raw: p.name, n }); } l.sort((a, b) => b.n - a.n); if (left > (d.usedGB + d.freeGB) * 0.004) l.push({ name: l.length ? t('dn_other') : t('used'), n: left, rest: true }); return { ...d, items: [...l, { free: true, n: d.freeGB }] }; }); },
   key() { return S.st?.disks?.length ? `${wide()}|${this.drives().map((d) => d.name + d.items.map((x) => `${x.name || ''}${Math.round(x.n / 5)}`).join()).join('|')}` : null; },
   build(m) { const l = this.drives(); const w = 7.6; const gap = 1.0; l.forEach((d, i) => town(m, i, [(i - (l.length - 1) / 2) * (w + gap), 0, 0], w, 3.1, d.items)); },
   data(m, tools) { const { tone } = tools; for (const p of m.parts) { if (p.id.startsWith('lot')) p.fill = tone.neon ? (p.rest ? tone.grey : p.id.endsWith('.0') ? tone.soft : tone.face) : p.rest ? tone.grey : p.id.endsWith('.0') ? tone.fill : tone.soft; if (p.id.startsWith('rim')) glow(m, p.id, p.rest ? tone.dim : tone.rgb[p.id.endsWith('.0') ? 1 : 2], tone, p.rest ? 0.25 : p.id.endsWith('.0') ? 2 : 1.1); } },
@@ -172,7 +174,8 @@ function A(l) { return l.flatMap((d, i) => d.items.map((x, k) => [i, k, x]).filt
 
 // ---------- AI: how full the plan is, who is talking, what is waiting ----------
 const ai = {
-  title: 'cl_t_ai', slim: 0.66, apart: false, cam: { yaw: -0.2, pitch: 0.17, fov: 0.2 }, room: () => [0.03, 0.26, 0.97, 0.86], narrow: [0.02, 0.05, 0.98, 0.84], when: () => !sub(),
+  focus: () => partNow('ai', 'talk:'), panel: panelOf, stand: () => [-0.3, 0.1], close: (f, w) => (w ? [0.07, 0.28, 0.5, 0.76] : [0.08, 0.16, 0.92, 0.84]), way: (p) => (p.pick.startsWith('talk:') ? `#ai/talk/${encodeURIComponent(p.pick.slice(5))}` : ''),
+  title: 'cl_t_ai', slim: 0.66, apart: false, cam: { yaw: -0.2, pitch: 0.17, fov: 0.2 }, room: () => [0.03, 0.26, 0.97, 0.86], narrow: [0.02, 0.05, 0.98, 0.84], when: () => !sub() || sub() === 'talk',
   tanks() { const q = S.ag?.quota || {}; const ids = Object.keys(q).filter((k) => q[k]?.windows?.length); return ids.flatMap((id) => q[id].windows.map((w) => ({ id: `${id}.${w.id}`, name: `${ids.length > 1 ? `${AI_NAME[id] || id} · ` : ''}${t(w.id === 'week' ? 'q_week' : 'q_5h')}`, used: w.used, stop: w.id === 'week' ? 97 : S.ag.limits?.stopAt ?? 90, at: w.resetsAt }))).slice(0, wide() ? 4 : 2); },
   talks() { const rank = { waiting: 0, busy: 1, idle: 2 }; return (S.ag?.sessions || []).filter((s) => !s.job && s.state in rank).sort((a, b) => rank[a.state] - rank[b.state] || (b.since || 0) - (a.since || 0)).slice(0, wide() ? 6 : 2); }, waits() { return (S.ag?.outbox || []).filter((x) => x.state === 'waiting').length; },
   key() { return S.ag ? `${wide()}|${this.tanks().map((x) => x.id)}|${this.talks().map((s) => s.key + s.state).join()}|${this.waits()}` : null; },
@@ -180,14 +183,16 @@ const ai = {
   data(m, tools) { for (const q of this.tanks()) fluid(m, `tank:${q.id}`, q.used / 100, tools, q.stop / 100 * 0.85, q.stop / 100); for (const s of this.talks()) { const p = m.get(`talk:${s.key}`); if (p) p.fill = s.state === 'waiting' ? tools.tone.amber : s.state === 'busy' ? tools.tone.soft : tools.tone.face; glow(m, `line:${s.key}`, s.state === 'waiting' ? tools.tone.warning : s.state === 'busy' ? tools.tone.fill : tools.tone.dim, tools.tone, s.state === 'idle' ? 0.25 : 1.8); for (let i = 0; i < 3; i++) { const d = m.get(`dot:${s.key}.${i}`); if (d) d.level = 1; } } },
   screens() { return Object.fromEntries(this.talks().map((s) => [s.key, html`<div class="cl-talk"><b>${s.title || s.folder || AI_NAME[s.ai]}</b><span>${s.state === 'waiting' ? t(s.needs === 'ok' ? 'ses_ok' : 'ses_answer') : t(s.state === 'busy' ? 'cl_ai_busy' : 'cl_ai_idle')}</span></div>`])); },
   caps() { return [...this.tanks().map((q) => ({ id: q.id, spot: `tank:${q.id}`, kind: warn(q.used / q.stop, 0.85, 1), html: html`<b class="num">${Math.round(q.used)}%</b><span>${q.name}</span>` })), wide() && { id: 'tray', spot: 'tray', html: html`<b class="num">${this.waits()}</b><span>${t('wt_t')}</span>` }]; },
-  mid() { const l = this.talks(); const w = l.filter((s) => s.state === 'waiting').length; const b = l.filter((s) => s.state === 'busy').length; return say(w ? t('cl_ai_w', { n: w }) : b ? t('cl_ai_b', { n: b }) : t('cl_ai_none'), this.tanks().length ? t('cl_ai_s') : '', w ? 'warn' : ''); }, click(p) { if (p.pick.startsWith('talk:')) document.querySelector(`[data-goto="${CSS.escape(p.pick.slice(5))}"]`)?.closest('.cv')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); },
+  mid() { const l = this.talks(); const w = l.filter((s) => s.state === 'waiting').length; const b = l.filter((s) => s.state === 'busy').length; return say(w ? t('cl_ai_w', { n: w }) : b ? t('cl_ai_b', { n: b }) : t('cl_ai_none'), this.tanks().length ? t('cl_ai_s') : '', w ? 'warn' : ''); },
 };
 
 // ---------- upkeep: dominoes ----------
 const maint = {
+  focus: () => partNow('computer', 'check:'), panel: panelOf, stand: () => [-0.42, 0.16], close: (f, w) => (w ? [0.12, 0.2, 0.44, 0.86] : [0.2, 0.1, 0.8, 0.9]), way: (p) => (p.pick.startsWith('check:') ? `#computer/home/${p.pick.slice(6)}` : ''),
   title: 'cl_t_maint', slim: 0.44, apart: false, cam: { yaw: -0.36, pitch: 0.2, fov: 0.2 }, room: () => [0.04, 0.27, 0.96, 0.82], narrow: [0.02, 0.06, 0.98, 0.7], key() { return S.checks?.length ? S.checks.map((c) => `${c.ic}${c.ok ? 1 : 0}`).join('|') : null; }, build(m) { dominoes(m, S.checks); },
-  data(m, tools) { S.checks?.forEach((c, i) => { const p = m.get(`check:${i}`); if (p) p.fill = c.ok ? tools.tone.face : tools.tone.amber; glow(m, `line:${i}`, c.ok ? tools.tone.good : tools.tone.warning, tools.tone, 1.7); }); }, caps() { return (S.checks || []).map((c, i) => ({ id: String(i), spot: `check:${i}`, pick: `check:${i}`, kind: c.ok ? '' : 'warn', html: html`<b>${c.t}</b><span>${c.ok ? '✓' : t('cl_mt_no')}</span>` })); },
+  data(m, tools) { S.checks?.forEach((c, i) => { const p = m.get(`check:${i}`); if (p) p.fill = c.ok ? tools.tone.face : tools.tone.amber; glow(m, `line:${i}`, c.ok ? tools.tone.good : tools.tone.warning, tools.tone, 1.7); }); }, caps() { return (S.checks || []).map((c, i) => ({ id: String(i), spot: `check:${i}`, pick: `check:${c.ic}`, href: `#computer/home/${c.ic}`, kind: c.ok ? '' : 'warn', html: html`<b>${c.t}</b><span>${c.ok ? '✓' : t('cl_mt_no')}</span>` })); },
   mid() { const l = S.checks || []; const bad = l.filter((c) => !c.ok).length; return l.length ? say(bad ? t('ck_some', { n: bad }) : t('ck_all'), t('cl_mt_s')) : ''; },
 };
 
+lotsFrom(() => computer.drives(), () => sceneUpdate());
 export const SCENES = { overview, all, services, gpu, models, projects, computer, ai, maint };

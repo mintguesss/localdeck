@@ -1,19 +1,20 @@
 import { t, setLang, getLang } from './i18n.js';
 import { loadReport, reportView, loadOom, oomView, loadModes, modeCard, modeBar, editModes, loadBackups, loadPlugins, setupStart, setupTick } from './features.js';
 import { loginForm, pairFromLink, pairCard } from './signin.js';
-import { leadBox, nowBox, pulse, svcTiles, svcCards, fold } from './pages.js';
+import { leadBox, nowBox, pulse, svcTiles, svcCards, svcLine, fold } from './pages.js';
 import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from './projects.js';
 import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton, toolsBind, toolsSkeleton } from './agents.js';
 import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint } from './library.js';
 import { icon } from './icons.js';
-import { AT, ROOT } from './base.js';
+import { AT, ROOT, partAt } from './base.js';
 import { LOOK, PRESETS, applyLook, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook, styleRow } from './look-panel.js';
 import { copy } from './agent-tools.js';
 import { askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
 import { rig, sceneLook, scenePlace, sceneUpdate } from './scene.js';
+import { board } from './pictures.js';
 import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
-import { allBind, allSkeleton, allView } from './all.js';
+import { allBind, allPick, allSkeleton, allStay, allView } from './all.js';
 import { openFind } from './find.js';
 import { computerSkeleton, computerBind, computerUpdate } from './computer.js';
 // features.js imports these back; both sides only use them once everything is loaded.
@@ -84,17 +85,16 @@ applySize(); document.documentElement.addEventListener('ld-look', () => sceneLoo
 // ---------- app state ----------
 const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, calls: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
 const VIEWS = ['all', 'overview', 'computer', 'services', 'gpu', 'ai', 'projects', 'models', 'settings', 'setup'];
-// The menu: six places. Pages that belong together share one, with tabs of their own.
-const NAV = [['home', 'home'], ['computer', 'screen'], ['services', 'server'], ['gpu', 'chip'], ['ai', 'chat'], ['projects', 'folder']]; const PLACE = { all: 'home', overview: 'home', models: 'projects' }; const placeOf = (v) => PLACE[v] || v;
-const homeLink = () => (S.cfg.linked && !AT ? '#all' : '#overview'); const navName = (k) => t({ home: 'nav_home', gpu: 'nav_gpu' }[k] || k);
+// The menu: six places, and a seventh once computers are linked. Pages that belong together share one, with tabs of their own.
+const NAV = [['home', 'home'], ['computer', 'screen'], ['services', 'server'], ['gpu', 'chip'], ['ai', 'chat'], ['projects', 'folder'], ['all', 'link']]; const PLACE = { overview: 'home', models: 'projects' }; const placeOf = (v) => PLACE[v] || v;
+const navName = (k) => t({ home: 'nav_home', gpu: 'nav_gpu', all: 'nav_all' }[k] || k); const together = () => Boolean(S.cfg.linked || AT);
 const tabsOf = (label, list) => html`<nav class="subtabs glass" aria-label="${label}">${list.map(([href, text, on]) => html`<a href="${href}" class="${on ? 'on' : ''}" ${on ? raw('aria-current="page"') : ''}>${text}</a>`)}</nav>`;
-const homeTabs = (cur) => (S.cfg.linked || AT ? tabsOf(t('nav_home'), [[AT ? '/#all' : '#all', t('all_t'), cur === 'all'], ['#overview', AT || t('home_one'), cur === 'overview']]) : '');
 const projectTabs = (cur) => tabsOf(t('projects'), [['#projects', t('projects'), cur === 'projects'], ['#models', t('models'), cur === 'models']]);
 
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
   const i = gpuIds.indexOf(id);
-  return i >= 0 && i < 6 ? `var(--s${i + 1})` : 'var(--s-other)';
+  return i >= 0 && i < 7 ? `var(--s${i + 1})` : 'var(--s-other)';
 }
 const svcName = (id) => (id === '_other' ? t('other') : S.cfg?.services.find((s) => s.id === id)?.name || id);
 
@@ -127,7 +127,7 @@ function showLogin(error) {
 }
 
 function shell() {
-  const nav = (cls) => NAV.map(([k, pic]) => html`<a href="${k === 'home' ? homeLink() : `#${k}`}" data-v="${k}" class="${cls}">${cls === 'bn' ? icon(pic) : ''}${navName(k)}</a>`);
+  const nav = (cls) => NAV.filter(([k]) => k !== 'all' || together()).map(([k, pic]) => html`<a href="${k === 'home' ? '#overview' : k === 'all' && AT ? '/#all' : `#${k}`}" data-v="${k}" class="${cls}">${cls === 'bn' ? icon(pic) : ''}${navName(k)}</a>`);
   set($('#app'), html`<div class="shell">
     <header class="top glass">
       <div class="brand"><img src="icon.svg" alt=""><span class="word">LocalDeck</span><button type="button" class="hostb" id="hostBtn" title="${t('sw_title')}" aria-haspopup="true" aria-expanded="false"><span id="hostName"></span><i aria-hidden="true"></i></button></div>
@@ -187,15 +187,15 @@ S.redraw = () => { if ($('#view')) route(true); };
 let raf = 0;
 function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; update(); }); }
 
-const PICK = { projects: () => projectsPick(), models: () => modelsPick() }; // pages where the address also says which item is open
+const PICK = { projects: () => projectsPick(), models: () => modelsPick(), all: () => allPick() }; // pages where the address also says which item is open
 function route(anew = false) {
-  const before = S.view; let v = (location.hash || (S.cfg.linked && !AT && !S.demo ? '#all' : '#overview')).slice(1).split('/')[0]; if (v === 'all' && AT) { location.href = '/#all'; return; }
+  const before = S.view; let v = (location.hash || '#overview').slice(1).split('/')[0]; if (v === 'all' && AT) { window.history.replaceState(null, '', '#overview'); v = 'overview'; } // working together is shown at the address itself, never through another computer
   // addresses from before these moved: upkeep is on the computer's first tab, the assistant opens over any page
-  if (v === 'maint') { window.history.replaceState(null, '', '#computer'); v = 'computer'; } if (v === 'assistant') { const back = $('#view')?.childElementCount && before ? before : homeLink().slice(1); window.history.replaceState(null, '', `#${back}`); openAsk(); if ($('#view')?.childElementCount) return; v = back; }
+  if (v === 'maint') { window.history.replaceState(null, '', '#computer'); v = 'computer'; } if (v === 'assistant') { const back = $('#view')?.childElementCount && before ? before : 'overview'; window.history.replaceState(null, '', `#${back}`); openAsk(); if ($('#view')?.childElementCount) return; v = back; }
   S.view = VIEWS.includes(v) ? v : 'overview';
   document.querySelectorAll('.shell a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === placeOf(S.view)));
-  if (anew !== true && S.view === before && ((PICK[S.view] && $('#view .split')) || (S.view === 'overview' && rig() && $('#leadBox')))) { PICK[S.view]?.(); askTick(); return sceneUpdate(); }
-  const view = $('#view'); view.onclick = null;
+  if (anew !== true && S.view === before && ((PICK[S.view] && ($('#view .split') || (S.view === 'all' && allStay()))) || (rig() && partAt().page === S.page && $('#view').childElementCount))) { PICK[S.view]?.(); askTick(); return sceneUpdate(); }
+  const view = $('#view'); view.onclick = null; S.page = partAt().page;
   set(view, SKELETON[S.view]()); view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
   BIND[S.view]?.();
   loadSide();
@@ -211,9 +211,11 @@ function update() {
 
 // ================= views =================
 const SKELETON = {
-  all: () => html`${homeTabs('all')}${allSkeleton()}`,
-  overview: () => html`${homeTabs('overview')}<div class="stack">
-    ${rig() ? html`<section class="glass card slim load" id="leadBox"></section><section class="glass card slim" id="aiBar" hidden></section><section class="glass card slim" id="modeBar" hidden></section>` : html`<header class="glass headline"><section class="load" id="leadBox"></section><section id="modeBar" hidden></section><section id="aiBar" hidden></section></header>`}
+  all: () => allSkeleton(),
+  overview: () => html`<div class="stack">
+    <section class="glass card slim load" id="leadBox"></section>
+    <section class="glass card slim" id="aiBar" hidden></section>
+    <section class="glass card slim" id="modeBar" hidden></section>
     <div class="grid home">
       <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
       <section class="glass card now" id="nowBox"></section>
@@ -225,7 +227,7 @@ const SKELETON = {
       <section class="glass card" id="peersCard" hidden><h2>${t('machines')}<span class="spacer"></span><a class="btn sm" id="allLink" href="#all">${t('all_t')}</a></h2><div class="list" id="peersBox"></div></section>
       <section class="glass card" id="digestCard" hidden><h2>${t('digest')}</h2><div id="digestBox"></div></section>
     </div></div>`,
-  services: () => html`<div class="stack"><section class="glass card slim" id="svcTools"></section><div class="stack" id="svcCards"></div><section class="glass card"><h2>${t('modes')}<span class="spacer"></span><button class="btn sm" id="modeEdit">${t('edit_modes')}</button></h2><div id="modeBox"></div></section></div>`,
+  services: () => html`<div class="stack"><section class="glass card slim" id="svcTools"></section><section class="glass card calm" id="svcLine" hidden></section><div class="stack" id="svcCards"></div><section class="glass card"><h2>${t('modes')}<span class="spacer"></span><button class="btn sm" id="modeEdit">${t('edit_modes')}</button></h2><div id="modeBox"></div></section></div>`,
   gpu: () => html`<div class="stack">
     <div class="grid g-hero">
       <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
@@ -253,7 +255,7 @@ const SKELETON = {
 const UPDATE = {
   all() { allView(); },
   overview() { leadBox(); aiBar(); modeBar(); nowBox(); vramHero(); schedBox(); history(); svcTiles(); machines(); nextBox(); },
-  services() { modeCard(); svcCards(); },
+  services() { modeCard(); svcLine(); svcCards(); },
   setup() { setupTick(); },
   computer() { computerUpdate(); maint(); },
   gpu() { vramHero(); schedBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
@@ -321,12 +323,12 @@ function vramHero() {
   if (!p) { set(el, html`${gpuPicker()}<div class="hero-label">${t('vram')}</div><div class="muted mt">${t('no_gpu')}</div>`); return bindGpuPick(el); }
   const { g, parts, sys } = p;
   const pct = (mb) => `${(mb / g.totalMB * 100).toFixed(2)}%`;
-  const segs = parts.map((x) => html`<i style="width:${pct(x.mb)};--c:${seriesColor(x.id === '_other' ? '' : x.id)};background:var(--c)" title="${svcName(x.id)}: ${gb(x.mb)}"></i>`);
+  const segs = parts.map((x) => html`<i style="width:${pct(x.mb)};background:${seriesColor(x.id === '_other' ? '' : x.id)}" title="${svcName(x.id)}: ${gb(x.mb)}"></i>`);
   if (sys > 64) segs.push(html`<i style="width:${pct(sys)};background:var(--s-other);opacity:.5" title="system: ${gb(sys)}"></i>`);
   set(el, html`${gpuPicker()}<div class="row"><div class="hero-label">${t('vram')} · ${g.name}</div></div>
     <div class="hero-num num">${big(g.usedMB / 1024)}<small>/ ${one(g.totalMB / 1024)} GB</small></div>
     <div class="muted small num">${t('free')} ${gb(g.totalMB - g.usedMB)} · ${t('gpu_util')} ${g.utilPct ?? '–'}%${g.utilPeakPct != null && g.utilPeakPct !== g.utilPct ? ` (${t('util_peak')} ${g.utilPeakPct}%)` : ''} · ${t('temp')} ${g.tempC ?? '–'}°C · ${t('power')} ${g.powerW != null ? Math.round(g.powerW) : '–'} W</div>
-    <div class="segbar mt" role="img" aria-label="${t('vram')}">${segs}</div>
+    ${S.view === 'gpu' && !rig() ? board([...parts, ...(sys > 64 ? [{ id: '_sys', mb: sys }] : [])], g.totalMB, (id) => (id === '_sys' ? 'var(--s-other)' : seriesColor(id === '_other' ? '' : id)), (id) => (id === '_sys' ? 'system' : svcName(id))) : html`<div class="segbar mt" role="img" aria-label="${t('vram')}">${segs}</div>`}
     <div class="legend">${parts.map((x) => html`<span><i class="sw" style="background:${seriesColor(x.id === '_other' ? '' : x.id)}"></i>${svcName(x.id)} <b class="num">${gb(x.mb)}</b></span>`)}${sys > 64 ? html`<span><i class="sw" style="background:var(--s-other);opacity:.5"></i>system <b class="num">${gb(sys)}</b></span>` : ''}</div>`);
   bindGpuPick(el);
 }
@@ -407,11 +409,10 @@ function areaChart(el, h, { low = 0, bare = false, table = false, label = '', ga
       + `<path d="M${top.join('L')}" fill="none" stroke="${c}" stroke-opacity="${a}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }).join('')).join('');
   const totalLine = runs.map((run) => `<path class="total-line" d="M${run.map((i) => `${x(h[i].t).toFixed(1)},${y(h[i].used).toFixed(1)}`).join('L')}"/>`).join('');
-  const end = h.at(-1); const now = low || long ? '' : `<g class="now-dot" transform="translate(${x(end.t).toFixed(1)} ${y(end.used).toFixed(1)})"><circle r="9"/><circle r="3.5"/></g>`;
   const ticks = (low ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(total * f)}" y2="${y(total * f)}"/><text class="axis-text" x="${L - 6}" y="${y(total * f) + 5}" text-anchor="end">${(total * f / 1024).toFixed(0)}G</text>`).join('');
   const tl = [t0, (t0 + t1) / 2, t1].map((tt, i) => `<text class="axis-text" x="${x(tt)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${esc(long ? new Date(tt).toLocaleString(getLang(), { month: 'numeric', day: 'numeric', hour: '2-digit' }) : new Date(tt).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' }))}</text>`).join('');
   set(el, html`${bare ? '' : html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span>`)}<span><i class="sw" style="background:var(--text);height:2px"></i>${t('used')}</span></div>`}
-    <div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${ticks}${areas}${totalLine}${now}${tl}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`)}<div class="tip" hidden></div></div>`);
+    <div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${ticks}${areas}${totalLine}${tl}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`)}<div class="tip" hidden></div></div>`);
   const svg = el.querySelector('svg'); const tip = el.querySelector('.tip'); const cross = el.querySelector('.cross');
   const move = (ev) => {
     const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * (W / r.width);

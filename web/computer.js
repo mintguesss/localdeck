@@ -5,6 +5,7 @@ import { t, getLang } from './i18n.js';
 import { $, S, html, raw, set, gb, ago, pill, toast, api, svcName, areaChart } from './app.js';
 import { fold } from './pages.js';
 import { maintBind, maintSkeleton } from './library.js';
+import { pool, radar, shelf, tanks, tiles } from './pictures.js';
 import { rig } from './scene.js';
 
 // 1 GB = 1024³ here, so the numbers match what Windows Explorer shows
@@ -24,7 +25,7 @@ const row = (left, right, cls = '') => html`<div class="it ${cls}"><div class="g
 
 // ================= shell =================
 const tabNow = () => { const x = location.hash.split('/')[1]; return TABS.includes(x) ? x : 'home'; };
-export const computerSkeleton = () => html`<nav class="subtabs glass" id="pcTabs" aria-label="${t('computer')}"></nav><div class="stack ${tabNow() === 'home' && !rig() ? 'pc-home' : ''}"><div id="pcJobs"></div>${tabNow() === 'home' ? maintSkeleton() : ''}<div id="pcBody" class="stack"></div></div>`;
+export const computerSkeleton = () => html`<nav class="subtabs glass" id="pcTabs" aria-label="${t('computer')}"></nav><div class="stack"><div id="pcJobs"></div>${tabNow() === 'home' ? html`<div id="pcTop"></div>${maintSkeleton()}` : ''}<div id="pcBody" class="stack"></div></div>`;
 export function computerBind() {
   C.tab = tabNow(); if (C.tab === 'home') maintBind();
   set($('#pcTabs'), TABS.map((x) => html`<a href="#computer/${x}" class="${x === C.tab ? 'on' : ''}" ${x === C.tab ? raw('aria-current="page"') : ''}>${t(`pc_${x}`)}</a>`));
@@ -112,10 +113,9 @@ async function home() {
   const slow = d.slow; const f = h?.findings || [];
   const need = f.filter((x) => x.level !== 'info'); const note = f.filter((x) => x.level === 'info');
   const hrow = (x) => row(html`<div class="name">${t(`hl_${x.code.replace(/-/g, '_')}`, x)}</div><div class="muted">${tx(`hf_${x.code.replace(/-/g, '_')}`)}</div>${x.list?.length ? html`<div class="faint small">${x.list.join(' · ')}</div>` : ''}`, x.level === 'info' ? '' : pill(LEVEL[x.level], t(`lv_${x.level}`)));
-  const tube = (name, used, total, text, c = '') => html`<div class="al-m"><span>${name}</span><div class="mono" role="img" aria-label="${name} ${Math.round(used / total * 100)}%"><i class="t0" style="width:${(used / total * 100).toFixed(1)}%${c ? `;background:${c}` : ''}"></i></div><b class="num">${text}</b></div>`;
-  const full = rig() ? '' : html`<div class="al-ms">${m ? tube(t('ram'), m.totalMB - m.freeMB, m.totalMB, `${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}`) : ''}${(d.disks || []).map((x) => tube(`${t('disk')} ${x.name}`, x.usedGB, (x.usedGB + x.freeGB) || 1, `${t('free')} ${Math.round(x.freeGB)} GB`, fill(x)))}</div>`;
-  body(card(t('pc_now'), html`${full}<p class="pc-f">${full ? '' : (d.disks || []).map((x) => html`<span>${t('disk')} ${x.name} ${t('free')} ${Math.round(x.freeGB)} GB</span>`).flatMap((x, i) => (i ? [' · ', x] : [x]))}${m && !full ? ` · ${t('ram')} ${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}` : ''}${d.uptimeDays != null ? `${full ? '' : ' · '}${t('uptime_days', { n: d.uptimeDays })}` : ''}</p><div class="row mt">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div>`),
-    card(t('slow_title'), html`<p class="muted small" style="margin-top:0">${t('slow_hint')}</p><div class="row"><button class="btn primary" id="slowGo">${t('slow_go')}</button>${slow ? html`<span class="faint small">${ago(slow.at)}</span>` : ''}</div>
+  const tk = [m && { name: t('ram'), used: 1 - m.freeMB / m.totalMB, free: Math.round(m.freeMB / 1024), unit: t('pi_gbfree'), note: t('pi_of', { x: gb(m.totalMB) }), state: m.freeMB / m.totalMB < 0.05 ? 'bad' : m.freeMB / m.totalMB < 0.1 ? 'warn' : '', href: '#computer/memory' }, ...(d.disks || []).map((x) => ({ name: `${t('disk')} ${x.name}`, used: x.usedGB / (x.usedGB + x.freeGB || 1), free: Math.round(x.freeGB), unit: t('pi_gbfree'), note: t('pi_of', { x: `${Math.round(x.usedGB + x.freeGB)} GB` }), state: { 'var(--critical)': 'bad', 'var(--warning)': 'warn' }[fill(x)] || '', href: '#computer/space' }))].filter(Boolean);
+  set($('#pcTop'), card(t('pc_now'), html`${tanks(tk)}${d.uptimeDays != null ? html`<p class="pc-f">${t('uptime_days', { n: d.uptimeDays })}</p>` : ''}<div class="row mt">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div>`));
+  body(card(t('slow_title'), html`<p class="muted small" style="margin-top:0">${t('slow_hint')}</p><div class="row"><button class="btn primary" id="slowGo">${t('slow_go')}</button>${slow ? html`<span class="faint small">${ago(slow.at)}</span>` : ''}</div>
       <div id="slowBox">${slow ? html`${slow.causes.some((c) => c.weight >= 30) ? '' : html`<div class="mt">${pill('good', t('slow_none'))}</div>`}${slow.causes.length ? html`<div class="list mt">${slow.causes.map(cause)}</div>` : ''}
         <div class="chips mt small faint num">CPU ${slow.facts.cpuPct}% · ${t('ram')} ${Math.round(100 - slow.facts.memFreeMB / slow.facts.memTotalMB * 100)}%${slow.facts.diskBusyPct != null ? ` · ${t('disk_busy')} ${slow.facts.diskBusyPct}%` : ''} · ${(slow.facts.cpuTop || []).slice(0, 3).map((c) => `${c.name} ${c.pct}%`).join(', ')}</div>` : ''}</div>`),
     card(t('health_title'), html`${!h ? html`<div class="muted">${t('health_wait')}</div>` : html`${need.length ? html`<div class="list">${need.map(hrow)}</div>` : html`<div>${pill('good', t('health_ok'))}</div>`}${note.length ? html`<div class="mt">${fold('pc-notes', t('pc_notes'), html`<div class="list">${note.map(hrow)}</div>`, { note: String(note.length) })}</div>` : ''}`}`, html`<span class="faint plain">${h ? ago(h.at) : ''}</span><button class="btn" id="hlGo">${t('rescan')}</button>`, 'pcHealth'));
@@ -141,17 +141,19 @@ const groupOf = (x) => ({ clean: 'clean', app: 'app', uninstall: 'app', system: 
 function sizeGroups(list, max) {
   return ['yours', 'clean', 'app', 'keep', 'system'].map((k) => { const l = list.filter((x) => groupOf(x) === k); if (!l.length) return ''; return fold(`sz-${k}`, t(`sg_${k}`), l.map((x) => sizeRow(x, max)), { start: k === 'yours' || k === 'app', note: `${bytes(l.reduce((a, x) => a + x.bytes, 0))} · ${t(`sgd_${k}`)}` }); });
 }
+const map = (d) => { const l = d.biggest.filter((x) => !x.rest).slice(0, 26); return tiles(l.map((x) => ({ ...x, n: x.bytes, kind: groupOf(x) })), d.scan.total - l.reduce((a, x) => a + x.bytes, 0), bytes); };
 const KIND_ORDER = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)'];
+export async function browseTo(root, path) { C.root = root; C.path = path; await space(); $('#browse')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 async function space() {
   const q = new URLSearchParams(); if (C.root) q.set('root', C.root); if (C.path) q.set('path', C.path);
   const d = await get(`disk?${q}`); if (!d) return; C.root = d.root; const s = d.scan; const max = d.biggest?.[0]?.bytes || 1; const fmax = d.folder?.children[0]?.bytes || 1;
   const kinds = (d.kinds || []).filter((k) => k.kind !== 'other').slice(0, 6); const ksum = s ? s.total : 1; const krest = s ? s.total - kinds.reduce((a, k) => a + k.bytes, 0) : 0;
+  const kindBar = s ? html`<div class="segbar" role="img" aria-label="${t('by_kind')}">${kinds.map((k, i) => html`<i style="width:${(k.bytes / ksum * 100).toFixed(2)}%;background:${KIND_ORDER[i]}" title="${t(`kd_${k.kind}`)}: ${bytes(k.bytes)}"></i>`)}<i style="width:${(krest / ksum * 100).toFixed(2)}%;background:var(--s-other)" title="${t('kd_other')}: ${bytes(krest)}"></i></div>
+        <div class="legend">${kinds.map((k, i) => html`<span><i class="sw" style="background:${KIND_ORDER[i]}"></i>${t(`kd_${k.kind}`)} <b class="num">${bytes(k.bytes)}</b></span>`)}<span><i class="sw" style="background:var(--s-other)"></i>${t('kd_other')} <b class="num">${bytes(krest)}</b></span></div>` : ''; const pic = !s ? '' : rig() || !d.biggest.length ? kindBar : map(d);
   body(card(t('pc_space'), html`<div class="gpus">${d.drives.map((x) => { const tot = (x.usedGB || 0) + (x.freeGB || 0); return html`<button type="button" class="gpu-pick ${x.root === d.root ? 'on' : ''}" data-root="${x.root}" aria-pressed="${x.root === d.root}"><span class="row small"><b>${x.root}</b><span class="grow"></span><span class="num">${x.freeGB != null ? `${t('free')} ${Math.round(x.freeGB)} GB` : ''}</span></span><span class="meter"><i style="width:${tot ? (x.usedGB / tot * 100).toFixed(1) : 0}%;background:${fill(x)}"></i></span><span class="faint small">${x.scannedAt ? `${t('pc_scanned')} ${ago(x.scannedAt)}` : t('not_scanned')}</span></button>`; })}</div>
-      ${s ? html`<div class="segbar" role="img" aria-label="${t('by_kind')}">${kinds.map((k, i) => html`<i style="width:${(k.bytes / ksum * 100).toFixed(2)}%;background:${KIND_ORDER[i]}" title="${t(`kd_${k.kind}`)}: ${bytes(k.bytes)}"></i>`)}<i style="width:${(krest / ksum * 100).toFixed(2)}%;background:var(--s-other)" title="${t('kd_other')}: ${bytes(krest)}"></i></div>
-        <div class="legend">${kinds.map((k, i) => html`<span><i class="sw" style="background:${KIND_ORDER[i]}"></i>${t(`kd_${k.kind}`)} <b class="num">${bytes(k.bytes)}</b></span>`)}<span><i class="sw" style="background:var(--s-other)"></i>${t('kd_other')} <b class="num">${bytes(krest)}</b></span></div>
-        <div class="faint small mt">${t('scan_note', { n: s.files.toLocaleString(), d: s.denied })}</div>` : html`<p class="muted">${t('scan_first')}</p>`}`, html`<button class="btn sm primary" id="scanGo">${t(s ? 'scan_again' : 'scan_now')}</button>`),
+      ${s ? html`${pic}<div class="faint small mt">${t('scan_note', { n: s.files.toLocaleString(), d: s.denied })}</div>` : html`<p class="muted">${t('scan_first')}</p>`}`, html`<button class="btn sm primary" id="scanGo">${t(s ? 'scan_again' : 'scan_now')}</button>`),
     card(t('pc_cleanup'), html`<div id="clBox" class="load"></div>`),
-    s ? card(t('biggest'), sizeGroups(d.biggest, max)) : '',
+    s ? card(t('biggest'), html`${pic === kindBar ? '' : kindBar}${sizeGroups(d.biggest, max)}`) : '',
     s ? html`<div class="grid g-2">${card(t('grew'), d.grew.length ? html`<div class="list">${d.grew.map((g) => row(html`<div class="name">${g.name || base(g.path)}</div><div class="faint small path">${dir(g.path)}</div>`, html`<b class="num">+${bytes(g.grew)}</b>`))}</div>` : html`<div class="faint small">${t(s.prevAt ? 'grew_none' : 'grew_first')}</div>`)}${card(t('duplicates'), html`<div id="dupBox" class="faint">${t('pc_loading')}</div>`)}</div>` : '',
     s ? card(t('browse'), html`<div class="row small crumbs">${crumbs(d.folder.path, s ? d.root : '')}<span class="grow"></span><b class="num">${bytes(d.folder.bytes)}</b></div>${d.folder.children.map((x) => sizeRow(x, fmax))}${d.folder.restBytes > 1e6 ? html`<div class="srow faint"><div class="sr-a">${t('small_stuff')}</div><div class="sr-b num">${bytes(d.folder.restBytes)}</div></div>` : ''}`, '', 'browse') : '');
   $('#scanGo').onclick = async () => { const r = await api('/api/computer/scan', { method: 'POST', body: { root: C.root } }); if (r.ok) C.wait.add(r.data.job); else toast(`✕ ${r.data.message}`); pollJobs(); };
@@ -182,7 +184,7 @@ async function dupBox() {
 }
 
 // ================= memory =================
-const APP_COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)'];
+const APP_COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)'];
 const appColor = new Map(); // a program keeps its colour while the page is open
 function foldApps(h) {
   const sum = {}; for (const p of h) for (const [k, v] of Object.entries(p.owners || {})) sum[k] = (sum[k] || 0) + v;
@@ -196,7 +198,7 @@ const memRow = (a, max) => html`<div class="srow"><div class="sr-a"><span class=
 async function memory() {
   const d = await get('apps'); if (!d) return; const max = d.items[0]?.mb || 1; const rep = C.memDays ? await get(`memory?days=${C.memDays}`) : null; const h = foldApps(rep ? rep.series : d.history);
   body(card(t('pc_memory'), html`<div class="hero-num num" style="font-size:38px">${d.mem ? (( d.mem.totalMB - d.mem.freeMB) / 1024).toFixed(1) : '–'}<small>/ ${d.mem ? (d.mem.totalMB / 1024).toFixed(0) : '–'} GB</small></div><div id="memChart" class="mt"></div>`, html`<span class="seg">${[0, 1, 7, 30].map((n) => html`<button class="${C.memDays === n ? 'on' : ''}" data-days="${n}">${n ? t(`days_${n}`) : t('last_hour')}</button>`)}</span>`),
-    card(t('who_uses_mem'), html`<p class="muted small" style="margin-top:0">${t('end_hint')}</p>${d.items.slice(0, 8).map((a) => memRow(a, max))}${d.items.length > 8 ? fold('mem-rest', t('mem_rest'), d.items.slice(8, 40).map((a) => memRow(a, max)), { note: gb(d.items.slice(8).reduce((x, a) => x + a.mb, 0)) }) : ''}<div class="faint small mt">${t('mem_note')}</div>`));
+    card(t('who_uses_mem'), html`<p class="muted small" style="margin-top:0">${t('end_hint')}</p>${pool(d.items.map((a) => ({ key: a.key, name: a.name, n: a.mb, can: a.end.ok })), (a) => appColor.get(a.name) || 'var(--s-other)')}${fold('mem-list', t('pi_list'), d.items.slice(0, 40).map((a) => memRow(a, max)), { note: String(d.items.length) })}<div class="faint small mt">${t('mem_note')}</div>`));
   areaChart($('#memChart'), h, { label: t('pc_memory'), gap: rep ? rep.stepMs * 1.5 : 5 * 60000, long: C.memDays > 1, nameOf: (id) => (id === '_other' ? t('other') : id), colorOf: (id) => (id === '_other' ? 'var(--s-other)' : appColor.get(id)) });
   bind('[data-days]', (x) => { C.memDays = Number(x.days); memory(); }); bind('[data-end]', (x) => confirmRun('end', { key: x.end })); bind('[data-force]', (x) => confirmRun('end', { key: x.force, force: true }));
 }
@@ -205,7 +207,7 @@ async function memory() {
 async function startup() {
   const d = await get('startup'); if (!d) return; const on = d.items.filter((e) => e.enabled).length;
   const srow = (e) => html`<div class="it"><span class="switch"><input type="checkbox" data-st="${e.id}" ${e.enabled ? raw('checked') : ''} ${e.admin || (e.self && e.enabled) ? raw('disabled') : ''} aria-label="${e.title}"><i></i></span><div class="grow"><div class="name">${e.title} <span class="chip">${t(`ss_${e.source.replace(/-/g, '_')}`)}</span>${e.service ? html` <span class="chip">${t('in_services')}</span>` : ''}</div><div class="faint small ellipsis" title="${e.command}">${e.command}</div>${e.admin ? html`<div class="faint small">${t('needs_admin')}</div>` : ''}</div>${e.nowMB ? html`<span class="small num">${t('uses_now', { x: gb(e.nowMB) })}</span>` : ''}</div>`;
-  body(card(t('pc_startup'), html`<p class="muted small" style="margin-top:0">${t('startup_hint')}</p><div class="list">${d.items.filter((e) => e.enabled).map(srow)}</div>${d.items.some((e) => !e.enabled) ? fold('st-off', t('startup_off'), html`<div class="list">${d.items.filter((e) => !e.enabled).map(srow)}</div>`, { note: String(d.items.length - on) }) : ''}`, html`<span class="faint small plain">${t('on_n', { n: on, m: d.items.length })}</span>`));
+  body(card(t('pc_startup'), html`${shelf(d.items.filter((e) => e.enabled && e.nowMB))}<p class="muted small" style="margin-top:0">${t('startup_hint')}</p><div class="list">${d.items.filter((e) => e.enabled).map(srow)}</div>${d.items.some((e) => !e.enabled) ? fold('st-off', t('startup_off'), html`<div class="list">${d.items.filter((e) => !e.enabled).map(srow)}</div>`, { note: String(d.items.length - on) }) : ''}`, html`<span class="faint small plain">${t('on_n', { n: on, m: d.items.length })}</span>`));
   $('#pcBody').querySelectorAll('[data-st]').forEach((c) => { c.onchange = async () => { const want = c.checked; c.checked = !want; await confirmRun('startup', { id: c.dataset.st, on: want }); }; });
 }
 async function updates() {
@@ -218,7 +220,7 @@ async function updates() {
 async function network() {
   const d = await get('network'); if (!d) return; const part = (scope) => d.ports.filter((p) => p.scope === scope);
   const list = (l) => (l.length ? html`<div class="list">${l.map((p) => row(html`<div class="name"><span class="num">${p.dynamic ? t('dyn_port') : p.port}</span> ${p.service ? svcName(p.service) : p.name}</div><div class="faint small">${p.known ? t(`pt_${p.known.replace(/-/g, '_')}`) : p.service ? p.name : t('pt_unknown')}</div>`, html`${p.risky ? pill('critical', t('risky')) : ''}${p.ok ? '' : html`${pill('warning', t('new_port'))}<button class="btn sm" data-ok="${p.key}">${t('i_know')}</button>`}`))}</div>` : html`<div class="faint small">${t('none')}</div>`);
-  body(card(t('net_all'), html`<p class="muted small" style="margin-top:0">${t('net_all_hint')}</p>${list([...part('all'), ...part('lan')])}`), card(t('net_tail'), html`<p class="muted small" style="margin-top:0">${t('net_tail_hint')}</p>${list(part('tailnet'))}`));
+  body(html`<section class="glass card calm rd-w">${radar(d.ports, (p) => (p.service ? svcName(p.service) : p.name))}<div><h2>${t('net_all')}</h2><p class="muted small" style="margin-top:0">${t('net_all_hint')}</p>${list([...part('all'), ...part('lan')])}<h2 class="mt">${t('net_tail')}</h2><p class="muted small" style="margin-top:0">${t('net_tail_hint')}</p>${list(part('tailnet'))}</div></section>`);
   bind('[data-ok]', async (x) => { await api('/api/computer/ports/ok', { method: 'POST', body: { key: x.ok } }); network(); });
 }
 

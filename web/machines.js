@@ -14,6 +14,8 @@ const mood = (p) => (p.ok == null ? 'idle' : !p.ok ? 'critical' : p.services.dow
 const hereName = () => AT || S.cfg?.ui?.name || S.st?.host || '';
 // Asked at this address itself, also while it shows another computer.
 const root = async (path, body) => { const r = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'x-localdeck': '1', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }; };
+// Which page to open over there: the one about all of them is only here.
+const pageThere = () => (S.view === 'all' ? 'overview' : S.view);
 const trim = (u) => String(u || '').replace(/\/+$/, '');
 
 let going = false;
@@ -21,7 +23,7 @@ let going = false;
 // there may use other names, so the address decides.
 export async function goTo(name) {
   if (going) return; if (S.demo) return toast(t('link_demo'));
-  going = true; toast(t('sw_going', { x: name }), 8000); const page = S.view; const p = (S.st?.peers || []).find((x) => x.name === name);
+  going = true; toast(t('sw_going', { x: name }), 8000); const page = pageThere(); const p = (S.st?.peers || []).find((x) => x.name === name);
   try {
     let to = name;
     if (AT) { const h = (await root('/api/peers/here')).data; const same = h.peers?.find((x) => trim(x.url) === trim(p?.url)); if ((p && h.url && trim(p.url) === trim(h.url)) || (!same && name === h.name)) { location.href = `/#${page}`; return; } if (same) to = same.name; }
@@ -57,7 +59,7 @@ export function hostBind() {
     draw(AT ? { name: '…', peers: [{ name: AT }] } : { peers: S.st?.peers }); if (AT) { const r = await root('/api/peers/here').catch(() => null); if (r?.status === 401) location.href = '/'; if (r?.ok) draw(r.data); }
     m.querySelector('[data-all], [data-to], [data-machines]')?.focus({ preventScroll: true });
   };
-  const leave = (to) => { if (!to) location.href = `/#${S.view}`; else if (!AT) goTo(to); else root('/api/peers/go', { name: to, page: S.view }).then((r) => { if (r.ok) location.href = r.data.url; else toast(`✕ ${t(r.data.code || 'peer_silent')}`, 7000); }); };
+  const leave = (to) => { if (!to) location.href = `/#${pageThere()}`; else if (!AT) goTo(to); else root('/api/peers/go', { name: to, page: pageThere() }).then((r) => { if (r.ok) location.href = r.data.url; else toast(`✕ ${t(r.data.code || 'peer_silent')}`, 7000); }); };
   b.onclick = (e) => { e.stopPropagation(); show(m.hidden); };
   m.onclick = (e) => { const g = e.target.closest('[data-to]'); const a = e.target.closest('[data-machines]'); if (g || a || e.target.closest('[data-all]')) show(false); if (g) leave(g.dataset.to); if (a) openMachines(); };
   m.onkeydown = (e) => { const all = [...m.querySelectorAll('[data-all], [data-to], [data-machines]')]; const i = all.indexOf(document.activeElement); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus(); } };

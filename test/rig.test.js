@@ -8,6 +8,9 @@ import { MAT, Model, curve, roundRect } from '../web/rig/kit.js';
 import { apply, look, lens, mul, onto, place, project, turn } from '../web/rig/math.js';
 import * as T from '../web/rig/things.js';
 import { cleanLook } from '../src/look.js';
+import { partAt } from '../web/base.js';
+import { kindOf } from '../web/compare.js';
+import { atPath } from '../src/server/via.js';
 import { RIG, RIG_PRESETS, LOOK, PRESETS, contrast, pack, palette, presetsOf, toLch, unpack } from '../web/look.js';
 
 const make = (fn) => { const m = new Model(); m.screens = []; m.spots = {}; fn(m); return m; };
@@ -46,7 +49,7 @@ test('rig is a second style: the first stays the default, and each keeps its own
 });
 
 test('rig: pages it does not know keep working, and its words exist', () => {
-  const read = (f) => fs.readFileSync(path.join(import.meta.dirname, '..', 'web', f), 'utf8'); const words = read('i18n.js'); const code = read('rig/scenes.js') + read('rig/stage.js') + read('look-panel.js'); for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) assert.ok(new RegExp(`\\b${m[1]}:`).test(words), m[1]); for (const m of code.matchAll(/title: '([\w-]+)'/g)) assert.ok(words.includes(`${m[1]}:`), m[1]); for (const k of Object.keys(RIG_PRESETS)) assert.ok(words.includes(`lk_p_${k}:`), k);
+  const read = (f) => fs.readFileSync(path.join(import.meta.dirname, '..', 'web', f), 'utf8'); const words = read('i18n.js'); const code = read('rig/scenes.js') + read('rig/stage.js') + read('rig/panels.js') + read('pictures.js') + read('shared.js') + read('look-panel.js'); for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) assert.ok(new RegExp(`\\b${m[1]}:`).test(words), m[1]); for (const m of read('rig/scenes.js').matchAll(/title: '([\w-]+)'/g)) assert.ok(words.includes(`${m[1]}:`), m[1]); for (const k of Object.keys(RIG_PRESETS)) assert.ok(words.includes(`lk_p_${k}:`), k);
   const known = /export const SCENES = \{ ([^}]+) \}/.exec(read('rig/scenes.js'))[1].split(', '); const views = /const VIEWS = \[([^\]]+)\]/.exec(read('app.js'))[1]; for (const k of known) assert.ok(k === 'maint' || views.includes(`'${k}'`), k); // the checks stand on the computer's first tab
 });
 
@@ -59,4 +62,16 @@ test('rig: lights know their place, and every finish has a colour and a way to t
 
 test('rig: every look has three colours for its lights that can be told apart', () => {
   for (const [k, p] of Object.entries(RIG_PRESETS)) { const { rgb } = palette(p); assert.equal(rgb.length, 3); assert.equal(new Set(rgb).size, 3, k); for (const [i, a] of rgb.entries()) { const [, C, h] = toLch(a); assert.ok(C > 0.05, k); const [, , o] = toLch(rgb[(i + 1) % 3]); const d = Math.abs(h - o) % 360; assert.ok(Math.min(d, 360 - d) > 25, `${k}: ${a}`); } }
+});
+
+test('rig: the end of an address names a part of the model, and the page stays the same', () => {
+  const at = (h) => { const { page, part } = partAt(h); return `${page}|${part}`; };
+  assert.equal(at(''), 'overview|'); assert.equal(at('#overview/gpu'), 'overview|gpu'); assert.equal(at('#services/web%20app'), 'services|web app'); assert.equal(at('#gpu/_other'), 'gpu|_other');
+  assert.equal(at('#ai'), 'ai|'); assert.equal(at('#ai/talk/a%2Fb'), 'ai|a/b'); assert.equal(at('#ai/jobs'), 'ai/jobs|'); assert.equal(at('#ai/job/7'), 'ai/job/7|');
+  assert.equal(at('#computer'), 'computer|'); assert.equal(at('#computer/home/shield'), 'computer|shield'); assert.equal(at('#computer/space/0.3'), 'computer/space|0.3'); assert.equal(at('#computer/memory'), 'computer/memory|'); assert.equal(at('#projects/web'), 'projects/web|'); assert.equal(at('#services/%'), 'services|%', 'an address cut short does not break the page');
+});
+
+test('computers: what each one looks like, and working together is never shown through another one', () => {
+  assert.equal(kindOf({ battery: { pct: 80 } }), 'laptop'); assert.equal(kindOf({ gpu: { name: 'RTX 4060 Laptop GPU' } }), 'laptop'); assert.equal(kindOf({ mem: {}, disks: [{}, {}] }), 'nas'); assert.equal(kindOf({ mem: {}, gpu: { name: 'RTX 4090' }, disks: [{}, {}] }), 'tower'); assert.equal(kindOf({}), 'tower');
+  assert.equal(atPath('my pc', 'gpu'), '/at/my%20pc/#gpu'); assert.equal(atPath('my pc', 'all'), '/at/my%20pc/'); assert.equal(atPath('my pc', '"><x'), '/at/my%20pc/');
 });

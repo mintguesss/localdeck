@@ -15,6 +15,9 @@ export function sameProjects(rows) {
   const rank = ['both', 'dirty', 'twin', 'push', 'pull', 'differ', 'same']; return out.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state) || a.name.localeCompare(b.name));
 }
 
+// what a computer looks like, for its picture
+export const kindOf = (r) => (r.battery || /laptop|mobile/i.test(r.gpu?.name || '') ? 'laptop' : r.mem && !r.gpu && (r.disks || []).length > 1 ? 'nas' : 'tower');
+
 // One list of what needs a hand, across all of them, the pressing first.
 export function needsOf(rows) {
   const out = [];
