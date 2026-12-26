@@ -69,7 +69,7 @@ function overview() {
       ${td.length ? td.slice(0, 12).map(({ p, x }) => todoRow(p, x, true)) : html`<p class="muted">${t('todos_empty')}</p>`}
       <form class="add" data-tadd=""><select name="p" aria-label="${t('project')}">${sorted.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form></section>
     <section class="d-s"><h3>${t('needs_hand')}${nd.length ? html` <span>${nd.length}</span>` : ''}</h3>${nd.length ? html`${nd.slice(0, 8).map((x) => needRow(x))}${nd.length > 8 ? html`<p class="faint">${t('and_more', { n: nd.length - 8 })}</p>` : ''}` : html`<p class="muted">${t('needs_none')}</p>`}</section>
-    <section class="d-s"><h3>${t('pj_recent')}</h3>${recent.map((p) => html`<a class="rec plainlink" href="#projects/${p.id}"><b class="ellipsis">${p.name}</b><span class="ellipsis muted">${p.git.lastCommitSubject}</span>${spark(p.weeks)}<span class="faint">${ago(p.git.lastCommitAt)}</span></a>`)}</section>`;
+    <section class="d-s"><h3>${t('pj_recent')}</h3><div class="recs">${recent.map((p) => html`<a class="rec plainlink" href="#projects/${p.id}"><b class="ellipsis">${p.name}</b><span class="ellipsis muted">${p.git.lastCommitSubject}</span>${spark(p.weeks)}<span class="faint">${ago(p.git.lastCommitAt)}</span></a>`)}</div></section>`;
 }
 
 // ---------- run it here ----------

@@ -94,7 +94,7 @@ const projectTabs = (cur) => tabsOf(t('projects'), [['#projects', t('projects'),
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
   const i = gpuIds.indexOf(id);
-  return i >= 0 && i < 7 ? `var(--s${i + 1})` : 'var(--s-other)';
+  return i >= 0 && i < 6 ? `var(--s${i + 1})` : 'var(--s-other)';
 }
 const svcName = (id) => (id === '_other' ? t('other') : S.cfg?.services.find((s) => s.id === id)?.name || id);
 
@@ -213,9 +213,7 @@ function update() {
 const SKELETON = {
   all: () => html`${homeTabs('all')}${allSkeleton()}`,
   overview: () => html`${homeTabs('overview')}<div class="stack">
-    <section class="glass card slim load" id="leadBox"></section>
-    <section class="glass card slim" id="aiBar" hidden></section>
-    <section class="glass card slim" id="modeBar" hidden></section>
+    ${rig() ? html`<section class="glass card slim load" id="leadBox"></section><section class="glass card slim" id="aiBar" hidden></section><section class="glass card slim" id="modeBar" hidden></section>` : html`<header class="glass headline"><section class="load" id="leadBox"></section><section id="modeBar" hidden></section><section id="aiBar" hidden></section></header>`}
     <div class="grid home">
       <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
       <section class="glass card now" id="nowBox"></section>
@@ -323,7 +321,7 @@ function vramHero() {
   if (!p) { set(el, html`${gpuPicker()}<div class="hero-label">${t('vram')}</div><div class="muted mt">${t('no_gpu')}</div>`); return bindGpuPick(el); }
   const { g, parts, sys } = p;
   const pct = (mb) => `${(mb / g.totalMB * 100).toFixed(2)}%`;
-  const segs = parts.map((x) => html`<i style="width:${pct(x.mb)};background:${seriesColor(x.id === '_other' ? '' : x.id)}" title="${svcName(x.id)}: ${gb(x.mb)}"></i>`);
+  const segs = parts.map((x) => html`<i style="width:${pct(x.mb)};--c:${seriesColor(x.id === '_other' ? '' : x.id)};background:var(--c)" title="${svcName(x.id)}: ${gb(x.mb)}"></i>`);
   if (sys > 64) segs.push(html`<i style="width:${pct(sys)};background:var(--s-other);opacity:.5" title="system: ${gb(sys)}"></i>`);
   set(el, html`${gpuPicker()}<div class="row"><div class="hero-label">${t('vram')} · ${g.name}</div></div>
     <div class="hero-num num">${big(g.usedMB / 1024)}<small>/ ${one(g.totalMB / 1024)} GB</small></div>
@@ -409,10 +407,11 @@ function areaChart(el, h, { low = 0, bare = false, table = false, label = '', ga
       + `<path d="M${top.join('L')}" fill="none" stroke="${c}" stroke-opacity="${a}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }).join('')).join('');
   const totalLine = runs.map((run) => `<path class="total-line" d="M${run.map((i) => `${x(h[i].t).toFixed(1)},${y(h[i].used).toFixed(1)}`).join('L')}"/>`).join('');
+  const end = h.at(-1); const now = low || long ? '' : `<g class="now-dot" transform="translate(${x(end.t).toFixed(1)} ${y(end.used).toFixed(1)})"><circle r="9"/><circle r="3.5"/></g>`;
   const ticks = (low ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(total * f)}" y2="${y(total * f)}"/><text class="axis-text" x="${L - 6}" y="${y(total * f) + 5}" text-anchor="end">${(total * f / 1024).toFixed(0)}G</text>`).join('');
   const tl = [t0, (t0 + t1) / 2, t1].map((tt, i) => `<text class="axis-text" x="${x(tt)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${esc(long ? new Date(tt).toLocaleString(getLang(), { month: 'numeric', day: 'numeric', hour: '2-digit' }) : new Date(tt).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' }))}</text>`).join('');
   set(el, html`${bare ? '' : html`<div class="legend" style="margin:0 0 10px">${ids.map((id) => html`<span><i class="sw" style="background:${colorOf(id)}"></i>${nameOf(id)}</span>`)}<span><i class="sw" style="background:var(--text);height:2px"></i>${t('used')}</span></div>`}
-    <div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${ticks}${areas}${totalLine}${tl}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`)}<div class="tip" hidden></div></div>`);
+    <div class="chart">${raw(`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${ticks}${areas}${totalLine}${now}${tl}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`)}<div class="tip" hidden></div></div>`);
   const svg = el.querySelector('svg'); const tip = el.querySelector('.tip'); const cross = el.querySelector('.cross');
   const move = (ev) => {
     const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * (W / r.width);

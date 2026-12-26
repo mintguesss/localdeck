@@ -5,6 +5,7 @@ import { t, getLang } from './i18n.js';
 import { $, S, html, raw, set, gb, ago, pill, toast, api, svcName, areaChart } from './app.js';
 import { fold } from './pages.js';
 import { maintBind, maintSkeleton } from './library.js';
+import { rig } from './scene.js';
 
 // 1 GB = 1024³ here, so the numbers match what Windows Explorer shows
 const bytes = (b) => (b == null ? '–' : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.ceil(b / 1024))} KB`);
@@ -23,7 +24,7 @@ const row = (left, right, cls = '') => html`<div class="it ${cls}"><div class="g
 
 // ================= shell =================
 const tabNow = () => { const x = location.hash.split('/')[1]; return TABS.includes(x) ? x : 'home'; };
-export const computerSkeleton = () => html`<nav class="subtabs glass" id="pcTabs" aria-label="${t('computer')}"></nav><div class="stack"><div id="pcJobs"></div>${tabNow() === 'home' ? maintSkeleton() : ''}<div id="pcBody" class="stack"></div></div>`;
+export const computerSkeleton = () => html`<nav class="subtabs glass" id="pcTabs" aria-label="${t('computer')}"></nav><div class="stack ${tabNow() === 'home' && !rig() ? 'pc-home' : ''}"><div id="pcJobs"></div>${tabNow() === 'home' ? maintSkeleton() : ''}<div id="pcBody" class="stack"></div></div>`;
 export function computerBind() {
   C.tab = tabNow(); if (C.tab === 'home') maintBind();
   set($('#pcTabs'), TABS.map((x) => html`<a href="#computer/${x}" class="${x === C.tab ? 'on' : ''}" ${x === C.tab ? raw('aria-current="page"') : ''}>${t(`pc_${x}`)}</a>`));
@@ -111,7 +112,9 @@ async function home() {
   const slow = d.slow; const f = h?.findings || [];
   const need = f.filter((x) => x.level !== 'info'); const note = f.filter((x) => x.level === 'info');
   const hrow = (x) => row(html`<div class="name">${t(`hl_${x.code.replace(/-/g, '_')}`, x)}</div><div class="muted">${tx(`hf_${x.code.replace(/-/g, '_')}`)}</div>${x.list?.length ? html`<div class="faint small">${x.list.join(' · ')}</div>` : ''}`, x.level === 'info' ? '' : pill(LEVEL[x.level], t(`lv_${x.level}`)));
-  body(card(t('pc_now'), html`<p class="pc-f">${(d.disks || []).map((x) => html`<span>${t('disk')} ${x.name} ${t('free')} ${Math.round(x.freeGB)} GB</span>`).flatMap((x, i) => (i ? [' · ', x] : [x]))}${m ? ` · ${t('ram')} ${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}` : ''}${d.uptimeDays != null ? ` · ${t('uptime_days', { n: d.uptimeDays })}` : ''}</p><div class="row mt">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div>`),
+  const tube = (name, used, total, text, c = '') => html`<div class="al-m"><span>${name}</span><div class="mono" role="img" aria-label="${name} ${Math.round(used / total * 100)}%"><i class="t0" style="width:${(used / total * 100).toFixed(1)}%${c ? `;background:${c}` : ''}"></i></div><b class="num">${text}</b></div>`;
+  const full = rig() ? '' : html`<div class="al-ms">${m ? tube(t('ram'), m.totalMB - m.freeMB, m.totalMB, `${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}`) : ''}${(d.disks || []).map((x) => tube(`${t('disk')} ${x.name}`, x.usedGB, (x.usedGB + x.freeGB) || 1, `${t('free')} ${Math.round(x.freeGB)} GB`, fill(x)))}</div>`;
+  body(card(t('pc_now'), html`${full}<p class="pc-f">${full ? '' : (d.disks || []).map((x) => html`<span>${t('disk')} ${x.name} ${t('free')} ${Math.round(x.freeGB)} GB</span>`).flatMap((x, i) => (i ? [' · ', x] : [x]))}${m && !full ? ` · ${t('ram')} ${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}` : ''}${d.uptimeDays != null ? `${full ? '' : ' · '}${t('uptime_days', { n: d.uptimeDays })}` : ''}</p><div class="row mt">${d.updates ? html`<a class="btn" href="#computer/updates">${t('pc_go_updates', { n: d.updates })}</a>` : ''}${d.atRisk ? html`<a class="btn" href="#computer/backup">${t('pc_go_backup', { n: d.atRisk })}</a>` : ''}<a class="btn" href="#computer/space">${t('pc_go_space')}</a></div>`),
     card(t('slow_title'), html`<p class="muted small" style="margin-top:0">${t('slow_hint')}</p><div class="row"><button class="btn primary" id="slowGo">${t('slow_go')}</button>${slow ? html`<span class="faint small">${ago(slow.at)}</span>` : ''}</div>
       <div id="slowBox">${slow ? html`${slow.causes.some((c) => c.weight >= 30) ? '' : html`<div class="mt">${pill('good', t('slow_none'))}</div>`}${slow.causes.length ? html`<div class="list mt">${slow.causes.map(cause)}</div>` : ''}
         <div class="chips mt small faint num">CPU ${slow.facts.cpuPct}% · ${t('ram')} ${Math.round(100 - slow.facts.memFreeMB / slow.facts.memTotalMB * 100)}%${slow.facts.diskBusyPct != null ? ` · ${t('disk_busy')} ${slow.facts.diskBusyPct}%` : ''} · ${(slow.facts.cpuTop || []).slice(0, 3).map((c) => `${c.name} ${c.pct}%`).join(', ')}</div>` : ''}</div>`),
@@ -179,7 +182,7 @@ async function dupBox() {
 }
 
 // ================= memory =================
-const APP_COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)'];
+const APP_COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)'];
 const appColor = new Map(); // a program keeps its colour while the page is open
 function foldApps(h) {
   const sum = {}; for (const p of h) for (const [k, v] of Object.entries(p.owners || {})) sum[k] = (sum[k] || 0) + v;

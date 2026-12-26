@@ -19,9 +19,9 @@ export const post = async (base, path, body) => { if (S.demo && (base || path ==
 export const rowsNow = () => W.rows || [];
 const sep = () => (getLang() === 'en' ? ', ' : '、');
 
-// the rig style has room for the waiting list in a column of its own
-const desk = () => { const wait = html`<div id="alWait"></div><form id="alWrite" class="al-w"></form>`; const talk = html`<section class="glass card calm"><h2>${t('al_talk')}</h2><div class="load" id="alTalk"></div></section>`; return rig() ? html`<div class="grid rg-3"><section class="glass card calm"><h2>${t('al_need')}</h2><div class="load" id="alNeed"></div></section>${talk}<section class="glass card calm"><h2>${t('wt_t')}</h2>${wait}</section></div>` : html`<div class="grid talk"><section class="glass card calm"><h2>${t('al_need')}</h2><div class="load" id="alNeed"></div><h3 class="cv-h">${t('wt_t')}</h3>${wait}</section>${talk}</div>`; };
-export const allSkeleton = () => html`<div class="stack"><section class="glass card slim load" id="alLead"></section><div class="grid al-c" id="alCards"></div>
+// what needs a hand, who is talking, what is waiting: three columns where there is room
+const desk = () => { const wait = html`<div id="alWait"></div><form id="alWrite" class="al-w"></form>`; const talk = html`<section class="glass card calm"><h2>${t('al_talk')}</h2><div class="load" id="alTalk"></div></section>`; return html`<div class="grid rg-3"><section class="glass card calm"><h2>${t('al_need')}</h2><div class="load" id="alNeed"></div></section>${talk}<section class="glass card calm"><h2>${t('wt_t')}</h2>${wait}</section></div>`; };
+export const allSkeleton = () => html`<div class="stack"><section class="glass ${rig() ? 'card slim' : 'headline one'} load" id="alLead"></section><div class="grid al-c" id="alCards"></div>
   ${desk()}
   <section class="glass card calm" id="alSameC"><h2>${t('al_same')}</h2><p class="muted small">${t('al_same_s')}</p><div class="load" id="alSame"></div></section><section class="glass card calm" id="alLog" hidden></section>
   <section class="glass card calm"><details class="fold" id="alSetup"><summary><span class="fold-t">${t('su_t')}</span><span class="fold-n">${t('su_s')}</span></summary><div class="fold-b form" id="alSetupB"><p class="muted"><span class="spin"></span></p></div></details></section></div>`;
@@ -35,7 +35,7 @@ export async function load(once = false, fresh = false) {
 export function allView() {
   if (!W.rows || !$('#alLead')) return; const rows = W.rows; const nd = needsOf(rows); const off = rows.filter((r) => !r.ok && r.code !== 'old'); const old = rows.filter((r) => r.code === 'old'); const names = (l) => l.map((r) => r.name).join(sep()); const bad = nd.some((x) => x.rank < 3 && x.kind !== 'ai');
   const kind = bad ? 'critical' : nd.length || off.length || old.length ? 'warning' : 'good';
-  paint($('#alLead'), html`<div class="status ${kind}"><span class="status-i" aria-hidden="true">${kind === 'good' ? '✓' : '!'}</span><b>${nd.length ? t('al_n', { n: nd.length }) : off.length ? t('al_off', { x: names(off) }) : old.length ? t('al_oldv', { x: names(old) }) : t('al_ok')}</b><span class="muted">${nd.length && off.length ? t('al_off', { x: names(off) }) : t('al_on', { n: rows.length - off.length })}</span></div>`);
+  paint($('#alLead'), html`<div class="status ${kind}"><span class="status-i" aria-hidden="true">${kind === 'good' ? '✓' : '!'}</span><b>${nd.length ? t('al_n', { n: nd.length }) : off.length ? t('al_off', { x: names(off) }) : old.length ? t('al_oldv', { x: names(old) }) : t('al_ok')}</b><span class="muted">${nd.length && off.length ? t('al_off', { x: names(off) }) : t('al_on', { n: rows.length - off.length })}</span><span class="lights">${rows.map((r) => html`<i class="${r.ok ? (r.alerts?.length || r.services?.down.length ? 'warning' : 'good') : r.code === 'old' ? 'warning' : 'critical'}" title="${r.name}"></i>`)}</span></div>`);
   paint($('#alCards'), rows.map(rig() ? plate : card)); paint($('#alNeed'), nd.length ? nd.slice(0, 14).map(needRow) : html`<p class="okline">${icon('check')}${t('al_need_none')}</p>`); talks(rows); waitList(rows); same(rows); outages(); todo(rows);
 }
 
