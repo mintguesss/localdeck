@@ -53,7 +53,8 @@ export function plan({ totalMB, usedMB, safetyMB = 0, workloads, demands }) {
 
 export function decideLease({ totalMB, usedMB, safetyMB = 0, outstandingMB = 0, workloads, request }) {
   const free = totalMB - usedMB - safetyMB - outstandingMB;
-  if (free >= request.mb) return { decision: 'grant', actions: [], free: Math.round(free) };
+  // someone who needs nothing on top of what it holds is not turned away, however full the card is
+  if (request.mb <= 0 || free >= request.mb) return { decision: 'grant', actions: [], free: Math.round(free) };
   const short = request.mb - free;
   const victims = workloads
     .filter((w) => w.id !== request.owner && (w.priority ?? 0) < request.priority && w.preempt && w.preempt !== 'none' && (w.usageMB || 0) > 0)
@@ -213,10 +214,8 @@ export class GpuScheduler {
   // gpu: a GPU number, or "auto" to let the scheduler choose; the answer's lease.gpu says which.
   async requestLease({ client, mb, priority, owner, ttlSec = 600, gpu: wantGpu }, ctx) {
     const devs = this.devices(ctx); if (!devs.length) return { decision: 'wait', reason: 'no GPU data yet' };
-    const svc = owner ? ctx.services.find((s) => s.id === owner) : null;
-    const prio = priority ?? svc?.gpu?.priority ?? this.settings.defaultLeasePriority ?? 30;
     const t = this.now().getTime();
-    const { gpu, d } = this.place({ client, mb, priority: prio, owner, want: wantGpu, svc }, ctx, devs);
+    const { gpu, d, prio } = this.look({ client, mb, priority, owner, gpu: wantGpu }, ctx, devs);
     if (!d) return { decision: 'wait', actions: [], reason: `no GPU ${wantGpu}`, retryAfterSec: 60 };
     if (d.decision === 'wait') { this.record({ type: 'lease-wait', client, mb, shortMB: d.shortMB }); return { ...d, gpu, reason: `short ~${d.shortMB} MB that lower-priority work cannot free`, retryAfterSec: 15 }; }
     const busy = [];
@@ -227,6 +226,13 @@ export class GpuScheduler {
     this.leases.set(id, lease);
     this.record({ type: 'lease-grant', id, client: lease.client, mb, priority: prio, preempted: d.actions.map((a) => a.id) });
     return { decision: 'grant', lease, preempted: d.actions.map((a) => a.id) };
+  }
+
+  // What a lease would get right now. Nothing is unloaded and nothing written down.
+  look({ client, mb, priority, owner, gpu: want }, ctx, devs = this.devices(ctx)) {
+    const svc = owner ? ctx.services.find((s) => s.id === owner) : null;
+    const prio = priority ?? svc?.gpu?.priority ?? this.settings.defaultLeasePriority ?? 30;
+    return { ...this.place({ client, mb, priority: prio, owner, want, svc }, ctx, devs), prio };
   }
 
   // Try each candidate GPU: one with room, else the one that needs the least

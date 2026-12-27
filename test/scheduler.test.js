@@ -42,6 +42,7 @@ test('lease: grant when it fits, preempt lower priority, otherwise wait', () => 
   assert.equal(d.decision, 'grant-after-preempt');
   assert.deepEqual(d.actions.map((a) => a.id), ['ollama']);
   assert.equal(decideLease({ totalMB: 12000, usedMB: 11900, workloads, request: { client: 'c', mb: 9000, priority: 5 } }).decision, 'wait');
+  assert.equal(decideLease({ totalMB: 12000, usedMB: 11900, safetyMB: 600, workloads, request: { client: 'c', mb: 0, priority: 5 } }).decision, 'grant', 'needs nothing on top of what it has');
 });
 
 test('isActive reads nested JSON paths', () => {

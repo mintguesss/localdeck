@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { makeToolRunner, createAssistant, TOOLS } from '../src/ai/assistant.js';
 import { pickModel, troubleOf } from '../src/ai/local.js';
+import { GpuScheduler } from '../src/gpu/scheduler.js';
 
 const hub = {
   state: { statuses: { a: { up: true, vramMB: 100 } }, gpu: { totalMB: 12000, usedMB: 2000 }, alerts: [] },
@@ -75,9 +76,27 @@ test('assistant: the local model is one that is on this computer, whatever other
   assert.equal(pick([m('nomic-embed-text:latest', 0.3, null)]), undefined); assert.equal(pick([m('big', 40, ['completion'])], { totalMB: 8188 }), 'big'); assert.equal(pick([m('mistral:latest', 4, null)], { want: 'mistral' }), 'mistral:latest');
 });
 
+test('assistant: what is full right now decides which local model answers, and if none can, says how much is missing', async () => {
+  const GB = 1024 ** 3; const m = (name, gb, can) => ({ name, bytes: gb * GB, family: '', can }); const l = [m('gemma2:9b', 5.4, ['completion']), m('gemma2:2b', 1.6, ['completion']), m('qwen3:0.6b', 0.5, ['completion', 'tools'])];
+  assert.equal(pickModel(l, { totalMB: 8188, now: (x) => x.bytes < 3 * GB }).name, 'gemma2:2b'); assert.equal(pickModel(l, { totalMB: 8188, now: () => false }).name, 'qwen3:0.6b', 'the closest to fitting'); assert.equal(pickModel(l, { want: 'gemma2:9b', totalMB: 8188, now: () => false }).name, 'gemma2:9b', 'asked for'); assert.equal(pickModel([], { now: () => true }), null);
+  const models = [['gemma2:9b', 5443152417, ['completion']], ['gemma2:2b', 1629518495, ['completion']], ['qwen3:0.6b', 522653767, ['completion', 'tools']]].map(([name, size, capabilities]) => ({ name, size, capabilities })); const asked = []; let here = [];
+  const s = http.createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => { r.setHeader('content-type', 'application/json'); if (q.url === '/api/tags') return r.end(JSON.stringify({ models })); if (q.url === '/api/ps') return r.end(JSON.stringify({ models: here })); asked.push(JSON.parse(b).model); r.end(JSON.stringify({ message: { role: 'assistant', content: 'Fine.' } })); }); });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); const ollama = { model: '', baseUrl: `http://127.0.0.1:${s.address().port}` }; const scheduler = new GpuScheduler({ config: { gpu: { safetyMB: 600, enforce: true, windows: [] } }, executors: {} });
+  const h = { ...hub, scheduler, services: [{ id: 'ollama', gpu: { priority: 10, preempt: 'ollama-unload' } }], state: { ...hub.state, statuses: {}, gpu: { index: 0, totalMB: 8188, usedMB: 2032 } } }; const make = (o = {}) => createAssistant({ config: { ai: { provider: 'ollama', ollama: { ...ollama, ...o } } }, hub: h }); const say = [{ role: 'user', content: 'how is it?' }];
+  try {
+    const a = await make(); assert.equal((await a.ready()).model, 'gemma2:2b'); assert.equal(scheduler.log.length, 0, 'looking leaves no trace'); assert.equal((await a.chat(say)).reply, 'Fine.'); assert.deepEqual(asked, ['gemma2:2b']); assert.equal(scheduler.leases.size, 0);
+    const own = await (await make({ model: 'gemma2:9b' })).chat(say); assert.equal(own.code, 'gpu_short'); assert.deepEqual(own.more, { model: 'gemma2:9b', needMB: 6570, freeMB: 5556 });
+    h.state.gpu.usedMB = 7500; const none = await a.chat(say); assert.equal(none.code, 'gpu_short'); assert.equal(none.more.model, 'qwen3:0.6b'); assert.equal(none.more.freeMB, 88); assert.equal(asked.length, 1);
+    // a big model is loaded and the card is full: it makes way for the one that takes over, and it can go on itself
+    const full = { ...h.state, statuses: { ollama: { up: true, vramMB: 6160 } }, gpu: { index: 0, totalMB: 8188, usedMB: 7668 } }; h.state = full; here = [{ name: 'gemma2:9b', size: 5.2e9, size_vram: 5.2e9 }]; models.push({ name: 'qwen3.5:4b', size: 3324173934, capabilities: ['completion', 'tools'] });
+    assert.equal((await a.ready()).model, 'qwen3.5:4b'); assert.equal((await a.chat(say)).reply, 'Fine.'); assert.equal((await (await make({ model: 'gemma2:9b' })).chat(say)).reply, 'Fine.'); assert.deepEqual(asked.slice(1), ['qwen3.5:4b', 'gemma2:9b']);
+    h.services = []; h.state = { ...full, statuses: {} }; assert.equal((await (await make({ model: 'gemma2:9b' })).chat(say)).reply, 'Fine.', 'also when Ollama is not one of the services');
+  } finally { s.closeAllConnections(); await new Promise((ok) => s.close(ok)); }
+});
+
 test('assistant: a local model that cannot use tools gets the state instead, and failures say what is wrong', async () => {
   const asked = []; let models = [{ name: 'gemma2:9b', size: 5.4e9, details: { family: 'gemma2' } }];
-  const s = http.createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => { r.setHeader('content-type', 'application/json'); if (q.url === '/api/tags') return r.end(JSON.stringify({ models })); const j = JSON.parse(b); asked.push(j); if (j.tools) { r.statusCode = 400; return r.end(JSON.stringify({ error: `${j.model} does not support tools` })); } r.end(JSON.stringify({ message: { role: 'assistant', content: 'A is up.\nACTION {"service":"a","action":"restart","why":"stuck"}' } })); }); });
+  const s = http.createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => { r.setHeader('content-type', 'application/json'); if (q.url === '/api/tags') return r.end(JSON.stringify({ models })); if (q.url === '/api/ps') return r.end(JSON.stringify({ models: [] })); const j = JSON.parse(b); asked.push(j); if (j.tools) { r.statusCode = 400; return r.end(JSON.stringify({ error: `${j.model} does not support tools` })); } r.end(JSON.stringify({ message: { role: 'assistant', content: 'A is up.\nACTION {"service":"a","action":"restart","why":"stuck"}' } })); }); });
   await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); const baseUrl = `http://127.0.0.1:${s.address().port}`; let grant = 'grant'; const audit = []; const h = { ...hub, audit: (e) => audit.push(e), scheduler: { ...hub.scheduler, requestLease: async (x) => { h.mb = x.mb; return { decision: grant, lease: { id: 1 } }; }, releaseLease() {} } };
   const config = { ai: { provider: 'auto', ollama: { model: 'qwen3-vl:4b', baseUrl, vramMB: 4000 } } }; const a = await createAssistant({ config, hub: h }); const say = [{ role: 'user', content: 'is a up?' }];
   try {

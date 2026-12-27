@@ -18,8 +18,11 @@ export async function localModels(base, { fetchImpl = fetch, ms = 3000 } = {}) {
 
 // A model that can look things up answers best, as long as it is not tiny and
 // leaves room on the card for other programs. Without one: the largest that fits.
-export function pickModel(list, { want = '', totalMB = 0 } = {}) {
-  const l = list.filter(talks); const asked = want && l.find((m) => same(m.name, want)); if (asked) return asked;
+// now(m): whether there is room for it at this moment. When there is for none, the
+// smallest: it is the closest to having some.
+export function pickModel(list, { want = '', totalMB = 0, now = null } = {}) {
+  let l = list.filter(talks); const asked = want && l.find((m) => same(m.name, want)); if (asked) return asked;
+  if (now && l.length) { const can = l.filter(now); if (!can.length) return l.sort((a, b) => a.bytes - b.bytes)[0]; l = can; }
   const room = (totalMB || 8192) * 1048576; const big = (a, b) => b.bytes - a.bytes; const fits = l.filter((m) => m.bytes * 1.2 <= room); const tools = fits.filter((m) => m.can?.includes('tools') && m.bytes >= 1.5 * GB);
   return tools.filter((m) => m.bytes <= room / 2).sort(big)[0] || tools.sort(big).at(-1) || fits.sort(big)[0] || l.sort(big).at(-1) || null;
 }
