@@ -50,7 +50,7 @@ test('rig is what a first visit shows; a look saved before that stays as it was,
 
 test('rig: pages it does not know keep working, and its words exist', () => {
   const read = (f) => fs.readFileSync(path.join(import.meta.dirname, '..', 'web', f), 'utf8'); const words = read('i18n.js'); const code = read('rig/scenes.js') + read('rig/stage.js') + read('rig/panels.js') + read('pictures.js') + read('shared.js') + read('look-panel.js'); for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) assert.ok(new RegExp(`\\b${m[1]}:`).test(words), m[1]); for (const m of read('rig/scenes.js').matchAll(/title: '([\w-]+)'/g)) assert.ok(words.includes(`${m[1]}:`), m[1]); for (const k of Object.keys(RIG_PRESETS)) assert.ok(words.includes(`lk_p_${k}:`), k);
-  const known = /export const SCENES = \{ ([^}]+) \}/.exec(read('rig/scenes.js'))[1].split(', '); const views = /const VIEWS = \[([^\]]+)\]/.exec(read('app.js'))[1]; for (const k of known) assert.ok(k === 'maint' || views.includes(`'${k}'`), k); // the checks stand on the computer's first tab
+  const known = /export const SCENES = \{ ([^}]+) \}/.exec(read('rig/scenes.js'))[1].split(', '); const views = /const VIEWS = \[([^\]]+)\]/.exec(read('app.js'))[1]; for (const k of known) assert.ok(['maint', 'boot'].includes(k) || views.includes(`'${k}'`), k); // the checks stand on the computer's first tab
 });
 
 test('rig: lights know their place, and every finish has a colour and a way to take light', () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bubbles, cells, hill, lanes, stops, treemap } from '../web/draw.js';
+import { bubbles, cells, hill, howFar, lanes, stops, treemap } from '../web/draw.js';
 
 test('treemap: every size gets its share of the area, inside the frame, none on top of another', () => {
   const l = [60, 25, 9, 4, 1.5, 0.5].map((n, i) => ({ n, id: i })); const r = treemap(l, 800, 300); assert.equal(r.length, 6);
@@ -32,4 +32,9 @@ test('cells: shares are kept, small ones stay visible, and there are never more 
 test('lanes and hills', () => {
   assert.deepEqual(lanes([null, null, 1, 1, 0.5, 0, 0, 1]).map((x) => [x.k, x.i, x.n]), [['none', 0, 2], ['up', 2, 2], ['part', 4, 1], ['down', 5, 2], ['up', 7, 1]]);
   assert.match(hill([0, 3, 1], 100, 20), /^M0 20L0\.0 20\.0C.*L100 20Z$/); assert.equal(hill([1], 10, 10), '');
+});
+
+test('how far: a step never fills up by itself, never goes back, and the last one over is all of it', () => {
+  const plan = [5, 36, 12]; let was = 0; for (const n of [1, 2, 3]) { const before = plan.slice(0, n - 1).reduce((a, v) => a + v, 0) / 53; const after = plan.slice(0, n).reduce((a, v) => a + v, 0) / 53; for (const s of [0, 1, 5, 20, 60, 600]) { const v = howFar(plan, n, s); assert.ok(v >= was && v >= before && v < after, `${n} ${s} ${v}`); was = v; } was = after; }
+  assert.equal(howFar(plan, 4, 0), 1);
 });

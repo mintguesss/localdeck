@@ -12,7 +12,7 @@ import { guard, within } from './guard.js';
 import { diskParts, biggest, byKind, folder, growth, forget, duplicates, index, explain } from './disk.js';
 import { targets, survey, remove, sizeOf } from './cleanup.js';
 import { assess, diagnose } from './health.js';
-import { groupApps, canEnd, label, baseName } from './apps.js';
+import { groupApps, canEnd, label, baseName, homeOf, nowOf, programOf, runsOf, startName } from './apps.js';
 import { openPorts, track } from './network.js';
 import { atRisk, compare, runCopy } from './copies.js';
 import { Automation } from './automation.js';
@@ -199,11 +199,13 @@ export class Computer {
   async startupList() {
     const items = await this.sys.startup(); const procs = this.hub.snap?.processes || [];
     this.startup = { at: this.now().toISOString(), items: items.map((e) => {
-      const exe = (String(e.command).match(/^"([^"]+)"/)?.[1] || String(e.command).match(/^(.+?\.exe)\b/i)?.[1] || String(e.command).split(' ')[0]).split(/[\\/]/).pop().toLowerCase();
-      const mb = /^(wscript|cscript|powershell|cmd|rundll32|node|python\w*|pythonw)(\.exe)?$/.test(exe) ? null : procs.filter((p) => String(p.name).toLowerCase() === exe).reduce((a, p) => a + p.wsMB, 0) || null;
+      const exe = programOf(e.command); const runs = /^(wscript|cscript|powershell|pwsh|cmd|rundll32|node|py|python\w*|pythonw)(\.exe)?$/.test(exe);
       const svc = this.hub.services.find((s) => (e.source === 'task' && s.startup?.task === e.name) || (e.source === 'folder' && s.startup?.file?.toLowerCase() === e.name.toLowerCase()));
-      return { id: `${e.source}|${e.path || ''}|${e.name}`, ...e, title: e.title || e.name.replace(/\.lnk$/i, '').replace(/-S-1-5-[\d-]+$/, ''), nowMB: mb, service: svc?.id || null, self: Boolean(svc?.self), admin: ['machine', 'machine32', 'folder-all'].includes(e.source), system: /^(SecurityHealth)$/i.test(e.name) };
+      // a service knows all that belongs to it; of a script nobody can say which of the many python.exe it is
+      const st = svc && this.hub.state?.statuses?.[svc.id]; const mb = st ? (st.up ? st.memMB || null : 0) : runs ? null : nowOf(e.command, procs);
+      return { id: `${e.source}|${e.path || ''}|${e.name}`, ...e, title: startName(e), exe, runs: runs ? runsOf(e.command) : '', nowMB: mb, service: svc?.id || null, self: Boolean(svc?.self), admin: ['machine', 'machine32', 'folder-all'].includes(e.source), system: /^(SecurityHealth)$/i.test(e.name) };
     }).sort((a, b) => b.enabled - a.enabled || (b.nowMB || 0) - (a.nowMB || 0)) };
+    const seen = []; for (const e of this.startup.items) { const h = e.service || !e.nowMB ? '' : homeOf(e.command); if (!h) continue; if (seen.some((x) => x.startsWith(h) || h.startsWith(x))) e.twice = true; else seen.push(h); }
     return this.startup;
   }
   async refreshUpdates() { if (!this.on) return null; const r = await this.sys.updates(); this.updates = { at: this.now().toISOString(), ...r }; this.hub.saveJson('updates.json', this.updates); return this.updates; }

@@ -189,6 +189,28 @@ export function town(m, id, at, w, d, items) {
   }); m.spots[`plate${id}`] = [at[0], 0, at[2] + d / 2 + 0.45];
 }
 
+// ---------- what starts with the computer: a power strip with a switch, one plug for each program ----------
+export function plugs(m, list, button = true) {
+  const n = list.length; const gap = !button ? 2.2 : n > 7 ? 1.62 : 1.85; const bw = 1.16; const bd = 1.02; const lead = button ? 2.75 : 0.35; const W = n * gap + lead + 0.35; const x0 = -W / 2 + lead + gap / 2; const y0 = 0.4; const px = -W / 2 + 1.35;
+  m.part('strip', { span: 1.2, lamp: along(5, W, 0.7, 2.1, W * 0.24, 0.42) }, (g) => {
+    g.of('skin').at(0, y0 / 2, 0, (q) => q.box(W, y0, 2.0, 0.13)); g.of('carbon').at(lead / 2 - 0.1, y0 + 0.012, 0, (q) => q.box(W - lead - 0.1, 0.03, 1.5, 0.012, 1)); g.led((p) => p[0] / W * 0.98 + 0.5, (q) => q.at(0, y0 / 2, 1.005, (e) => e.box(W - 0.5, 0.05, 0.02, 0.008, 1)));
+    g.of('dark'); each(n, (i) => g.at(x0 + i * gap, y0 + 0.03, 0, (q) => q.box(bw + 0.14, 0.02, bd + 0.14, 0.008, 1))); g.of('metal'); for (const s of [-1, 1]) for (const z of [-1, 1]) g.at(s * (W / 2 - 0.2), y0 - 0.005, z * 0.78, (q) => q.rod(0.06, 0.02, 14, 0.005));
+  });
+  if (button) cable(m, [[-W / 2 + 0.05, 0.2, -0.2], [-W / 2 - 0.7, 0.16, -0.5], [-W / 2 - 1.7, 0.06, -1.9], [-W / 2 - 1.2, 0.06, -4.4]], { loose: true });
+  // the button that starts it all
+  if (button) {
+  const tilt = { at: [px, y0, 0], rot: [-0.3, 0, 0], order: 0.02, pick: 'power' }; m.part('power', { ...tilt, span: 1, lamp: [0, 1.0, 1.0, 3.2, 0.2, 0.55] }, (g) => { g.of('metal').at(0, 0.14, -0.05, (q) => q.box(0.7, 0.34, 0.26, 0.05)); g.at(0, 1.12, 0, (q) => { q.of('carbon').turn(Q, 0, 0, (e) => e.at(0, -0.17, 0, (z) => z.rod(0.98, 0.34, 56, 0.07))); q.at(0, 0, 0.17, (e) => e.halo(0.9, 0.09, 0.03, 60)); q.of('skin').turn(Q, 0, 0, (e) => e.at(0, 0.17, 0, (z) => z.rod(0.72, 0.07, 48, 0.03))); }); });
+  m.part('sign', tilt, (g) => g.of('light').at(0, 1.12, 0.265, (q) => { q.tube(Array.from({ length: 25 }, (_, i) => { const a = Math.PI / 2 + 0.62 + i / 24 * (Math.PI * 2 - 1.24); return [Math.cos(a) * 0.36, Math.sin(a) * 0.36, 0]; }), 0.048, 8); q.at(0, 0.27, 0, (e) => e.box(0.095, 0.4, 0.095, 0.04, 1)); }));
+  }
+  list.forEach((x, i) => {
+    const h = 0.86 + 1.85 * x.tall; const c = x0 + i * gap; const o = { at: [c, y0 + 0.03, 0], order: 0.15 + i / n * 0.8, pick: `boot:${x.id}` }; const f = bd / 2;
+    const p = m.part(`boot:${x.id}`, o, (g) => { g.of('paint').at(0, h / 2, 0, (q) => q.box(bw, h, bd, 0.09)); });
+    m.part(`body:${x.id}`, o, (g) => { g.of('carbon').at(0, h - 0.43, f + 0.006, (q) => q.box(bw - 0.2, 0.7, 0.03, 0.012, 1)); g.of('metal').at(0, h + 0.03, 0, (q) => q.box(bw * 0.5, 0.07, bd * 0.42, 0.03)); g.of('dark'); each(Math.floor((h - 0.98) / 0.15), (k) => g.at(0, 0.2 + k * 0.15, f + 0.004, (q) => q.box(bw - 0.44, 0.05, 0.02, 0.008, 1))); });
+    m.part(`line:${x.id}`, o, (g) => { g.of('light'); for (const s of [-1, 1]) g.at(s * (bw / 2 - 0.035), h / 2, f - 0.03, (q) => q.box(0.03, h - 0.2, 0.09, 0.01, 1)); g.at(0, 0.075, f + 0.012, (q) => q.box(bw - 0.3, 0.045, 0.02, 0.008, 1)); });
+    const s = 0.3; const y = h - 0.43; m.screens.push({ id: x.id, part: p, at: [[-s, y + s, f + 0.025], [s, y + s, f + 0.025], [s, y - s, f + 0.025], [-s, y - s, f + 0.025]], ratio: 1 }); m.spots[`boot:${x.id}`] = [c, 0, 1.4];
+  });
+}
+
 // ---------- a shelf of projects ----------
 export function shelf(m, groups) {
   const w = 0.5; const gap = 0.75; const total = groups.reduce((a, g) => a + g.books.length * w, 0) + gap * (groups.length - 1); let x = -total / 2; m.part('board', { span: 1.2, lamp: along(4, total, 0.7, 1.9, Math.max(2.4, total * 0.3), 0.4) }, (g) => { g.of('skin').at(0, 0.12, 0, (q) => q.box(total + 1.3, 0.24, 2.2, 0.06)); g.led((p) => p[0] / (total + 1.3) * 0.98 + 0.5, (q) => q.at(0, 0.12, 1.105, (e) => e.box(total + 1.0, 0.04, 0.02, 0.008, 1))); });

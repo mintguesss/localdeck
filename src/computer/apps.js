@@ -42,6 +42,23 @@ export function groupApps(processes, owner) {
   return [...m.values()].sort((a, b) => b.mb - a.mb);
 }
 
+// ---------- what starts with the computer ----------
+// The program a command runs, without its folder: "C:\\x y\\a.exe" -b is a.exe
+export const programOf = (cmd) => (String(cmd).match(/^"([^"]+)"/)?.[1] || String(cmd).match(/^(.+?\.exe)\b/i)?.[1] || String(cmd).split(' ')[0]).split(/[\\/]/).pop().toLowerCase();
+// What it takes now: every process of that program, and whatever else runs from its folder (Steam draws its windows with a program of its own)
+export const homeOf = (cmd) => { const full = (String(cmd).match(/^"([^"]+)"/)?.[1] || String(cmd).match(/^(.+?\.exe)\b/i)?.[1] || '').toLowerCase(); return /^[a-z]:\\.+\\.+\\/.test(full) && !/^[a-z]:\\windows\\/.test(full) ? full.slice(0, full.lastIndexOf('\\') + 1) : ''; };
+export function nowOf(cmd, processes) {
+  const exe = programOf(cmd); const home = homeOf(cmd);
+  return (processes || []).filter((p) => String(p.name).toLowerCase() === exe || (home && String(p.exe || '').toLowerCase().startsWith(home))).reduce((a, p) => a + (p.wsMB || 0), 0);
+}
+// ... and the script, for the ones that only run one
+export const runsOf = (cmd) => { const s = String(cmd); return s.match(/([^\\/"\s]+\.(?:vbs|ps1|pyw?|[cm]?js|bat|cmd|sh))(?=["\s]|$)/i)?.[1] || s.match(/\s-m\s+([\w.]+)/)?.[1] || ''; };
+// Some are listed under a name for machines: MicrosoftEdgeAutoLaunch_B020ED3C…, electron.app.X. What the program calls itself is better then.
+export function startName(e) {
+  const plain = e.title || String(e.name).replace(/\.lnk$/i, '').replace(/-S-1-5-[\d-]+$/, ''); if (!/[0-9a-f]{12,}|[0-9a-f]{8}-[0-9a-f]{4}-|^electron\.app\.|^com\.[\w-]+\.|AutoLaunch/i.test(plain)) return plain;
+  const own = [e.product, e.desc].find((x) => x && !/Operating System/i.test(x)); return own || NICE[baseName(programOf(e.command)).toLowerCase()] || plain.replace(/^electron\.app\.|^com\.[\w-]+\./i, '').replace(/[_-]?\{?[0-9a-f]{12,}\}?.*$/i, '') || plain;
+}
+
 // LocalDeck itself, everything above it and everything it started.
 export function ownTree(processes, selfPid = process.pid) {
   const by = new Map(processes.map((p) => [p.pid, p])); const out = new Set([selfPid]);

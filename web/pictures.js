@@ -35,11 +35,6 @@ export function radar(ports, nameOf) {
   return html`<div class="rd" role="img" aria-label="${t('net_all')}: ${far.map((p) => p.port).join(', ')}. ${t('net_tail')}: ${near.map((p) => p.port).join(', ')}"><i class="rd-r a"></i><i class="rd-r b"></i><i class="rd-r c"></i><i class="rd-s"></i><b class="rd-z a">${t('pi_far')}</b><b class="rd-z b">${t('pi_near')}</b><span class="rd-me">${icon('screen')}</span>${put(far, 43, 0.78)}${put(near, 22.5, 0.7)}</div>`;
 }
 
-// ---------- startup: what it all takes, as blocks on a shelf ----------
-export function shelf(l) {
-  const all = l.reduce((a, x) => a + x.nowMB, 0); if (!all) return ''; return html`<p class="sf-t">${t('pi_boot', { n: l.length, x: gb(all) })}</p><div class="sf">${l.sort((a, b) => b.nowMB - a.nowMB).map((x) => html`<div class="sf-i" style="flex:${x.nowMB}" title="${x.title}: ${gb(x.nowMB)}"><b class="ellipsis">${x.title}</b><span class="num">${gb(x.nowMB)}</span></div>`)}</div>`;
-}
-
 // ---------- services: the last two days, two hours to a cell ----------
 const when = (h) => new Date(Date.now() - h * 3600000);
 export function bits({ hours, h24 }, off = false) {

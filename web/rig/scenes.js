@@ -14,7 +14,8 @@ import { focusNow, lotsFrom, panelOf, partNow } from './panels.js';
 import { partName } from '../ask.js';
 import { goTo } from '../machines.js';
 import { sceneUpdate } from '../scene.js';
-import { bubble, cabinet, cable, card, cubes, dominoes, laptop, monitor, nas, shelf, sign, tank, tower, town, tray } from './things.js';
+import { bootFace, bootGo, bootList, bootOn, bootSays, bootSum } from '../startup.js';
+import { bubble, cabinet, cable, card, cubes, dominoes, laptop, monitor, nas, plugs, shelf, sign, tank, tower, town, tray } from './things.js';
 
 const pct = (v) => Math.round(v ?? 0); const portable = () => S.cfg?.battery ?? /laptop|mobile/i.test(S.st?.gpu?.name || '');
 // a level from 0 to 1 on every part with that name; amber and red when it is nearly full
@@ -194,5 +195,17 @@ const maint = {
   mid() { const l = S.checks || []; const bad = l.filter((c) => !c.ok).length; return l.length ? say(bad ? t('ck_some', { n: bad }) : t('ck_all'), t('cl_mt_s')) : ''; },
 };
 
+// ---------- what starts with the computer: plugged into one strip, the taller the more memory it holds ----------
+const boot = {
+  title: 'cl_t_boot', slim: 0.7, apart: false, plain: true, cam: { yaw: -0.2, pitch: 0.24, fov: 0.2 }, room: () => [0.03, 0.26, 0.97, 0.83], narrow: [0.02, 0.03, 0.98, 0.74],
+  list() { const l = bootList(wide() ? 9 : 4); const max = Math.max(1, ...l.map((x) => x.mb || 0)); return l.map((x) => ({ ...x, tall: x.mb ? Math.round((x.mb / max) ** 0.7 * 40) / 40 : 0 })); },
+  key() { if (!S.boot) return null; return `${wide()}|${this.list().map((x) => `${x.id}${x.tall}`).join('|')}`; }, build(m) { plugs(m, this.list(), wide()); },
+  data(m, tools) { const { tone } = tools; if (m.get('sign')) glow(m, 'sign', tone.rgb[1], tone, 2.4); this.list().forEach((x, i) => { const p = m.get(`boot:${x.id}`); if (p) p.fill = x.mb ? tone.deep(i % 3, 0.42) : tone.grey; glow(m, `line:${x.id}`, x.mb ? tone.rgb[i % 3] : tone.dim, tone, x.mb ? 1.9 : 0.25); }); },
+  screens() { return Object.fromEntries(this.list().map((x) => [x.id, html`<div class="cl-app">${bootFace(x.e)}</div>`])); },
+  caps() { return this.list().map((x) => ({ id: x.id, spot: `boot:${x.id}`, pick: `boot:${x.id}`, html: html`<b>${x.name}</b>${bootSays(x.mb) ? html`<span class="num">${bootSays(x.mb)}</span>` : ''}` })); },
+  tip(p) { const x = p.pick.startsWith('boot:') && this.list().find((y) => `boot:${y.id}` === p.pick); return x ? (x.id === '_rest' ? x.name : t('bt_go', { x: x.name })) : ''; }, click(p) { if (p.pick.startsWith('boot:')) bootGo(p.pick.slice(5)); },
+  mid() { const l = bootOn(); const mb = bootSum(l); return l.length ? say(t('cl_bt', { n: l.length }), mb ? t('cl_bt_s', { x: gb(mb) }) : '') : say(t('cl_bt_0'), ''); },
+};
+
 lotsFrom(() => computer.drives(), () => sceneUpdate());
-export const SCENES = { overview, all, services, gpu, models, projects, computer, ai, maint };
+export const SCENES = { overview, all, services, gpu, models, projects, computer, ai, maint, boot };

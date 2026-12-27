@@ -64,3 +64,8 @@ export function hill(nums, w, h, max) {
   const top = Math.max(1, max ?? Math.max(...nums)); const n = nums.length; if (n < 2) return ''; const p = nums.map((v, i) => [i / (n - 1) * w, h - Math.min(1, v / top) * h]); let d = `M0 ${h}L${p[0].map((v) => v.toFixed(1)).join(' ')}`;
   for (let i = 1; i < n; i++) { const [a, b] = [p[i - 1], p[i]]; const m = (a[0] + b[0]) / 2; d += `C${m.toFixed(1)} ${a[1].toFixed(1)} ${m.toFixed(1)} ${b[1].toFixed(1)} ${b[0].toFixed(1)} ${b[1].toFixed(1)}`; } return `${d}L${w} ${h}Z`;
 }
+
+// ---------- how far something with steps has come ----------
+// 0 to 1. plan: how many seconds each step usually takes. The steps before n are
+// over; step n moves on slower and slower and never reaches its end by itself.
+export function howFar(plan, n, inStep) { const sum = (l) => l.reduce((a, v) => a + v, 0); if (n > plan.length) return 1; const now = plan[n - 1]; return (sum(plan.slice(0, n - 1)) + now * Math.min(0.97, 1 - Math.exp(-1.5 * inStep / now))) / sum(plan); }

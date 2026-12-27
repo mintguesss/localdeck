@@ -4,6 +4,7 @@
 import { $, S, html, raw, set, ago, toast, api, dialog } from './app.js';
 import { t } from './i18n.js';
 import { post, updateOne, why } from './all.js';
+import { upBar, upOn } from './upbar.js';
 
 const key = (s) => String(s).replace(/-/g, '_');
 // what it did last, or what it waits for
@@ -22,13 +23,13 @@ export async function selfTurn(name, on, base = '') {
 // ---------- settings: this computer ----------
 let U = null;
 function draw() {
-  const at = $('#setUp'); if (!at || !U) return; const name = S.st?.host || '';
+  const at = $('#setUp'); if (!at || !U) return; const name = S.st?.host || ''; if (upOn(name)) return set(at, html`<div class="grow"><b>LocalDeck ${U.version || ''}</b>${upBar(name)}</div>`);
   set(at, html`<div class="grow"><b>LocalDeck ${U.version || ''}</b><p class="muted">${U.wait ? t('up_looking') : U.can ? t('up_n', { n: U.behind }) : U.fresh || U.why ? why(U) : ''}</p>${U.self ? selfRow(U.self, name) : ''}</div>${U.can ? html`<button type="button" class="btn primary" id="suGo">${t('up_go')}</button>` : html`<button type="button" class="btn" id="suLook" ${U.wait ? raw('disabled') : ''}>${t('up_look')}</button>`}`);
   at.querySelector('[data-au]')?.addEventListener('click', async (e) => { e.preventDefault(); const x = await selfTurn(name, !U.self.on); if (x) { U.self = x; draw(); } });
   if ($('#suLook')) $('#suLook').onclick = async () => { U.wait = true; draw(); const r = await api('/api/update?fresh=1'); U = r.ok ? { ...r.data, fresh: true } : { ...U, wait: false, why: 'offline' }; draw(); };
   if ($('#suGo')) $('#suGo').onclick = async () => {
     if (!await dialog(html`<h3>${t('up_ask')}</h3><p class="muted">${t('au_one')}</p><details><summary>${t('up_what', { n: U.behind })}</summary><ul class="lead-l">${(U.commits || []).slice(0, 12).map((c) => html`<li>${c}</li>`)}</ul></details>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'primary' }])) return;
-    if (S.demo) return toast(t('up_demo')); $('#suGo').disabled = true; $('#suGo').textContent = t('up_doing'); await updateOne({ name, here: true, ok: true, version: U.version }); U.can = false; draw();
+    if (S.demo) return toast(t('up_demo')); const run = updateOne({ name, here: true, ok: true, version: U.version }, draw); await run; U.can = false; draw();
   };
 }
 export async function selfSettings() { const r = await api('/api/update'); if (r.ok) { U = r.data; draw(); } }

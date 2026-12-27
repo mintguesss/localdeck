@@ -11,7 +11,7 @@ import { guard, within } from '../src/computer/guard.js';
 import { scanNode, folder, biggest, growth, forget, byKind, explain, duplicates, parseScanLine, finish } from '../src/computer/disk.js';
 import { survey, remove, targets } from '../src/computer/cleanup.js';
 import { assess, diagnose } from '../src/computer/health.js';
-import { groupApps, canEnd, ownTree, scriptOf } from '../src/computer/apps.js';
+import { groupApps, canEnd, nowOf, ownTree, runsOf, scriptOf, startName } from '../src/computer/apps.js';
 import { openPorts, track, scopeOf } from '../src/computer/network.js';
 import { checkCopy, compare, runCopy, atRisk, OLD } from '../src/computer/copies.js';
 import { Automation, checkRule, holds, DO } from '../src/computer/automation.js';
@@ -246,4 +246,15 @@ test('API: login, header, two steps, settings', async () => {
     hub.updateService('web', { id: 'site', name: 'S' }); assert.deepEqual([config.computer.automations[0].when.value, config.computer.automations[0].do.target], ['site', 'site']); hub.removeService('site'); assert.deepEqual(config.computer.automations, []); assert.equal(config.computer.backups.length, 1);
     assert.equal((await call('PUT', '/settings', { enabled: false }))[0], 200); assert.deepEqual((await call('GET', ''))[1], { enabled: false }); assert.equal((await call('POST', '/prepare', { kind: 'power', action: 'shutdown' }))[0], 409);
   } finally { server.close(); c.stop(); }
+});
+
+test('what starts with the computer goes by a name people know', () => {
+  const edge = { name: 'MicrosoftEdgeAutoLaunch_B020ED3C4972B8213FAE50EBD83FD658', command: '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --no-startup-window' };
+  assert.equal(startName(edge), 'Microsoft Edge'); assert.equal(startName({ ...edge, product: 'Edge Beta' }), 'Edge Beta'); assert.equal(startName({ name: 'electron.app.Player Services', command: 'C:\\x\\p.exe' }), 'Player Services');
+  assert.equal(startName({ name: 'SecurityHealth', product: 'Microsoft® Windows® Operating System', command: 'C:\\Windows\\system32\\SecurityHealthSystray.exe' }), 'SecurityHealth'); assert.equal(startName({ name: 'Tunnel.lnk', product: 'Something else', command: 'x' }), 'Tunnel'); assert.equal(startName({ name: 'Task-S-1-5-21-1-2-3', command: 'x' }), 'Task');
+  assert.equal(runsOf('wscript.exe //B "D:\\p\\my_watchdog.vbs"'), 'my_watchdog.vbs'); assert.equal(runsOf('D:\\p\\pythonw.exe -m site.live'), 'site.live'); assert.equal(runsOf('powershell.exe -NoProfile -File "D:\\p\\sync now.ps1" -x'), 'now.ps1'); assert.equal(runsOf('powershell -EncodedCommand AAA'), '');
+});
+test('memory of a start-up entry: its own processes and what runs from its folder, nothing of a neighbour', () => {
+  const p = [{ name: 'steam.exe', exe: 'C:\\Program Files (x86)\\Steam\\steam.exe', wsMB: 100 }, { name: 'steamwebhelper.exe', exe: 'C:\\Program Files (x86)\\Steam\\bin\\steamwebhelper.exe', wsMB: 300 }, { name: 'other.exe', exe: 'C:\\Program Files (x86)\\SteamX\\other.exe', wsMB: 50 }, { name: 'svchost.exe', exe: 'C:\\Windows\\system32\\svchost.exe', wsMB: 900 }, { name: 'tray.exe', exe: 'C:\\Windows\\system32\\tray.exe', wsMB: 7 }, { name: 'root.exe', exe: 'C:\\Program Files\\root.exe', wsMB: 3 }];
+  assert.equal(nowOf('"C:\\Program Files (x86)\\Steam\\steam.exe" -silent', p), 400); assert.equal(nowOf('C:\\Windows\\system32\\tray.exe', p), 7); assert.equal(nowOf('"C:\\Gone\\gone.exe"', p), 0); assert.equal(nowOf('"C:\\Tools\\root.exe"', p), 3);
 });

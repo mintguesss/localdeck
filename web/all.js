@@ -14,6 +14,7 @@ import { ACROSS, acrossClick, handBtn, setupBind, waitBind, waitList } from './a
 import { BATCH, batchBind, batchClick, batchSkeleton, batchView } from './batch.js';
 import { SHARE, filesBind, filesLoad, filesSkeleton, filesView, shareClick } from './share.js';
 import { selfRow, selfTurn } from './selfup.js';
+import { upBar, upEnd, upStep } from './upbar.js';
 import { PC_ICON, map, sharedBind, sharedSkeleton, sharedStay, sharedView } from './shared.js';
 
 const W = { rows: null, open: [], log: [], up: {}, busy: new Set(), pull: '', t: null };
@@ -81,7 +82,7 @@ function plate(r) {
 // One look covers all of them, and one yes can too. The others go first: this
 // one takes the page and the way to them along when it restarts.
 function upd(r, u) {
-  if (!r.ok || r.code === 'old') return ''; if (W.busy.has(r.name)) return html`<span class="small"><span class="spin"></span> ${t('up_doing')}</span>`; const top = W.rows.reduce((v, x) => (older(v, x.version) ? x.version : v), r.version);
+  if (W.busy.has(r.name)) return upBar(r.name) || html`<span class="small"><span class="spin"></span> ${t('up_doing')}</span>`; if (!r.ok || r.code === 'old') return ''; const top = W.rows.reduce((v, x) => (older(v, x.version) ? x.version : v), r.version);
   if (!u) return older(r.version, top) ? html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_to', { v: top })}</button>` : html`<button class="btn sm" data-up="look" data-c="${r.name}">${t('up_look')}</button>`; if (u.wait) return html`<span class="small muted"><span class="spin"></span> ${t('up_looking')}</span>`;
   if (u.can) return html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_do', { n: u.behind })}</button>`; return html`<span class="small muted">${why(u)}</span>`;
 }
@@ -100,12 +101,19 @@ async function update(first) {
   $('#upPick').onchange = (e) => { if (e.target.checked) on.add(e.target.value); else on.delete(e.target.value); }; if (!await yes) return; const pick = can.filter((r) => on.has(r.name)); if (S.demo) return toast(t('up_demo'));
   for (const r of pick) W.busy.add(r.name); allView(); await Promise.all(pick.filter((r) => !r.here).map(updateOne)); const me = pick.find((r) => r.here); if (me) await updateOne(me); else load(true, true);
 }
-export async function updateOne(r) {
-  const over = () => { W.busy.delete(r.name); delete W.up[r.name]; allView(); }; let x = await post(at(r), '/api/update', {}); if (x.data.code === 'working') { if (!await dialog(html`<h3>${t('up_working', { x: r.name })}</h3><p class="muted">${t('up_working_s')}</p>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'danger' }])) return over(); x = await post(at(r), '/api/update', { force: true }); }
+const health = (r) => fetch(`${at(r)}/api/health`, { credentials: 'same-origin', signal: AbortSignal.timeout(8000) }).then((y) => (y.ok ? y.json() : null)).then((h) => (h?.name === 'localdeck' ? h : null)).catch(() => null);
+export async function updateOne(r, shown = () => {}) {
+  const over = () => { upEnd(r.name, false); W.busy.delete(r.name); delete W.up[r.name]; allView(); }; const was = (await health(r))?.tick || 0; upStep(r.name, 1); allView(); shown(); let x = await post(at(r), '/api/update', {}); if (x.data.code === 'working') { if (!await dialog(html`<h3>${t('up_working', { x: r.name })}</h3><p class="muted">${t('up_working_s')}</p>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'danger' }])) return over(); x = await post(at(r), '/api/update', { force: true }); }
   if (!x.ok) { over(); return toast(`✕ ${r.name}：${x.data.message || t(`up_${String(x.data.code || 'failed').replace('-', '_')}`)}`, 7000); }
   if (!x.data.restarts) { over(); return dialog(html`<h3>${t('up_done', { x: r.name })}</h3><p class="muted">${t('up_by_hand')}</p>`, [{ label: t('ok'), value: true }]); }
-  // it ends and is started again; that takes up to half a minute
-  const old = r.version; for (let i = 0; i < 40; i++) { await new Promise((ok) => setTimeout(ok, 3000)); const v = await fetch(`${at(r)}/api/update`, { credentials: 'same-origin' }).then((y) => (y.ok ? y.json() : null)).catch(() => null); if (v && i > 1 && (v.version !== old || i > 12)) { over(); W.up[r.name] = v; toast(`✓ ${t('up_now', { x: r.name, v: v.version })}`, 6000); if (r.here) setTimeout(() => location.reload(), 1200); return; } }
+  // It ends and is started again. It is back when it answers after a silence, or counts from the start again;
+  // it is ready when it has looked over that computer once.
+  upStep(r.name, 2); allView(); const old = r.version; let gone = false; let back = false; const until = Date.now() + 180000;
+  for (let i = 0; Date.now() < until; i++) {
+    await new Promise((ok) => setTimeout(ok, 1500)); const h = await health(r); if (!back) { if (!h) { gone = true; continue; } if (!gone && !(h.tick < was) && i < 25) continue; back = true; upStep(r.name, 3); }
+    if (!h?.tick) continue; const v = await fetch(`${at(r)}/api/update`, { credentials: 'same-origin' }).then((y) => (y.ok ? y.json() : null)).catch(() => null); if (!v) continue;
+    await upEnd(r.name, true); over(); W.up[r.name] = v; allView(); toast(v.version === old && !gone ? `✓ ${t('up_done', { x: r.name })}` : `✓ ${t('up_now', { x: r.name, v: v.version })}`, 6000); if (r.here) setTimeout(() => location.reload(), 600); return;
+  }
   over(); toast(`✕ ${t('up_silent', { x: r.name })}`, 9000);
 }
 

@@ -192,6 +192,17 @@ foreach ($f in @(@($dir, 'folder', $true), @((Join-Path $dir 'LocalDeck-disabled
 Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and ($_.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger', 'MSFT_TaskBootTrigger' }) } | ForEach-Object {
   $a = @($_.Actions)[0]; $out += [pscustomobject]@{ source = 'task'; name = $_.TaskName; path = $_.TaskPath; command = ("$($a.Execute) $($a.Arguments)").Trim(); enabled = ([string]$_.State -ne 'Disabled') }
 }
+# what the program calls itself, its picture, and whether it is still there; not for the ones that only run a script
+Add-Type -AssemblyName System.Drawing
+function Pic($p) { $i = [System.Drawing.Icon]::ExtractAssociatedIcon($p); if ($i) { $s = New-Object IO.MemoryStream; $i.ToBitmap().Save($s, [System.Drawing.Imaging.ImageFormat]::Png); if ($s.Length -lt 12000) { [Convert]::ToBase64String($s.ToArray()) } } }
+$none = Pic (Join-Path $env:SystemRoot 'System32\where.exe') # what Windows shows for a program without one
+foreach ($o in $out) {
+  $x = [Environment]::ExpandEnvironmentVariables([string]$o.command); $x = $(if ($x -match '^"([^"]+)"') { $Matches[1] } elseif ($x -match '^(.+?\.exe)\b') { $Matches[1] } else { '' })
+  if ($x -notmatch '^[A-Za-z]:\\' -or $x -match '\\(wscript|cscript|powershell|pwsh|cmd|rundll32|node|pythonw?|pyw?|conhost)\.exe$') { continue }
+  $f = Get-Item -LiteralPath $x; if (-not $f) { $o | Add-Member gone $true; continue }
+  $o | Add-Member desc ([string]$f.VersionInfo.FileDescription).Trim(); $o | Add-Member product ([string]$f.VersionInfo.ProductName).Trim()
+  $i = Pic $x; if ($i -and $i -ne $none) { $o | Add-Member icon ('data:image/png;base64,' + $i) }
+}
 ConvertTo-Json -InputObject @($out) -Compress
 `;
 const STARTUP_SET = String.raw`

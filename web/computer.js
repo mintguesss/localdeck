@@ -5,9 +5,10 @@ import { t, getLang } from './i18n.js';
 import { $, S, html, raw, set, gb, ago, pill, toast, api, svcName, areaChart } from './app.js';
 import { fold } from './pages.js';
 import { maintBind, maintSkeleton } from './library.js';
-import { pool, radar, shelf, tanks, tiles } from './pictures.js';
+import { pool, radar, tanks, tiles } from './pictures.js';
 import { recall, remember } from './ahead.js';
-import { rig } from './scene.js';
+import { rig, sceneUpdate } from './scene.js';
+import { bootBody, bootGo } from './startup.js';
 
 // 1 GB = 1024³ here, so the numbers match what Windows Explorer shows
 const bytes = (b) => (b == null ? '–' : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.ceil(b / 1024))} KB`);
@@ -223,10 +224,9 @@ async function memory() {
 
 // ================= startup, updates, network =================
 async function startup() {
-  const d = await get('startup'); if (!d) return; const on = d.items.filter((e) => e.enabled).length;
-  const srow = (e) => html`<div class="it"><span class="switch"><input type="checkbox" data-st="${e.id}" ${e.enabled ? raw('checked') : ''} ${e.admin || (e.self && e.enabled) ? raw('disabled') : ''} aria-label="${e.title}"><i></i></span><div class="grow"><div class="name">${e.title} <span class="chip">${t(`ss_${e.source.replace(/-/g, '_')}`)}</span>${e.service ? html` <span class="chip">${t('in_services')}</span>` : ''}</div><div class="faint small ellipsis" title="${e.command}">${e.command}</div>${e.admin ? html`<div class="faint small">${t('needs_admin')}</div>` : ''}</div>${e.nowMB ? html`<span class="small num">${t('uses_now', { x: gb(e.nowMB) })}</span>` : ''}</div>`;
-  body(card(t('pc_startup'), html`${shelf(d.items.filter((e) => e.enabled && e.nowMB))}<p class="muted small" style="margin-top:0">${t('startup_hint')}</p><div class="list">${d.items.filter((e) => e.enabled).map(srow)}</div>${d.items.some((e) => !e.enabled) ? fold('st-off', t('startup_off'), html`<div class="list">${d.items.filter((e) => !e.enabled).map(srow)}</div>`, { note: String(d.items.length - on) }) : ''}`, html`<span class="faint small plain">${t('on_n', { n: on, m: d.items.length })}</span>`));
-  $('#pcBody').querySelectorAll('[data-st]').forEach((c) => { c.onchange = async () => { const want = c.checked; c.checked = !want; await confirmRun('startup', { id: c.dataset.st, on: want }); }; });
+  const d = await get('startup'); if (!d) return; const inner = bootBody(d.items); sceneUpdate();
+  body(card(t('pc_startup'), inner, html`<span class="faint small plain">${t('on_n', { n: d.items.filter((e) => e.enabled).length, m: d.items.length })}</span>`));
+  $('#pcBody').querySelectorAll('[data-st]').forEach((c) => { c.onchange = async () => { const want = c.checked; c.checked = !want; await confirmRun('startup', { id: c.dataset.st, on: want }); }; }); bind('[data-bootgo]', (x) => bootGo(x.bootgo));
 }
 async function updates() {
   const d = await get('updates'); if (!d) return; const l = d.items || [];

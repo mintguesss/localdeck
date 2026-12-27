@@ -59,7 +59,7 @@ export function relook() { if (!A.el) return; colours(); if (A.scene && A.R) { A
 
 // ---------- page by page ----------
 const tools = { ink: (v) => ink(v), get tone() { return A.tone; } };
-const sceneOf = (view) => (view === 'computer' && ['', 'home'].includes(location.hash.split('/')[1] || '') ? 'maint' : view);
+const sceneOf = (view) => (view === 'computer' ? { '': 'maint', home: 'maint', startup: 'boot' }[location.hash.split('/')[1] || ''] || view : view);
 export function place(view, page) {
   const name = sceneOf(page); const sc = SCENES[name]; if (!sc) return leave(); if (!A.el) make(); A.came ||= !A.scene || A.name !== name; A.scene = sc; A.name = name; A.key = ''; A.hot = ''; A.focus = ''; A.pan.hidden = true; A.chart = ''; A.el.dataset.scene = name; A.el.setAttribute('aria-label', t(sc.title)); A.el.style.setProperty('--slim', sc.slim || 0.6); A.el.className = `cl-stage ${A.dead ? 'flat' : ''}`; for (const k of ['.cl-tags', '.cl-caps', '.cl-screens', '.cl-mid', '.cl-lines']) A.el.querySelector(k).replaceChildren(); A.tagEl = new Map(); A.capEl = new Map(); A.tags = []; A.caps = []; const tabs = view.querySelector(':scope > .subtabs'); if (tabs) tabs.after(A.el); else view.prepend(A.el); update();
 }
