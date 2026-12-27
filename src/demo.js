@@ -16,7 +16,8 @@ import { demoJobs, demoOutbox, demoQuota, demoRecentList, demoSessionList, demoT
 import { command, plan } from './agents/connect.js';
 
 import { demoPicture, demoWorks } from './demo-folio.js';
-const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
+const WIN = process.platform === 'win32'; const DEMO_ROOT = WIN ? 'D:\\projects' : '/home/demo/projects';
+const COPY = WIN ? { from: 'C:\\Users\\demo\\Pictures', to: 'D:\\backup\\photos' } : { from: '/home/demo/Pictures', to: '/mnt/backup/photos' };
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 export function demoConfig(stateDir, { gpus = 1 } = {}) {
@@ -42,7 +43,7 @@ export function demoConfig(stateDir, { gpus = 1 } = {}) {
       { id: 'lecture', name: 'Lecture', unload: ['comfyui', 'ollama'], stop: [], start: ['transcriber'], holdFor: 'transcriber', holdMin: 180 },
       { id: 'images', name: 'Image work', unload: ['ollama'], stop: ['transcriber'], start: ['comfyui'], holdFor: 'comfyui', holdMin: 120 },
     ],
-    computer: { backups: [{ id: 'photos', name: 'Photos', from: 'C:\\Users\\demo\\Pictures', to: 'D:\\backup\\photos', everyDays: 7 }], power: { keepAwake: 'busy', sleepAt: [{ at: '02:00', days: [], enabled: true }] }, automations: [{ id: 'emulator', name: 'Free VRAM for the emulator', when: { type: 'program-running', value: 'HD-Player' }, do: { type: 'unload', target: 'ollama' }, enabled: true }, { id: 'low-disk', name: 'Warn me about C:', when: { type: 'disk-below', value: 30, drive: 'C' }, do: { type: 'notify', text: 'C: is getting full' }, enabled: true }] },
+    computer: { backups: [{ id: 'photos', name: 'Photos', ...COPY, everyDays: 7 }], power: { keepAwake: 'busy', sleepAt: [{ at: '02:00', days: [], enabled: true }] }, automations: [{ id: 'emulator', name: 'Free VRAM for the emulator', when: { type: 'program-running', value: 'HD-Player' }, do: { type: 'unload', target: 'ollama' }, enabled: true }, { id: 'low-disk', name: 'Warn me about C:', when: { type: 'disk-below', value: 30, drive: 'C' }, do: { type: 'notify', text: 'C: is getting full' }, enabled: true }] },
     peers: [{ name: 'nas', mac: '02:00:00:00:00:01', url: 'https://nas.example.ts.net:8800' }, { name: 'laptop', url: 'https://laptop.example.ts.net:8800' }],
     digest: { enabled: false },
   });

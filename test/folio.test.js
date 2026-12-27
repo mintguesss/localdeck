@@ -8,6 +8,7 @@ import path from 'node:path';
 import { Pictures, mayFetch } from '../src/pictures.js';
 import { lentSite, siteRows, worksOf } from '../src/repofolio.js';
 import { DemoHub, demoConfig } from '../src/demo.js';
+import { validate } from '../src/config.js';
 import { createServer } from '../src/server/http.js';
 
 const quiet = { log() {}, info() {}, warn() {}, error() {} }; const tmp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), `ld-${n}-`));
@@ -46,7 +47,7 @@ test('works: everything on the site, and which of it is on this computer', () =>
 });
 
 test('over the wire: the works, their pictures, the address in the settings, and how far a fresh start is', async () => {
-  const dir = tmp('folio'); const config = demoConfig(dir); const hub = new DemoHub(config); await hub.refreshProjects(); await hub.tick(); config.auth = { ...config.auth, token: 'T' }; config.demo = false; config.__file = path.join(dir, 'config.json'); config.__dir = dir; fs.writeFileSync(config.__file, JSON.stringify({ auth: { token: 'T' } })); const server = createServer({ hub, config, logger: quiet }); await new Promise((r) => server.listen(0, '127.0.0.1', r)); const U = `http://127.0.0.1:${server.address().port}`; const H = { authorization: 'Bearer T', 'x-localdeck': '1', 'content-type': 'application/json' };
+  const dir = tmp('folio'); const config = demoConfig(dir); assert.deepEqual(validate(config), [], 'the demo is a valid setup on this system, or it cannot save a setting'); const hub = new DemoHub(config); await hub.refreshProjects(); await hub.tick(); config.auth = { ...config.auth, token: 'T' }; config.demo = false; config.__file = path.join(dir, 'config.json'); config.__dir = dir; fs.writeFileSync(config.__file, JSON.stringify({ auth: { token: 'T' } })); const server = createServer({ hub, config, logger: quiet }); await new Promise((r) => server.listen(0, '127.0.0.1', r)); const U = `http://127.0.0.1:${server.address().port}`; const H = { authorization: 'Bearer T', 'x-localdeck': '1', 'content-type': 'application/json' };
   try {
     const r = await (await fetch(`${U}/api/repofolio`, { headers: H })).json(); assert.equal(r.works.length, 6); assert.ok(r.works.some((w) => w.local === 'side-webapp')); const { projects } = hub; assert.ok(r.works.every((w) => !w.local || projects.some((p) => p.id === w.local)));
     for (const w of r.works) { const p = await fetch(`${U}/api/repofolio/picture?id=${w.id}`, { headers: H }); assert.equal(p.status, 200, w.id); assert.match(p.headers.get('content-security-policy'), /sandbox/); const s = await p.text(); assert.match(s, /^<svg [^>]+>/); assert.ok(!/undefined|NaN/.test(s), w.id); }
