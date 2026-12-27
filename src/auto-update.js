@@ -1,8 +1,8 @@
 // LocalDeck keeping itself up to date, on computers whose owner said so
 // (config.update.auto; off unless switched on, each computer for itself).
-// It takes a version only when every check on GitHub has passed for it, while
-// nothing is at work here, and where something starts LocalDeck again after it
-// ends. A version that did not start is taken back (update-guard.js) and not
+// It takes a version only when no check on GitHub failed for it and the ones for
+// this system passed, while nothing is at work here, and where something starts
+// LocalDeck again after it ends. A version that did not start is taken back (update-guard.js) and not
 // tried again. The rules for the files are update.js's: forward only, never
 // over changes of the owner's.
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import { repoOf } from './repofolio.js';
 
 const LOOK = 3 * 3600000; const HOUR = 3600000; const SOON = 10 * 60000; // how often GitHub is asked: for something new, for a better one than the one that failed, and while a new version only has to wait
 const FINE = ['success', 'neutral', 'skipped'];
+const SYSTEM = { win32: /windows|win32/i, darwin: /macos|darwin|osx/i, linux: /linux|ubuntu|debian/i }; // how a check's name says which system it ran on
 
 // Which build this is: the version and the commit, for a page to notice that it is older than the program.
 export function buildOf(root, version) {
@@ -19,11 +20,16 @@ export function buildOf(root, version) {
   const sha = ref ? read(ref) || read('packed-refs').split('\n').find((l) => l.endsWith(` ${ref}`))?.split(' ')[0] || '' : h; return `${version}${/^[0-9a-f]{40}$/.test(sha) ? `-${sha.slice(0, 10)}` : ''}`;
 }
 
-// What GitHub's checks say about one commit: passed, running, failed or none.
-export async function checksOf(full, sha, { fetchImpl = fetch } = {}) {
+// What GitHub's checks say about one commit: passed, running, failed, unrun or
+// none. A cancelled check says nothing (GitHub cancels a job for which it has no
+// free machine, macOS most of all). It only holds a version back (unrun) when
+// nothing else has tried that version on a system like this one.
+export async function checksOf(full, sha, { fetchImpl = fetch, platform = process.platform } = {}) {
   const r = await fetchImpl(`https://api.github.com/repos/${full}/commits/${sha}/check-runs?per_page=100`, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'localdeck' }, signal: AbortSignal.timeout(15000) });
   if (r.status === 403 || r.status === 429) return 'later'; if (!r.ok) return 'none'; const l = (await r.json()).check_runs || [];
-  if (!l.length) return 'none'; if (l.some((x) => x.status === 'completed' && !FINE.includes(x.conclusion))) return 'failed'; return l.every((x) => x.status === 'completed') ? 'passed' : 'running';
+  if (!l.length) return 'none'; const cut = (x) => x.conclusion === 'cancelled'; if (l.some((x) => x.status === 'completed' && !cut(x) && !FINE.includes(x.conclusion))) return 'failed';
+  if (l.some((x) => x.status !== 'completed')) return 'running'; if (!l.some(cut)) return 'passed';
+  const mine = l.filter((x) => SYSTEM[platform]?.test(x.name || '')); return mine.some((x) => x.conclusion === 'success') && !mine.some(cut) ? 'passed' : 'unrun';
 }
 
 // What would be broken off by a restart, or whom it would disturb.
@@ -36,7 +42,7 @@ export function atWork(hub, now = Date.now()) {
 }
 
 export class AutoUpdate {
-  constructor({ demo = false, updater, on, busy, again, restart, audit = () => {}, version = '', fetchImpl, now = () => Date.now(), logger = console }) { Object.assign(this, { demo, updater, on, busy, again, restart, audit, version, fetchImpl, now, logger }); this.at = 0; this.state = ''; this.why = ''; }
+  constructor({ demo = false, updater, on, busy, again, restart, audit = () => {}, version = '', fetchImpl, platform, now = () => Date.now(), logger = console }) { Object.assign(this, { demo, updater, on, busy, again, restart, audit, version, fetchImpl, platform, now, logger }); this.at = 0; this.state = ''; this.why = ''; }
   say(state, why = '') { this.state = state; this.why = why; return state; }
   // after a start: the new version is up, so its note is closed and kept to be shown
   started() {
@@ -53,8 +59,8 @@ export class AutoUpdate {
     try {
       const c = await this.updater.check({ force: true }); if (c.why) return this.say('cannot', c.why); if (!this.again()) return this.say('cannot', 'by-hand'); if (!c.behind) return this.say('current');
       const full = repoOf(await this.updater.remote()); if (!full) return this.say('checks', 'none'); const bad = new Set(readNote(this.updater.root)?.bad || []);
-      let to = ''; const said = []; for (const sha of await this.updater.coming()) { const k = bad.has(sha) ? 'back' : await checksOf(full, sha, { fetchImpl: this.fetchImpl }).catch(() => 'later'); if (k === 'passed') { to = sha; break; } if (['running', 'later'].includes(k)) return this.say('checks', k); said.push(k); }
-      if (!to) return this.say('checks', ['failed', 'back'].find((k) => said.includes(k)) || 'none'); const w = this.busy(); if (w) return this.say('busy', w);
+      let to = ''; const said = []; for (const sha of await this.updater.coming()) { const k = bad.has(sha) ? 'back' : await checksOf(full, sha, { fetchImpl: this.fetchImpl, platform: this.platform }).catch(() => 'later'); if (k === 'passed') { to = sha; break; } if (['running', 'later'].includes(k)) return this.say('checks', k); said.push(k); }
+      if (!to) return this.say('checks', ['failed', 'back', 'unrun'].find((k) => said.includes(k)) || 'none'); const w = this.busy(); if (w) return this.say('busy', w);
       const r = await this.updater.apply({ to, auto: true }); this.audit({ actor: 'auto', action: 'update', ok: r.ok, message: r.code || `${r.n} commits` }); if (!r.ok) return this.say('cannot', r.code || 'failed'); if (!r.n) return this.say('current');
       this.say('restart'); this.restart?.(); return this.state;
     } catch (e) { this.logger.warn(`update: ${e.message}`); return this.say('cannot', 'offline'); } finally { this.going = false; }
