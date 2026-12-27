@@ -331,7 +331,8 @@ test('starting a service starts what it needs first; stopping one others need as
   assert.equal((await hub.act('db', 'stop', { force: true })).ok, true); assert.ok(!up.has('db'));
   up.clear(); calls.length = 0; fail.add('db'); sync(); const bad = await hub.act('web', 'start'); assert.equal(bad.ok, false); assert.match(bad.message, /DB: boom/); assert.deepEqual(calls, ['start db']);
   // started, but never answers
-  fail.clear(); hub.isUpNow = async () => false; hub.service('db').startTimeoutSec = 0.01; assert.match((await hub.act('api', 'start')).message, /did not come up/);
+  fail.clear(); { let go; const held = new Promise((ok) => { go = ok; }); const was = hub.doAct.bind(hub); hub.doAct = async (...a) => { await held; return was(...a); }; const first = hub.act('db', 'start'); assert.equal(hub.state.acting.db, 'start'); const second = await hub.act('db', 'stop'); assert.equal(second.busy, true); assert.equal(second.doing, 'start'); go(); assert.equal((await first).ok, true); assert.deepEqual(hub.state.acting, {}); hub.doAct = was; up.delete('db'); sync(); }
+  hub.isUpNow = async () => false; hub.service('db').startTimeoutSec = 0.01; assert.match((await hub.act('api', 'start')).message, /did not come up/);
 });
 
 test('modes: steps in order, VRAM held, ended with everything put back', async () => {

@@ -38,7 +38,7 @@ export async function agentRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/agents/task' && post) { const b = await body(req); const t = describeTask(hub, b); if (!t.ok) return answer(t); return send(res, 200, { ok: true, title: t.title, code: t.code, project: t.project?.name || '', change: t.plan, prompt: lookPrompt({ ...t, lang: lang(b.lang) }) }), true; }
   if (p === '/api/agents/jobs' && post) {
     const b = await body(req); if (config.agents?.enabled === false) return answer({ ok: false, message: 'turned off in the config' }); if (!KINDS.includes(b.kind)) return answer({ ok: false, message: 'unknown kind of job' }); const t = describeTask(hub, b); if (!t.ok) return answer(t);
-    return answer(await jobs.start(t, { ai: String(b.ai || ''), model: String(b.model || ''), lang: lang(b.lang) }));
+    return answer(await jobs.start(t, { ai: String(b.ai || ''), model: String(b.model || ''), lang: lang(b.lang), now: b.now === true && b.kind === 'ask', put: b.put === true }));
   }
   if ((m = p.match(/^\/api\/agents\/jobs\/([a-f0-9]{12})(?:\/([a-z]+))?$/))) {
     const [, id, op] = m; if (!jobs.map.has(id)) return send(res, 404, { error: 'unknown job' }), true;

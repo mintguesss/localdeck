@@ -12,7 +12,7 @@ export const cleanToken = (s) => String(s || '').normalize('NFKC').replace(/[\s\
 // ---------- sign-in page ----------
 export function loginForm(error) {
   set($('#app'), html`<div class="login glass">
-    <div class="brand"><img src="icon.svg" alt=""> LocalDeck</div>
+    <div class="brand"><img class="lg-r" src="icon.svg" alt=""><img class="lg-g" src="icon-glass.svg" alt=""> LocalDeck</div>
     <h2 style="margin:0">${t('login_title')}</h2>
     <form id="pairForm" class="signin"><label for="pairCode">${t('pair_code')}</label>
       <div class="row"><input id="pairCode" class="grow code-in" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX" required><button class="btn primary" type="submit">${t('login')}</button></div>

@@ -39,7 +39,7 @@ let input = ''; for await (const d of process.stdin) input += d;
 const text = id === 'grok' ? fs.readFileSync(a[a.indexOf('--prompt-file') + 1], 'utf8') : id === 'antigravity' ? a[a.indexOf('-p') + 1] : input;
 if (/WAIT/.test(text)) await new Promise((r) => setTimeout(r, 60000));
 const seen = JSON.stringify({ got: text.length, env: Object.keys(process.env).filter((k) => /LOCALDECK_|CLAUDECODE|LENT/.test(k)) }); const say = 'Found it. ' + seen;
-if (/EDIT/.test(text)) fs.writeFileSync('a.txt', 'one\\nTWO\\nthree\\n');
+if (/EDIT/.test(text)) fs.writeFileSync('a.txt', 'one\\nTWO\\nthree\\n'); if (/DELETE/.test(text)) fs.rmSync('a.txt');
 if (/BAD/.test(text)) { process.stderr.write('Invalid API key. Please run /login\\n'); process.exit(1); }
 if (id === 'claude') { out({ type: 'system', subtype: 'init', session_id: 's-1', model: 'm' }); out({ type: 'assistant', message: { content: [{ type: 'text', text: 'Let me look.' }, { type: 'tool_use', name: 'Read', input: { file_path: process.cwd() + '/src/x.js' } }] } }); out({ type: 'assistant', message: { content: [{ type: 'text', text: say }] } }); out({ type: 'result', subtype: 'success', is_error: false, result: say }); }
 if (id === 'codex') { out({ type: 'thread.started', thread_id: 's-1' }); out({ type: 'turn.started' }); out({ type: 'item.started', item: { id: 'i1', type: 'command_execution', command: 'rg foo', status: 'in_progress' } }); out({ type: 'item.completed', item: { id: 'i3', type: 'agent_message', text: say } }); out({ type: 'turn.completed', usage: {} }); }
@@ -106,6 +106,14 @@ test('a job: look, agree, see, put in, take out', async () => {
   assert.equal((await j.take(s.id)).ok, false); assert.ok((await j.approve(s.id, { ai: 'codex', notes: 'EDIT please' })).ok); assert.equal((await j.approve(s.id, {})).ok, false); v = await settle(j, s.id); assert.equal(v.phase, 'review'); assert.deepEqual(v.change.files.map((f) => f.path), ['a.txt']); assert.equal(git(d, 'status', '--porcelain'), ''); assert.ok(fs.existsSync(v.change.dir)); assert.match(j.patch(s.id), /\+TWO/);
   assert.ok((await j.take(s.id)).ok); v = j.view(s.id); assert.equal(v.phase, 'taken'); assert.match(git(d, 'status', '--porcelain'), /M a\.txt/); assert.equal(v.change.dir, null); assert.ok((await j.undo(s.id)).ok); assert.equal(git(d, 'status', '--porcelain'), ''); assert.equal(j.view(s.id).phase, 'undone');
   assert.deepEqual(said, ['ai-look', 'ai-change', 'ai-take', 'ai-undo']); assert.equal(j.usedToday(), 2); assert.deepEqual(fs.readdirSync(j.workDir), ['blank']); assert.ok((await j.remove(s.id)).ok); assert.equal(j.patch(s.id), null); j.save(true);
+});
+
+test('a job from the assistant: no plan first, and it goes in by itself only when nothing is lost', async () => {
+  const d = repo(); let put = 0; const j = jobs({ onPut: () => { put++; } }); const over = async (id) => { for (let i = 0; i < 600 && j.running.has(id); i++) await new Promise((r) => setTimeout(r, 25)); return j.view(id); }; const go = (what, o = {}) => j.start(task(d, { task: what, title: what }), { ai: 'claude', now: true, ...o });
+  const a = await go('EDIT it'); assert.ok(a.ok, a.message); let v = await settle(j, a.id); assert.equal(v.phase, 'review'); assert.equal(v.look.skipped, true); assert.match(v.prompt, /EDIT it/); assert.ok(!/approved it|<plan>/.test(v.prompt)); assert.equal(j.usedToday(), 1); assert.equal(git(d, 'status', '--porcelain'), '', 'shown first: the project is as it was'); assert.ok((await j.drop(a.id)).ok);
+  const b = await go('EDIT it', { put: true }); await settle(j, b.id); v = await over(b.id); assert.equal(v.phase, 'taken'); assert.equal(put, 1); assert.match(fs.readFileSync(path.join(d, 'a.txt'), 'utf8'), /TWO/); assert.ok((await j.undo(b.id)).ok); assert.equal(git(d, 'status', '--porcelain'), '');
+  const c = await go('DELETE it', { put: true }); await settle(j, c.id); v = await over(c.id); assert.equal(v.phase, 'review', 'a file would go: that is for the owner to say'); assert.equal(v.held, 'deletes'); assert.ok(fs.existsSync(path.join(d, 'a.txt'))); assert.equal(put, 1);
+  assert.equal((await j.start(task(tmp('plain')), { ai: 'claude', now: true, put: true })).code, 'no-git'); assert.deepEqual(fs.readdirSync(j.workDir).filter((x) => x !== 'blank').length, 1); j.save(true);
 });
 
 test('a job: conflicts, dropping, and AI tools that need a copy even to look', async () => {

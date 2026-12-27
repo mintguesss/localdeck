@@ -18,6 +18,9 @@ export class ConfirmBook {
     return { id, kind, preview, needsAck: plan.needsAck, expiresAt: new Date(plan.expiresAt).toISOString() };
   }
 
+  has(id) { const p = this.plans.get(String(id)); return Boolean(p && p.expiresAt > this.now()); }
+  kindOf(id) { return this.plans.get(String(id))?.kind || null; }
+
   // Hands the plan over once. { error } when it is unknown, too old or not acknowledged.
   take(id, { ack = false } = {}) {
     const p = this.plans.get(String(id));

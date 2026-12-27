@@ -2,7 +2,7 @@
 // what they are for, and details folded away until asked for. Rings only for
 // numbers that move all the time; "who is using it" is a labelled bar.
 import { t, getLang } from './i18n.js';
-import { $, S, html, raw, set, gb, one, big, ago, pill, svcName, gpuList, svcState, uptimeLine, act, api, showLogExplain, editService } from './app.js';
+import { $, S, html, raw, set, gb, one, big, ago, pill, svcName, gpuList, svcState, uptimeLine, act, doing, api, showLogExplain, editService } from './app.js';
 import { handOver } from './agents.js';
 import { icon } from './icons.js';
 import { alertText } from './signin.js';
@@ -139,7 +139,7 @@ function svcCard(s) {
     ${facts.length ? html`<dl class="facts">${facts.map(([x, y]) => html`<div><dt>${x}</dt><dd class="num">${y}</dd></div>`)}</dl>` : ''}
     <div class="two" id="two-${s.id}">${laneOf(s.id) ? bits(line.d.get(s.id), s.optional) : ''}</div>
     <div class="actions">${s.url && st.up ? html`<a class="btn primary" href="${s.url}" target="_blank" rel="noopener">${t('open')} ↗</a>` : ''}
-      ${s.self ? '' : st.up ? html`<button class="btn" data-act="restart" data-id="${s.id}">${t('restart')}</button><button class="btn danger" data-act="stop" data-id="${s.id}">${t('stop')}</button>` : html`<button class="btn primary" data-act="start" data-id="${s.id}">${t('start')}</button>`}</div>
+      ${s.self ? '' : doing(s.id) ? html`<button class="btn" disabled><i class="spin"></i> ${doing(s.id)}</button>` : st.up ? html`<button class="btn" data-act="restart" data-id="${s.id}">${t('restart')}</button><button class="btn danger" data-act="stop" data-id="${s.id}">${t('stop')}</button>` : html`<button class="btn primary" data-act="start" data-id="${s.id}">${t('start')}</button>`}</div>
     ${fold(`svc-${s.id}`, t('more'), more)}</article>`;
 }
 export function svcCards() {

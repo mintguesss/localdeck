@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { FILM_IDS, film } from '../web/movies.js';
 import { STRINGS } from '../web/i18n.js';
-import { GROUPS, TOPICS, topicOn } from '../web/topics.js';
+import { GROUPS, TOPICS, onTab, tabOf, topicOf, topicOn } from '../web/topics.js';
 import { aboutOf, aboutProject, firstLine, short } from '../src/about.js';
 
 const web = (f) => fs.readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
@@ -30,7 +30,18 @@ test('the guide: every topic has its words in both languages, a film, and points
 
 test('a guide for every page in the menu, and steps that fit the style and what is there', () => {
   const app = web('app.js'); const pages = [...new Set(TOPICS.filter((x) => x.page).map((x) => x.page))]; assert.deepEqual(pages.sort(), ['ai', 'all', 'computer', 'gpu', 'overview', 'projects', 'services']); for (const p of pages) assert.equal(topicOn(p)?.page, p); assert.equal(topicOn('folio').id, 'p_projects'); assert.equal(topicOn('models').id, 'p_projects'); assert.equal(topicOn('settings'), null); assert.match(app, /id="pgHow"/);
-  for (const x of TOPICS) { for (const style of ['rig', 'glass']) if (x.page) assert.ok(x.tour.filter(([, , , when]) => !when || when === 'project' || when === style).length >= 3, `${x.id} ${style}: enough is left without any of the extras`); for (const [page = '', , , when = ''] of x.tour) { assert.ok(['', 'rig', 'glass', 'repo', 'project', '?'].includes(when), `${x.id} ${when}`); if (page.startsWith('folio')) assert.equal(when, 'repo'); if (page === 'projects/*') assert.equal(when, 'project'); } }
+  for (const x of TOPICS) { for (const style of ['rig', 'glass']) if (x.page) assert.ok(x.tour.filter(([, , , when]) => !when || when === 'project' || when === style).length >= 3, `${x.id} ${style}: enough is left without any of the extras`); for (const [page = '', , , when = ''] of x.tour) { assert.ok(['', 'rig', 'glass', 'repo', 'project', 'tab', '?'].includes(when), `${x.id} ${when}`); if (page.startsWith('folio')) assert.equal(when, 'repo'); if (page === 'projects/*') assert.equal(when, 'project'); } }
+});
+
+test('a guide opened on a tab is about that tab, and every step has a way out', () => {
+  assert.equal(topicOn('all', 'all/files').id, 'files'); assert.equal(topicOn('all', 'all/batch').id, 'batch'); assert.equal(topicOn('all', 'all').id, 'p_all'); assert.equal(topicOn('all').id, 'p_all'); assert.equal(topicOn('computer', 'computer/power').id, 'p_computer');
+  assert.ok(onTab('computer/power', 'computer/power')); assert.ok(!onTab('computer/power', 'computer/space')); assert.ok(onTab('', 'all/files')); assert.ok(onTab('projects/*', 'projects/abc')); assert.ok(!onTab('projects/*', 'ai'));
+  const pc = topicOf('p_computer'); for (const tab of ['computer/power', 'computer/backup', 'computer/network', 'computer/updates']) { assert.equal(tabOf(pc, tab), tab); assert.ok(pc.tour.some(([page]) => page === tab), `${tab}: has a step of its own`); }
+  const tour = web('tour.js'); assert.match(tour, /gd_end/); assert.match(tour, /data-tr="rest"/);
+});
+
+test('the logo: the case in one style, the glass one in the other, both there', () => {
+  for (const f of ['icon.svg', 'icon-glass.svg']) assert.match(web(f), /<svg[^>]+viewBox/); for (const f of ['app.js', 'signin.js']) assert.match(web(f), /class="lg-r" src="icon\.svg"[^>]*><img class="lg-g" src="icon-glass\.svg"/); assert.match(web('pictures.css'), /data-style="rig"\] \.lg-g/); assert.match(web('index.html'), /icon\.svg/);
 });
 
 test('the films: whole drawings, each with names of its own', () => {

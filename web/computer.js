@@ -10,9 +10,7 @@ import { recall, remember } from './ahead.js';
 import { rig, sceneUpdate } from './scene.js';
 import { bootBody, bootGo } from './startup.js';
 import { vitals } from './vitals.js';
-
-// 1 GB = 1024³ here, so the numbers match what Windows Explorer shows
-const bytes = (b) => (b == null ? '–' : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.ceil(b / 1024))} KB`);
+import { bar, bytes, follow, lookFirst } from './doing.js';
 
 const TABS = ['home', 'space', 'memory', 'history', 'startup', 'updates', 'network', 'backup', 'power', 'auto'];
 const C = { tab: 'home', data: {}, root: null, path: null, pick: new Set(), upd: new Set(), wait: new Set(), again: new Set(), opening: false, turn: 0, memDays: 0 };
@@ -63,10 +61,10 @@ async function pollJobs() {
   clearTimeout(C.poll); C.poll = null; const j = await get('jobs'); if (!Array.isArray(j) || S.view !== 'computer') return;
   for (const x of j) if (x.status === 'running') C.wait.add(x.id);
   C.jobs = j; drawJobs();
-  for (const x of j) if (x.status !== 'running' && C.wait.delete(x.id)) { toast(`${x.status === 'done' ? '✓' : '✕'} ${jobName(x)}: ${jobResult(x)}`, 7000); load(); }
+  for (const x of j) if (x.status !== 'running' && C.wait.delete(x.id)) { if (C.held !== x.id) toast(`${x.status === 'done' ? '✓' : '✕'} ${jobName(x)}: ${jobResult(x)}`, 7000); load(); }
   if (j.some((x) => x.status === 'running')) C.poll = setTimeout(pollJobs, 1200);
 }
-const jobName = (j) => `${t(`job_${j.kind}`)}${j.title ? ` · ${j.title}` : ''}`;
+const jobName = (j) => `${t(`job_${j.kind}`)}${j.title ? ` · ${j.kind === 'clean' ? j.title.split(', ').map((x) => tx(`cl_${x}`, {}, x)).join(', ') : j.title}` : ''}`;
 function jobResult(j) {
   const r = j.result || {};
   if (r.freed != null) return `${t('freed', { x: bytes(r.freed) })}${r.skipped ? ` · ${t('skipped_n', { n: r.skipped })}` : ''}${r.failed?.length ? ` · ${r.failed[0]}` : ''}`;
@@ -75,10 +73,10 @@ function jobResult(j) {
 }
 function drawJobs() {
   const el = $('#pcJobs'); if (!el) return; const p = C.pending; const run = (C.jobs || []).filter((j) => j.status === 'running');
-  if (!p && !run.length) return set(el, '');
+  if (!p && !run.length) { C.cleaning?.(); return set(el, ''); }
   set(el, html`<section class="glass card slim">${p ? html`<div class="row"><b>${t('power_pending', { x: t(`pw_${p.action}`), at: new Date(p.at).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit', second: '2-digit' }) })}</b><span class="grow"></span><button class="btn sm primary" id="pwCancel">${t('power_cancel')}</button></div>` : ''}
-    ${run.map((j) => html`<div class="row small"><span class="spin" aria-hidden="true"></span><span class="grow">${jobName(j)} <span class="faint num">${j.progress || ''}</span></span>${j.kind === 'scan' ? html`<button class="btn sm" data-cancel="${j.id}">${t('cancel')}</button>` : ''}</div>`)}</section>`);
-  if ($('#pwCancel')) $('#pwCancel').onclick = cancelPower;
+    ${run.map((j) => html`<div class="row small"><span class="spin" aria-hidden="true"></span><span class="grow">${jobName(j)} <span class="faint num">${j.progress || ''}</span></span>${j.pct != null ? html`<span class="dg-s">${bar(j.pct, jobName(j))}</span>` : ''}${['scan', 'clean'].includes(j.kind) ? html`<button class="btn sm" data-cancel="${j.id}">${t('cancel')}</button>` : ''}</div>`)}</section>`);
+  C.cleaning?.(); if ($('#pwCancel')) $('#pwCancel').onclick = cancelPower;
   el.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = () => api('/api/computer/cancel', { method: 'POST', body: { job: b.dataset.cancel } }); });
 }
 async function cancelPower() { const r = await api('/api/computer/power/cancel', { method: 'POST', body: {} }); toast(r.data.ok ? t('power_cancelled') : `✕ ${r.data.message}`); C.pending = null; drawJobs(); if (C.tab === 'power') load(); }
@@ -94,7 +92,7 @@ function modal(content, { go, cls = 'primary', ack = '', extra = null } = {}) {
     const end = (v) => { d.onclose = null; d.close(); resolve(v); }; d.onclose = () => resolve(false);
     $('#mNo').onclick = () => end(false); if ($('#mGo')) $('#mGo').onclick = () => end(true); if ($('#mX')) $('#mX').onclick = () => end('extra');
     if (ack) $('#ackBox').onchange = (e) => { $('#mGo').disabled = !e.target.checked; };
-    d.showModal(); $('#mNo').focus();
+    if (!d.open) d.showModal(); $('#mNo').focus();
   });
 }
 const fileList = (l, more = 0) => html`<div class="list short">${l.map((i) => html`<div class="it small"><div class="grow"><b>${base(i.path)}</b> <span class="faint path">${dir(i.path)}</span>${(i.warnings || []).map((w) => html`<div>${pill(w.code === 'project' || w.code === 'recent' ? 'idle' : 'warning', warn(w))}</div>`)}</div><span class="num">${bytes(i.bytes)}</span></div>`)}${more > 0 ? html`<div class="it small faint">${t('and_more', { n: more })}</div>` : ''}</div>`;
@@ -108,19 +106,23 @@ const PREVIEW = {
   power: (p) => ({ title: t(`cf_${p.action}`, { x: p.name || '' }), hint: p.sec ? t('cf_power_hint', { x: p.sec >= 120 ? `${Math.round(p.sec / 60)} ${t('unit_min')}` : `${p.sec} ${t('unit_sec')}` }) : '', body: html`${p.busy?.length ? html`<div class="small mt">${pill('warning', t('cf_power_busy', { x: p.busy.join(', ') }))}</div>` : ''}${p.unsaved ? html`<div class="small mt">${pill('idle', t('cf_power_git', { n: p.unsaved }))}</div>` : ''}${p.remote ? html`<div class="small mt muted">${t('cf_power_remote')}</div>` : ''}`, go: t(`pw_${p.action}`), cls: p.action === 'lock' || p.action === 'wake' ? 'primary' : 'danger' }),
   copy: (p) => ({ title: t('cf_copy', { x: p.name }), hint: t('cf_copy_hint', { n: p.files, x: bytes(p.bytes) }), body: html`<div class="small path">${p.from}<br>→ ${p.to}</div>${p.sameDisk ? html`<div class="mt small">${pill('warning', t('same_disk'))}</div>` : ''}${p.list.length ? fileList(p.list, p.files - p.list.length) : ''}`, go: t('copy_now') }),
 };
-export async function confirmRun(kind, params) {
-  const r = await api('/api/computer/prepare', { method: 'POST', body: { kind, ...params } }); const p = r.data;
+// One question at a time: what is pressed while another is being looked into does nothing.
+export async function confirmRun(kind, params) { if (C.asking) return null; C.asking = true; try { return await askRun(kind, params); } finally { C.asking = false; } }
+async function watch(kind, id) { C.wait.add(id); C.held = id; pollJobs(); if (!(await follow(kind, id, jobResult))) C.held = null; }
+async function askRun(kind, params) {
+  const p = await lookFirst(kind, params); if (!p) return null; if (p.error === 'already running' && p.job) { await watch(kind, p.job); return null; }
   if (p.error === 'too-big-for-bin') {
     const v = await modal(html`<h3>${t('too_big_title')}</h3><p class="muted">${t('too_big_hint', { x: bytes(p.bytes), y: bytes(p.capacity), d: p.drive })}</p>`, { extra: t('delete_forever') });
-    return v === 'extra' ? confirmRun(kind, { ...params, forever: true }) : null;
+    return v === 'extra' ? askRun(kind, { ...params, forever: true }) : null;
   }
   if (p.error) { await modal(html`<h3>${t('cannot_do')}</h3><p class="muted">${p.blocked?.length ? p.blocked.map((b) => html`<div>${base(b.path)}: ${why(b)}</div>`) : tx(`er_${String(p.error).replace(/[^a-z0-9]+/gi, '_')}`, { x: p.by || '' }, p.error)}</p>`); return null; }
   const v = PREVIEW[kind](p.preview);
   const ok = await modal(html`<h3>${v.title}</h3>${v.hint ? html`<p class="muted small">${v.hint}</p>` : ''}${v.body}`, { go: v.go, cls: v.cls, ack: p.needsAck ? t('ack') : '' });
   if (ok !== true) return null;
   const x = await api('/api/computer/run', { method: 'POST', body: { id: p.id, ack: p.needsAck } });
+  if (x.data.code === 'already-running') { await watch(kind, x.data.job); return null; }
   if (!x.data.ok) { toast(`✕ ${x.data.message || x.data.error}`, 7000); return null; }
-  if (x.data.job) { C.wait.add(x.data.job); pollJobs(); } else { toast(`✓ ${v.go}`); if (kind === 'power') { const w = await get('power'); C.pending = w?.pending; drawJobs(); } load(); }
+  if (x.data.job) await watch(kind, x.data.job); else { toast(`✓ ${v.go}`); if (kind === 'power') { const w = await get('power'); C.pending = w?.pending; drawJobs(); } load(); }
   return x.data;
 }
 const bind = (sel, fn) => $('#pcBody').querySelectorAll(sel).forEach((b) => { b.onclick = () => fn(b.dataset, b); });
@@ -193,9 +195,10 @@ async function cleanupBox() {
   const sum = () => list.filter((x) => C.pick.has(x.id) && !x.busy).reduce((a, x) => a + x.bytes, 0); el.classList.remove('faint');
   set(el, html`<p class="muted small" style="margin-top:0">${t('cleanup_hint')}${d.at ? html` <span class="faint">${t(d.renewing ? 'ls_new' : 'ls_at', { x: ago(d.at) })}</span>` : ''}</p>${list.length ? html`<div class="list">${list.map((x) => html`<label class="it"><input type="checkbox" class="cb" data-cl="${x.id}" ${C.pick.has(x.id) && !x.busy ? raw('checked') : ''} ${x.busy ? raw('disabled') : ''}><div class="grow"><div class="name">${t(`cl_${x.id}`)}</div><div class="faint small">${x.busy ? t('cl_busy', { x: '', y: x.busy }) : t(`cd_${x.id}`)}</div></div><span class="num">${bytes(x.bytes)}</span></label>`)}</div><div class="row mt"><span class="grow"></span><button class="btn danger" id="clGo"></button></div>` : html`<div>${pill('good', t('nothing_to_clean'))}</div>`}
     ${bins.length ? html`<div class="list mt">${bins.map((b) => row(html`<div class="name">${t('bin_of', { x: b.drive })}</div><div class="faint small">${t('items_n', { n: b.items })}</div>`, html`<span class="num">${bytes(b.bytes)}</span><button class="btn sm danger" data-bin="${b.drive}">${t('empty_bin')}</button>`))}</div>` : ''}`);
-  const go = $('#clGo'); const draw = () => { if (go) { go.textContent = t('clean_sel', { x: bytes(sum()) }); go.disabled = !sum(); } }; draw();
+  const go = $('#clGo'); const running = () => (C.jobs || []).find((j) => j.kind === 'clean' && j.status === 'running');
+  const draw = () => { if (go) { const j = running(); go.textContent = j ? t('cl_on', { n: j.pct ?? 0 }) : t('clean_sel', { x: bytes(sum()) }); go.disabled = !j && !sum(); } }; C.cleaning = draw; draw();
   el.querySelectorAll('[data-cl]').forEach((c) => { c.onchange = () => { if (c.checked) C.pick.add(c.dataset.cl); else C.pick.delete(c.dataset.cl); draw(); }; });
-  if (go) go.onclick = async () => { go.disabled = true; go.textContent = t('ls_look'); try { await confirmRun('clean', { ids: [...C.pick] }); } finally { draw(); } }; el.querySelectorAll('[data-bin]').forEach((b) => { b.onclick = () => confirmRun('bin', { drive: b.dataset.bin }); });
+  if (go) go.onclick = () => (running() ? watch('clean', running().id) : confirmRun('clean', { ids: list.filter((x) => C.pick.has(x.id) && !x.busy).map((x) => x.id) })); el.querySelectorAll('[data-bin]').forEach((b) => { b.onclick = () => confirmRun('bin', { drive: b.dataset.bin }); });
 }
 async function dupBox() {
   const d = await get(`duplicates?root=${encodeURIComponent(C.root)}`); const el = $('#dupBox'); if (!el || !d) return; el.classList.remove('faint');
@@ -260,7 +263,7 @@ async function power() {
   const d = await get('power'); if (!d) return; const w = [['lock', '🔒'], ['sleep', '☾'], ['restart', '↻'], ['shutdown', '⏻']];
   body(card(t('power_now'), html`<p class="muted small" style="margin-top:0">${t('power_hint')}</p><div class="row"><label class="row small">${t('in')} <select id="pwIn">${[60, 300, 900, 1800, 3600, 7200].map((s) => html`<option value="${s}">${s < 3600 ? `${s / 60} ${t('unit_min')}` : `${s / 3600} ${t('unit_hours')}`}</option>`)}</select></label>${w.map(([a, i]) => html`<button class="btn ${a === 'lock' ? '' : 'danger'}" data-pw="${a}"><span aria-hidden="true">${i}</span> ${t(`pw_${a}`)}</button>`)}</div>
       ${d.wake.length ? html`<div class="mt small muted">${t('wake_title')}</div><div class="row">${d.wake.map((x) => html`<button class="btn sm" data-wake="${x.name}">${t('pw_wake')}: ${x.name}</button>`)}</div>` : html`<div class="faint small mt">${t('wake_none')}</div>`}`),
-    card(t('stay_awake'), html`<div class="form">${['off', 'busy', 'always'].map((k) => html`<label class="row"><input type="radio" class="cb" name="aw" value="${k}" ${d.keepAwake === k ? raw('checked') : ''}> <span>${t(`aw_${k}`)}</span></label>`)}</div><div class="faint small mt">${d.awake ? t('awake_now') : d.awakeNo != null ? t('awake_no', { x: d.awakeNo || '–' }) : ''}${d.busy.length ? ` ${t('busy_with', { x: d.busy.join(', ') })}` : ''}</div>`),
+    card(t('stay_awake'), html`<div class="form">${['off', 'busy', 'always'].map((k) => html`<label class="row" style="flex-wrap:nowrap"><input type="radio" class="cb" name="aw" value="${k}" ${d.keepAwake === k ? raw('checked') : ''}> <span>${t(`aw_${k}`)}</span></label>`)}</div><div class="faint small mt">${d.awake ? t('awake_now') : d.awakeNo != null ? t('awake_no', { x: d.awakeNo || '–' }) : ''}${d.busy.length ? ` ${t('busy_with', { x: d.busy.join(', ') })}` : ''}</div>`),
     card(t('sleep_at'), html`<p class="muted small" style="margin-top:0">${t('sleep_at_hint')}</p><div class="list">${d.sleepAt.map((s, i) => html`<div class="it"><b class="num">${s.at}</b><span class="grow small muted">${s.days?.length ? s.days.map((x) => t(x)).join(' ') : t('every_day')}</span><button class="btn sm" data-sx="${i}">${t('remove')}</button></div>`)}</div><form id="slForm" class="row mt"><input type="time" name="at" required aria-label="${t('time')}" value="02:00"><button class="btn sm" type="submit">＋ ${t('add')}</button></form>`));
   bind('[data-pw]', (x) => confirmRun('power', { action: x.pw, delaySec: Number($('#pwIn').value) })); bind('[data-wake]', (x) => confirmRun('power', { action: 'wake', mac: x.wake }));
   $('#pcBody').querySelectorAll('[name=aw]').forEach((r) => { r.onchange = async () => { await saveSettings({ power: { keepAwake: r.value } }); setTimeout(power, 300); }; });

@@ -7,7 +7,7 @@ import { icon } from './icons.js';
 import { openAsk, closeAsk } from './ask.js';
 import { openFind } from './find.js';
 import { openLook } from './look-panel.js';
-import { PLAY, guideKit, learned, openGuide, step, stepsOf } from './guide.js';
+import { PLAY, guideKit, learned, openGuide, partOf, step, stepsHere, stepsOf } from './guide.js';
 
 const PAUSE = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 6v12M15.500 6v12" stroke-width="3"/></svg>';
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches; const small = () => innerWidth < 760;
@@ -23,21 +23,22 @@ const family = (k) => (k === 'type' ? 'find' : k); const top = () => { const d =
 async function panel(k = '') { if (T.up && family(T.up) !== family(k)) PANEL[T.up].off(); const had = T.up; T.up = k; if (!k || had === k) return; if (family(had) === family(k) && k !== 'type') return; const job = PANEL[k].on(); if (family(k) === 'find' && family(had) !== 'find') top(); await Promise.race([job, nap(1500)]); }
 
 // "projects/*" is the page of the first project in the list
-const where = (p) => (p.endsWith('/*') ? `${p.slice(0, -1)}${$('#pjItems a[href^="#projects/"]')?.hash.split('/')[1] || S.projects[0]?.id || ''}` : p);
+const where = (p) => (p.endsWith('/*') ? open().length > p.length - 1 && open().startsWith(p.slice(0, -1)) ? open() : `${p.slice(0, -1)}${$('#pjItems a[href^="#projects/"]')?.hash.split('/')[1] || S.projects[0]?.id || ''}` : p);
 const open = () => location.hash.slice(1) || 'overview';
-// asked for on a page: begin with what is about that page
-export function tour(x, here = false) {
-  const list = stepsOf(x); const from = here ? Math.max(0, list.findIndex((s) => s.page === open() || (s.page.endsWith('/*') && open().startsWith(s.page.slice(0, -1))))) : 0;
-  Object.assign(T, { x, list, i: 0, el: null, rect: null, auto: false, up: '' }); box()?.remove(); const d = document.createElement('dialog'); d.id = 'tour'; d.className = 'tr shut'; d.setAttribute('aria-label', t(`gd_${x.id}`)); document.body.append(d);
+// asked for on a page: only what is about the tab that is open; the other tabs are
+// offered at the end. "but": the steps that were just shown
+export function tour(x, here = false, but = []) {
+  const whole = stepsOf(x).filter((s) => !but.includes(s.n)); const list = here ? stepsHere(x, open()) : whole; const rest = here && x.page && whole.some((s) => !list.some((y) => y.n === s.n));
+  Object.assign(T, { x, list, rest, part: here && list.length < whole.length ? partOf(x) : '', i: 0, el: null, rect: null, auto: false, up: '' }); box()?.remove(); const d = document.createElement('dialog'); d.id = 'tour'; d.className = 'tr shut'; d.setAttribute('aria-label', t(`gd_${x.id}`)); document.body.append(d);
   set(d, html`<div class="tr-l"><i></i></div><section class="tr-c"></section>`); d.showModal();
   T.hop = 0; d.addEventListener('close', () => { if (T.hop) T.hop--; else if (box() === d) end(false); }); // it is told a moment later, also when it only came back on top d.addEventListener('cancel', (e) => { e.preventDefault(); end(false); });
-  d.onclick = (e) => { const b = e.target.closest('[data-tr]'); if (!b) return; const k = b.dataset.tr; if (k === 'next') go(T.i + 1); else if (k === 'prev') go(T.i - 1); else if (k === 'auto') { T.auto = !T.auto; card(); wait(); } else if (k === 'more') { end(false); openGuide(); } else if (k === 'fin') end(true); else if (k === 'x') end(false); else go(Number(k)); };
+  d.onclick = (e) => { const b = e.target.closest('[data-tr]'); if (!b) return; const k = b.dataset.tr; if (k === 'next') go(T.i + 1); else if (k === 'prev') go(T.i - 1); else if (k === 'auto') { T.auto = !T.auto; card(); wait(); } else if (k === 'more') { end(false); openGuide(); } else if (k === 'rest') { const y = T.x; const was = T.list.map((s) => s.n); end(false); setTimeout(() => tour(y, false, was), calm() ? 0 : 280); } else if (k === 'fin') end(true); else if (k === 'x') end(false); else go(Number(k)); };
   d.onkeydown = (e) => { if (e.key === 'ArrowRight') { e.preventDefault(); go(T.i + 1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(T.i - 1); } };
-  addEventListener('hashchange', left); follow(); go(from);
+  addEventListener('hashchange', left); follow(); go(0);
 }
 const left = () => { const p = T.x && T.at; if (p && !T.going && open() !== p) end(false); }; // went to another page by itself, with the back button
 function end(stay) {
-  const d = box(); if (!T.x || !d) return; const { x, el, up } = T; const last = T.i === T.list.length - 1; T.x = null; T.turn++; clearTimeout(T.timer); cancelAnimationFrame(T.raf); removeEventListener('hashchange', left); if (up && !(stay && up !== 'type')) PANEL[up].off(); if (last) learned(x.id); d.classList.add('bye'); setTimeout(() => d.remove(), calm() ? 0 : 260); if (d.open) d.close();
+  const d = box(); if (!T.x || !d) return; const { x, el, up } = T; const last = T.i === T.list.length - 1; T.x = null; T.turn++; clearTimeout(T.timer); cancelAnimationFrame(T.raf); removeEventListener('hashchange', left); if (up && !(stay && up !== 'type')) PANEL[up].off(); if (last) learned(T.part || x.id); d.classList.add('bye'); setTimeout(() => d.remove(), calm() ? 0 : 260); if (d.open) d.close();
   if (stay && el?.isConnected) { el.classList.add('gd-here'); setTimeout(() => el.classList.remove('gd-here'), 3000); }
 }
 
@@ -90,9 +91,9 @@ async function card(turned = false) {
   const { x, i } = T; const c = box()?.querySelector('.tr-c'); if (!x || !c) return; const n = T.list.length; const s = step(x.id, T.list[i].n); const last = i === n - 1; const { film, play } = await guideKit(); if (T.x !== x || T.i !== i) return; const { sel } = T.list[i]; const big = !sel || (T.miss && !T.el && box().classList.contains('shut') && turned); T.big = big;
   const key = `${x.id}${T.list[i].n}/${n}${big}${T.auto}${T.miss}`; if (c.dataset.key === key) return; const fresh = c.dataset.i !== `${T.list[i].n}`; c.dataset.key = key; c.dataset.i = `${T.list[i].n}`; c.classList.toggle('big', big); const old = c.querySelector('.mv'); const f = big ? film(x.id) : '';
   set(c, html`<nav class="tr-p" aria-label="${i + 1} / ${n}">${T.list.map((_, k) => html`<button type="button" data-tr="${k}" class="${k < i ? 'was' : k === i ? 'on' : ''}" aria-label="${k + 1}" ${k === i ? raw('aria-current="step"') : ''}><i></i></button>`)}</nav>
-    <header>${icon(x.ic)}<span>${t(`gd_${x.id}`)}</span><span class="grow"></span><span class="num">${i + 1} / ${n}</span><button type="button" class="x" data-tr="x" aria-label="${t('gd_end')}" title="${t('gd_end')} (Esc)">✕</button></header>
+    <header>${icon(x.ic)}<span>${t(`gd_${x.id}`)}</span><span class="grow"></span><span class="num">${i + 1} / ${n}</span><button type="button" class="x au" data-tr="auto" aria-pressed="${T.auto}" aria-label="${t(T.auto ? 'gd_pause' : 'gd_play')}" title="${t(T.auto ? 'gd_pause' : 'gd_play')}">${raw(T.auto ? PAUSE : PLAY)}</button><button type="button" class="x" data-tr="x" aria-label="${t('gd_end')}" title="${t('gd_end')} (Esc)">✕</button></header>
     ${big ? html`<div class="gd-v">${raw(f)}</div>` : ''}<div class="tr-t ${fresh ? 'in' : ''}" aria-live="polite"><h3>${s.title}</h3><p>${s.text}</p>${T.miss && sel && !T.el ? html`<p class="tr-m">${t('gd_miss')}</p>` : ''}</div>
-    <footer><button type="button" class="btn sm" data-tr="auto" aria-pressed="${T.auto}">${raw(T.auto ? PAUSE : PLAY)}${t(T.auto ? 'gd_pause' : 'gd_play')}</button><span class="grow"></span>${last ? html`<button type="button" class="btn" data-tr="more">${t('gd_more')}</button><button type="button" class="btn primary" data-tr="fin">${t('gd_fin')}</button>` : html`${i ? html`<button type="button" class="btn" data-tr="prev">${t('gd_prev')}</button>` : ''}<button type="button" class="btn primary" data-tr="next">${t('gd_nx')}</button>`}</footer>`);
+    <footer>${last ? '' : html`<button type="button" class="btn end" data-tr="x">${t('gd_end')}</button>`}<span class="grow"></span>${last ? html`${T.rest ? html`<button type="button" class="btn" data-tr="rest">${t('gd_rest')}</button>` : html`<button type="button" class="btn" data-tr="more">${t('gd_more')}</button>`}<button type="button" class="btn primary" data-tr="fin">${t('gd_fin')}</button>` : html`${i ? html`<button type="button" class="btn" data-tr="prev">${t('gd_prev')}</button>` : ''}<button type="button" class="btn primary" data-tr="next">${t('gd_nx')}</button>`}</footer>`);
   const v = c.querySelector('.mv'); if (v) play(v, !old); c.querySelector('[data-tr="next"],[data-tr="fin"]')?.focus({ preventScroll: true }); place(true);
 }
 // by itself: as long as it takes to read

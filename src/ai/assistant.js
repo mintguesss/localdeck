@@ -4,7 +4,9 @@
 // (which takes a VRAM lease first), or an AI tool the owner is signed in to, such as
 // Claude Code or Codex, which needs no API key.
 // The model can read state and logs; it can only *propose* actions — the UI asks the
-// person to confirm before anything is started or stopped.
+// person to confirm before anything is started or stopped. Files are changed the
+// same way: it proposes, the person presses, and an AI coding tool does it in a
+// copy of the project (src/agents/jobs.js).
 import fs from 'node:fs';
 import path from 'node:path';
 import { ask } from '../agents/run.js';
@@ -17,6 +19,7 @@ const SYSTEM = `You are the assistant inside LocalDeck, a dashboard for the serv
 Answer from the tools, not from guesses: read state before you say what is running, how much VRAM is used, or why something is down.
 You cannot start, stop or change anything yourself. When an action would help, call propose_action; the dashboard shows the person a button and they decide.
 The GPU is shared by priority (higher wins). Never suggest stopping a higher-priority service to make room for a lower one.
+When the person wants something changed in the files of one of the projects, call propose_change: a coding tool then makes the change in a copy, and the person sees it before it counts. So never say that you cannot edit files. Ask first when it is unclear which project or what should change.
 Never write the name of a tool in a reply, and never tell the person to call one.
 Keep replies short and concrete: numbers with units, service names as shown. Reply in the language the person writes in.`;
 
@@ -34,12 +37,21 @@ export const TOOLS = [
     description: 'Suggest an action for the person to confirm in the dashboard. Nothing runs until they click it.',
     input_schema: obj({ service: { type: 'string' }, action: { type: 'string', enum: ACTIONS }, why: { type: 'string', description: 'One sentence the person will read' } }),
   },
+  {
+    name: 'propose_change',
+    description: 'Suggest a change to the files of one project. The person sees a button; once pressed, a coding tool makes the change in a copy of the project. Nothing runs before that.',
+    input_schema: obj({ project: { type: 'string', description: 'Project name as listed by list_projects' }, what: { type: 'string', description: 'What to change, complete enough to be carried out without this conversation, in the language of the person' } }),
+  },
 ];
 
 const clip = (v, n = 12000) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > n ? `${s.slice(0, n)}…(truncated)` : s; };
 const MB = (b) => (b == null ? null : Math.round(b / 1048576));
 
-export function makeToolRunner(hub) {
+// Which coding tool would change files: the one that is answering, or else the first one that is ready.
+export function changerOf(hub, by = '') { const l = hub.toolbox?.list || []; const ok = (id) => Boolean(hub.toolbox?.find?.(id)) && l.find((x) => x.id === id)?.signedIn !== false; return by && ok(by) ? by : l.find((x) => x.found && ok(x.id))?.id || ''; }
+const projectOf = (hub, name) => { const n = String(name || '').trim().toLowerCase(); const l = hub.projects || []; return l.find((p) => p.id === name) || l.find((p) => p.name.toLowerCase() === n) || null; };
+
+export function makeToolRunner(hub, { by = '' } = {}) {
   const proposals = [];
   const svcView = (s) => {
     const st = hub.state.statuses?.[s.id] || {};
@@ -85,6 +97,13 @@ export function makeToolRunner(hub) {
         if (s.self && ['stop', 'restart'].includes(input.action)) return { error: 'LocalDeck cannot stop itself from here' };
         proposals.push({ service: s.id, action: input.action, why: String(input.why || '').slice(0, 300) });
         return { ok: true, note: 'Shown to the person as a button; not run yet.' };
+      }
+      case 'propose_change': {
+        const p = projectOf(hub, input.project); if (!p) return { error: `unknown project ${String(input.project || '').slice(0, 80)}; known: ${(hub.projects || []).map((x) => x.name).slice(0, 80).join(', ')}` };
+        const what = String(input.what || '').trim().slice(0, 4000); if (what.length < 4) return { error: 'say what should change' };
+        const ai = changerOf(hub, by); if (!ai) return { error: 'no AI coding tool is ready on this computer; the person can connect one on the AI page' };
+        if (!proposals.some((x) => x.change && x.project === p.id && x.what === what)) proposals.push({ change: true, project: p.id, name: p.name, what, ai });
+        return { ok: true, note: 'Shown to the person as a button; nothing is changed yet.' };
       }
       default: return { error: `unknown tool ${name}` };
     }
@@ -211,26 +230,29 @@ export const COMPATIBLE = {
 // For one that cannot look things up itself: the state and the conversation in one
 // text. An action it wants comes back as a line of its own.
 const asText = (now, history) => ({
-  system: SYSTEM.replace(/^You cannot start.*$/m, `You cannot start, stop or change anything yourself. When an action would help, end your answer with a line of its own: ACTION {"service":"<id>","action":"${ACTIONS.join('|')}","why":"<short reason>"}. The dashboard turns it into a button and the person decides.`),
+  system: SYSTEM.replace(/^You cannot start.*$/m, `You cannot start, stop or change anything yourself. When an action would help, end your answer with a line of its own: ACTION {"service":"<id>","action":"${ACTIONS.join('|')}","why":"<short reason>"}. The dashboard turns it into a button and the person decides.`)
+    .replace('call propose_change: a coding tool', 'end your answer with a line of its own: CHANGE {"project":"<name>","what":"<what to change, complete enough to be carried out without this conversation>"}. A coding tool'),
   prompt: `<state>\n${clip(now).slice(0, 10000)}\n</state>\n\n<conversation>\n${history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n\n').slice(-9000)}\n</conversation>\n\nWrite your next answer, without a "You:" in front.`,
 });
-async function outOfText(text, runner) { const reply = []; for (const l of String(text).replace(/<think>[\s\S]*?<\/think>/g, '').split('\n')) { const m = l.match(/^\s*`?ACTION\s+(\{.*\})`?\s*$/); if (!m) { reply.push(l); continue; } try { await runner.run('propose_action', JSON.parse(m[1])); } catch { /* not a proposal */ } } return reply.join('\n').trim(); }
+const stateFor = async (runner, hub) => ({ projects: (hub.projects || []).map((p) => p.name).slice(0, 120), ...await runner.run('get_overview', {}) });
+async function outOfText(text, runner) { const reply = []; for (const l of String(text).replace(/<think>[\s\S]*?<\/think>/g, '').split('\n')) { const m = l.match(/^\s*`?(ACTION|CHANGE)\s+(\{.*\})`?\s*$/); if (!m) { reply.push(l); continue; } try { await runner.run(m[1] === 'CHANGE' ? 'propose_change' : 'propose_action', JSON.parse(m[2])); } catch { /* not a proposal */ } } return reply.join('\n').trim(); }
 
 // An AI tool on this computer answers, through the owner's own sign-in. It can
 // read, not act: an action it wants comes back as a line of text, is checked
-// like any other proposal, and becomes a button.
+// like any other proposal, and becomes a button. With a project open, it may
+// read the files in there to answer.
 function toolProvider(id, hub, model, track, askImpl = ask) {
   const agent = agentOf(id);
-  const go = async (prompt) => {
-    const found = hub.toolbox?.find(id); if (!found) throw new Trouble('tool_gone', agent.name); const cwd = path.join(hub.workDir, 'blank'); await fs.promises.mkdir(cwd, { recursive: true }); const steps = [];
-    const r = await askImpl({ id, found, mode: 'text', cwd, prompt, model, minutes: 4, turns: 12, mcp: hub.mcpCommand?.(), hide: hub.keys?.lent?.() || [], tmp: hub.workDir, onEvent: (e) => { if (e.type === 'step') steps.push({ tool: e.tool }); } }).promise;
+  const go = async (prompt, home = '') => {
+    const found = hub.toolbox?.find(id); if (!found) throw new Trouble('tool_gone', agent.name); const cwd = home || path.join(hub.workDir, 'blank'); if (!home) await fs.promises.mkdir(cwd, { recursive: true }); const steps = []; let pid = 0;
+    const r = await askImpl({ id, found, mode: home ? 'look' : 'text', once: true, cwd, prompt, model, minutes: home ? 6 : 4, turns: home ? 24 : 12, onPid: (n) => { pid = n; hub.askPids?.add(n); }, mcp: hub.mcpCommand?.(), hide: hub.keys?.lent?.() || [], tmp: hub.workDir, onEvent: (e) => { if (e.type === 'step') steps.push({ tool: e.tool }); } }).promise.finally(() => hub.askPids?.delete(pid));
     track({ provider: { claude: 'anthropic', codex: 'openai', grok: 'xai' }[id] || 'google', model: model || agent.name, ok: r.state === 'done', ms: r.ms }); if (r.state !== 'done') throw new Trouble(r.state === 'timeout' ? 'slow' : troubleOf(r.error), `${agent.name}: ${r.error || r.state}`); return { text: r.answer, steps };
   };
   return {
-    name: agent.name, model: model || '',
+    name: agent.name, model: model || '', by: id,
     async ready() { if (!hub.toolbox?.find(id)) return 'tool_gone'; return hub.toolbox.list?.find((x) => x.id === id)?.signedIn === false ? 'login' : ''; },
-    async chat(history, runner) {
-      const q = asText(await runner.run('get_overview', {}), history); const { text, steps } = await go(`${q.system}\n\n${q.prompt}`);
+    async chat(history, runner, maxSteps, { project = null } = {}) {
+      const home = project && agent.hardRead ? project.path : ''; const q = asText(await stateFor(runner, hub), history); const { text, steps } = await go(`${q.system}${home ? `\nThe current folder is the project "${project.name}", which the person has open. When the question is about it, look in its files before you answer. Reading is all you can do here.` : ''}\n\n${q.prompt}`, home);
       return { reply: await outOfText(text, runner), steps };
     },
     async complete(system, prompt) { return (await go(`${system}\n\n${prompt}`)).text; },
@@ -271,7 +293,7 @@ function ollamaProvider(cfg, hub, track = () => {}) {
           return { reply: 'Stopped after too many tool steps.', steps };
         } catch (e) { if (!/does not support tools/i.test(e.message)) throw e; }
         // it cannot look things up: it gets the state along with the question
-        const q = asText(await runner.run('get_overview', {}), history); const msg = await say(m, [{ role: 'system', content: q.system }, { role: 'user', content: q.prompt }]); return { reply: await outOfText(msg.content || '', runner), steps };
+        const q = asText(await stateFor(runner, hub), history); const msg = await say(m, [{ role: 'system', content: q.system }, { role: 'user', content: q.prompt }]); return { reply: await outOfText(msg.content || '', runner), steps };
       });
     },
     async complete(system, prompt) { const m = await find(); return withRoom(m, async () => (await say(m, [{ role: 'system', content: system }, { role: 'user', content: prompt }])).content || ''); },
@@ -313,16 +335,17 @@ export async function createAssistant({ config, hub, sdk = null, askImpl }) {
       return text;
     },
     // where: what the person has open, as the page calls it; one line of plain words
-    async chat(messages, { where = '' } = {}) {
+    // project: the id of the one that is open, if any
+    async chat(messages, { where = '', project = '' } = {}) {
       const history = messages
         .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
         .map((m) => ({ role: m.role, content: m.content.slice(0, 8000) }));
       while (history.length && history[0].role !== 'user') history.shift();
       if (!history.length || history.at(-1).role !== 'user') return { reply: '', steps: [], proposals: [] };
       const at = String(where || '').replace(/[\p{C}<>]+/gu, ' ').trim().slice(0, 120); if (at) history[history.length - 1] = { role: 'user', content: `${history.at(-1).content}\n\n(In the dashboard I have this open: ${at})` };
-      const runner = makeToolRunner(hub);
+      const runner = makeToolRunner(hub, { by: provider.by });
       try {
-        const r = await provider.chat(history, runner, maxSteps);
+        const r = await provider.chat(history, runner, maxSteps, { project: (project && (hub.projects || []).find((p) => p.id === project)) || null });
         hub.audit?.({ actor: 'assistant', action: 'chat', provider: provider.name, tools: r.steps.map((s) => s.tool), proposals: runner.proposals.length });
         return { ...r, proposals: runner.proposals };
       } catch (e) {

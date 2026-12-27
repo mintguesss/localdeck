@@ -1,7 +1,8 @@
 // Jobs handed to an AI. Every job starts by looking: the AI reads, and answers
 // with what it found and a plan. Only when the owner approves that plan may it
 // change something, and then only in a copy of the project; the owner sees the
-// changes before they go into the project, and can take them out again.
+// changes before they go into the project, and can take them out again. What was
+// asked for in the assistant skips the plan: the owner has just said what to do.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,8 +26,8 @@ export function phase(j) {
 }
 
 export class Jobs {
-  constructor({ toolbox, stateDir, workDir = defaultWorkDir(), limits = () => limitsOf(), hide = () => [], mcp = () => null, audit = () => {}, onQuota = () => {}, onChange = () => {}, askImpl = ask, copies = { canCopy, makeCopy, changesOf, putChanges, removeCopy }, env = process.env, logger = console }) {
-    Object.assign(this, { toolbox, stateDir, workDir, limits, hide, mcp, audit, onQuota, onChange, askImpl, copies, env, logger }); this.dir = path.join(stateDir, 'jobs'); this.map = new Map(); this.running = new Map(); this.queue = []; this.left = [];
+  constructor({ toolbox, stateDir, workDir = defaultWorkDir(), limits = () => limitsOf(), hide = () => [], mcp = () => null, audit = () => {}, onQuota = () => {}, onChange = () => {}, onPut = () => {}, askImpl = ask, copies = { canCopy, makeCopy, changesOf, putChanges, removeCopy }, env = process.env, logger = console }) {
+    Object.assign(this, { toolbox, stateDir, workDir, limits, hide, mcp, audit, onQuota, onChange, onPut, askImpl, copies, env, logger }); this.dir = path.join(stateDir, 'jobs'); this.map = new Map(); this.running = new Map(); this.queue = []; this.left = [];
     let l = []; try { l = JSON.parse(fs.readFileSync(path.join(stateDir, 'jobs.json'), 'utf8')); } catch { /* none yet */ }
     // what was running when LocalDeck stopped is over
     for (const j of Array.isArray(l) ? l : []) { for (const r of [j.look, j.change]) if (r && LIVE.includes(r.state)) { if (r.pid) this.left.push({ pid: r.pid, ai: r.ai }); Object.assign(r, { state: 'stopped', error: 'LocalDeck restarted', pid: null }); } this.map.set(j.id, j); }
@@ -42,16 +43,19 @@ export class Jobs {
   list() { return [...this.map.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map((j) => this.brief(j)); }
   sessions() { const m = new Map(); for (const j of this.map.values()) for (const r of [j.look, j.change]) if (r?.session) m.set(r.session, j.id); return m; }
   view(id) {
-    const j = this.map.get(id); if (!j) return null; const run = (r) => r && { ai: r.ai, aiName: agentOf(r.ai)?.name || r.ai, state: r.state, at: r.at, endedAt: r.endedAt || null, ms: r.ms || null, steps: r.steps, answer: r.answer, error: r.error, cut: Boolean(r.cut), resume: r.session ? agentOf(r.ai)?.resume(r.session) : null };
-    return { ...this.brief(j), task: j.task, prompt: j.prompt, canChange: j.canChange, look: run(j.look), change: j.change && { ...run(j.change), notes: j.change.notes, tests: j.change.tests, files: j.change.files || [], dir: j.change.dir || null, carried: Boolean(j.change.carried), hasPatch: Boolean(j.change.patch) }, message: j.message || '' };
+    const j = this.map.get(id); if (!j) return null; const run = (r) => r && { ai: r.ai, aiName: agentOf(r.ai)?.name || r.ai, state: r.state, at: r.at, endedAt: r.endedAt || null, ms: r.ms || null, steps: r.steps, answer: r.answer, error: r.error, cut: Boolean(r.cut), skipped: Boolean(r.skipped), resume: r.session ? agentOf(r.ai)?.resume(r.session) : null };
+    return { ...this.brief(j), task: j.task, prompt: j.prompt, canChange: j.canChange, look: run(j.look), change: j.change && { ...run(j.change), notes: j.change.notes, tests: j.change.tests, files: j.change.files || [], dir: j.change.dir || null, carried: Boolean(j.change.carried), hasPatch: Boolean(j.change.patch) }, put: Boolean(j.put), held: j.held || '', message: j.message || '' };
   }
 
   // -------- step one: look --------
-  async start(t, { ai, model = '', lang = 'en', from = 'ui' }) {
+  // now: no plan first. put: when it is done it goes into the project by itself,
+  // unless it did not finish or would delete a file; the owner looks at those.
+  async start(t, { ai, model = '', lang = 'en', from = 'ui', now = false, put = false }) {
     const agent = agentOf(ai); if (!agent) return no('unknown AI'); if (model && !agent.models.includes(model)) return no('unknown model'); const miss = this.missing(ai, agent); if (miss) return miss; if (this.full()) return no('the daily limit is reached', 'daily-limit');
-    const copy = t.project ? await this.copies.canCopy(t.project.path) : { ok: false, code: 'no-project' }; if (t.project && !agent.hardRead && !copy.ok) return no(`${agent.name} needs a project with git`, 'needs-git');
-    const prompt = lookPrompt({ ...t, lang }); const j = { id: newId(), kind: t.kind, code: t.code, title: t.title, ref: t.ref || null, task: t.task, prompt, plan: Boolean(t.plan), project: t.project ? { id: t.project.id, name: t.project.name, path: t.project.path } : null, canChange: t.plan ? (copy.ok ? true : copy.code) : false, lang, from, at: new Date().toISOString(), look: this.fresh(ai, model), change: null, decision: null, seen: false };
-    this.map.set(j.id, j); this.trim(); this.audit({ action: 'ai-look', service: t.project?.name || t.title || t.kind, what: agent.name, ok: true }); this.touch(j, true); this.line(j, 'look', () => this.look(j)); return { ok: true, id: j.id };
+    const copy = t.project ? await this.copies.canCopy(t.project.path) : { ok: false, code: 'no-project' }; if (t.project && !agent.hardRead && !copy.ok) return no(`${agent.name} needs a project with git`, 'needs-git'); if (now && !copy.ok) return no('no copy of this can be made', copy.code);
+    const prompt = now ? changePrompt({ task: t.task, plan: '', tests: false, lang }) : lookPrompt({ ...t, lang }); const j = { id: newId(), kind: t.kind, code: t.code, title: t.title, ref: t.ref || null, task: t.task, prompt, plan: Boolean(t.plan), project: t.project ? { id: t.project.id, name: t.project.name, path: t.project.path } : null, canChange: t.plan ? (copy.ok ? true : copy.code) : false, lang, from, at: new Date().toISOString(), look: this.fresh(ai, model), change: null, decision: null, seen: false };
+    if (now) { Object.assign(j.look, { state: 'done', skipped: true }); j.change = { ...this.fresh(ai, model), notes: '', tests: false, files: [] }; j.put = Boolean(put); }
+    this.map.set(j.id, j); this.trim(); this.audit({ action: now ? 'ai-change' : 'ai-look', service: t.project?.name || t.title || t.kind, what: agent.name, ok: true }); this.touch(j, true); if (now) this.line(j, 'change', () => this.change(j)); else this.line(j, 'look', () => this.look(j)); return { ok: true, id: j.id };
   }
   fresh(ai, model) { return { ai, model, state: 'queued', at: new Date().toISOString(), steps: [], answer: '', error: '', session: null }; }
   missing(id, agent) { if (!this.toolbox.find(id)) return no(`${agent.name} is not installed`, 'not-installed'); return this.toolbox.list?.find((x) => x.id === id)?.signedIn === false ? no(`${agent.name} is not signed in`, 'not-signed-in') : null; }
@@ -84,7 +88,7 @@ export class Jobs {
     const j = this.map.get(id); if (!j) return no('unknown job'); if (j.canChange !== true) return no('this job cannot change files', j.canChange || 'no-plan'); if (j.look.state !== 'done') return no('there is no plan yet'); if (j.change && (LIVE.includes(j.change.state) || phase(j) === 'review')) return no('already under way');
     if (j.change?.dir) await this.copies.removeCopy(j.change.dir, this.workDir); // left over from a run that failed
     const who = ai || j.look.ai; const agent = agentOf(who); if (!agent) return no('unknown AI'); if (model && !agent.models.includes(model)) return no('unknown model'); const miss = this.missing(who, agent); if (miss) return miss; if (this.full()) return no('the daily limit is reached', 'daily-limit');
-    j.change = { ...this.fresh(who, model), notes: String(notes).trim().slice(0, 2000), tests: Boolean(tests) && agent.tests, files: [] }; j.decision = null; j.message = ''; this.audit({ action: 'ai-change', service: j.project.name, what: agent.name, ok: true }); this.touch(j, true); this.line(j, 'change', () => this.change(j)); return { ok: true, id };
+    j.change = { ...this.fresh(who, model), notes: String(notes).trim().slice(0, 2000), tests: Boolean(tests) && agent.tests, files: [] }; j.decision = null; j.message = ''; j.put = false; j.held = ''; this.audit({ action: 'ai-change', service: j.project.name, what: agent.name, ok: true }); this.touch(j, true); this.line(j, 'change', () => this.change(j)); return { ok: true, id };
   }
   async change(j) {
     const r = j.change; const c = await this.copies.makeCopy(j.project.path, newId(), this.workDir); if (!c.ok) throw new Error(c.message); Object.assign(r, { dir: c.dir, top: c.top, base: c.base, carried: c.carried }); this.touch(j, true);
@@ -95,6 +99,7 @@ export class Jobs {
     const partly = state !== 'done' && d.files.length > 0; if (partly) Object.assign(r, { error: '', cut: true });
     if (d.files.length) r.patch = true; else { await this.copies.removeCopy(c.dir, this.workDir); r.dir = null; }
     r.state = partly ? 'done' : state;
+    if (!j.put || r.state !== 'done' || !r.patch) return; j.held = r.cut ? 'cut' : r.files.some((f) => f.kind === 'deleted') ? 'deletes' : ''; if (!j.held && (await this.take(j.id)).ok) this.onPut();
   }
   kept(id) { return path.join(this.dir, id); } // the changed files, before and after
   patch(id) { const j = this.map.get(id); if (!j?.change?.patch) return null; try { return fs.readFileSync(path.join(this.kept(id), 'changes.patch'), 'utf8'); } catch { return null; } }

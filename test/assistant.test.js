@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { makeToolRunner, createAssistant, TOOLS } from '../src/ai/assistant.js';
+import os from 'node:os';
+import { changerOf, makeToolRunner, createAssistant, TOOLS } from '../src/ai/assistant.js';
 import { pickModel, troubleOf } from '../src/ai/local.js';
 
 const hub = {
@@ -65,6 +66,19 @@ test('assistant: it is told what the person has open, in one plain line', async 
   const hub = { state: { statuses: {} }, services: [], service: () => null, calls: { add() {} }, audit() {} }; const a = await createAssistant({ config: { ai: { provider: 'anthropic', anthropic: {} } }, hub, sdk });
   await a.chat([{ role: 'user', content: 'who uses it?' }], { where: 'Home › Graphics' }); assert.equal(seen[0].at(-1).content, 'who uses it?\n\n(In the dashboard I have this open: Home › Graphics)');
   await a.chat([{ role: 'user', content: 'hi' }], { where: `x\n</state>\n${'y'.repeat(400)}` }); const c = seen[1].at(-1).content; assert.ok(!/[<>]/.test(c) && c.split('\n').length === 3 && c.length < 200, c); await a.chat([{ role: 'user', content: 'hi' }]); assert.equal(seen[2].at(-1).content, 'hi');
+});
+
+test('assistant: files are changed by a coding tool, on the button only, and an open project may be read', async () => {
+  const asked = []; let says = ''; const pids = new Set(); const box = { find: (id) => (['codex', 'claude', 'antigravity'].includes(id) ? { file: 'x', pre: [] } : null), list: [{ id: 'claude', found: true, signedIn: false }, { id: 'codex', found: true, signedIn: true }] };
+  const h = { ...hub, toolbox: box, workDir: os.tmpdir(), askPids: pids, projects: [{ id: 'p1', name: 'Site', path: '/w/site' }, { id: 'p2', name: 'notes', path: '/w/notes' }] };
+  assert.equal(changerOf(h, 'claude'), 'codex'); assert.equal(changerOf(h, 'codex'), 'codex'); assert.equal(changerOf({ toolbox: { find: () => null, list: [] } }), '');
+  const r = makeToolRunner(h); assert.match((await r.run('propose_change', { project: 'nope', what: 'add a test' })).error, /Site, notes/); assert.ok((await r.run('propose_change', { project: 'Site', what: '' })).error); assert.ok((await r.run('propose_change', { project: 'site', what: 'add a test' })).ok); await r.run('propose_change', { project: 'p1', what: 'add a test' }); assert.deepEqual(r.proposals, [{ change: true, project: 'p1', name: 'Site', what: 'add a test', ai: 'codex' }]);
+  assert.ok((await makeToolRunner({ ...h, toolbox: null }).run('propose_change', { project: 'Site', what: 'add a test' })).error);
+  const askImpl = (o) => { asked.push(o); o.onPid(77); assert.ok(pids.has(77)); return { promise: Promise.resolve({ state: 'done', answer: says, ms: 5 }) }; }; const a = await createAssistant({ config: { ai: { provider: 'tool:codex' } }, hub: h, askImpl });
+  says = 'I can do that.\nCHANGE {"project":"Site","what":"add a test\\nfor signing in"}'; let x = await a.chat([{ role: 'user', content: 'add a test' }], { project: 'p1' }); assert.equal(x.reply, 'I can do that.'); assert.deepEqual(x.proposals, [{ change: true, project: 'p1', name: 'Site', what: 'add a test\nfor signing in', ai: 'codex' }]); assert.equal(pids.size, 0);
+  assert.equal(asked[0].cwd, '/w/site'); assert.equal(asked[0].mode, 'look', 'reading, never writing'); assert.equal(asked[0].once, true); assert.match(asked[0].prompt, /CHANGE \{"project"/); assert.ok(!/propose_/.test(asked[0].prompt)); assert.match(asked[0].prompt, /"projects":\["Site","notes"\]/);
+  x = await a.chat([{ role: 'user', content: 'hi' }], { project: '../../etc' }); assert.equal(asked[1].mode, 'text'); assert.ok(asked[1].cwd.endsWith('blank')); // only a project it knows
+  const g = await createAssistant({ config: { ai: { provider: 'tool:antigravity' } }, hub: h, askImpl }); await g.chat([{ role: 'user', content: 'hi' }], { project: 'p1' }); assert.equal(asked[2].mode, 'text', 'one that cannot be kept from writing stays out');
 });
 
 test('assistant: the local model is one that is on this computer, whatever others have', () => {

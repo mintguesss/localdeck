@@ -36,9 +36,9 @@ export const AGENTS = [
     more: (h) => editorCopies(h, /^anthropic\.claude-code-/, ['resources', 'native-binary', 'claude']),
     install: { win32: 'irm https://claude.ai/install.ps1 | iex', other: 'curl -fsSL https://claude.ai/install.sh | bash' }, login: 'claude auth login', docs: 'https://code.claude.com/docs/en/setup',
     async signedIn(f, exec) { const r = await exec(f.file, [...f.pre, 'auth', 'status'], { timeout: 15000 }); try { return Boolean(JSON.parse(r.stdout).loggedIn); } catch { return r.ok; } },
-    args({ mode, mcp, model, turns, session, tests }) {
+    args({ mode, mcp, model, turns, session, tests, once }) {
       const a = ['-p', '--output-format', 'stream-json', '--verbose', '--max-turns', String(turns)];
-      if (model) a.push('--model', model); if (mode === 'text') a.push('--no-session-persistence'); else if (session) a.push('--session-id', session);
+      if (model) a.push('--model', model); if (mode === 'text' || once) a.push('--no-session-persistence'); else if (session) a.push('--session-id', session);
       // only LocalDeck's own look-up tools come along, not every connector the owner has
       a.push('--strict-mcp-config'); const allow = []; if (mcp && mode !== 'change') { a.push('--mcp-config', JSON.stringify({ mcpServers: { localdeck: mcp } })); allow.push(...LOOKUPS.map((t) => `mcp__localdeck__${t}`)); }
       a.push('--tools', mode === 'text' ? '' : mode === 'look' ? 'Read,Grep,Glob' : tests ? 'Read,Grep,Glob,Edit,Write,Bash' : 'Read,Grep,Glob,Edit,Write');
@@ -70,7 +70,7 @@ export const AGENTS = [
     install: { win32: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', other: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' }, login: 'codex login', docs: 'https://developers.openai.com/codex/cli',
     async signedIn(f, exec) { return (await exec(f.file, [...f.pre, 'login', 'status'], { timeout: 15000 })).ok; },
     // the sandbox is what keeps it from writing; commands run inside it too
-    args({ mode, model, cwd }) { return { args: ['exec', '--json', ...(mode === 'text' ? ['--ephemeral'] : []), '--skip-git-repo-check', '--sandbox', mode === 'change' ? 'workspace-write' : 'read-only', '-C', cwd, ...(model ? ['-m', model] : []), '-'], stdin: 'text' }; },
+    args({ mode, model, cwd, once }) { return { args: ['exec', '--json', ...(mode === 'text' || once ? ['--ephemeral'] : []), '--skip-git-repo-check', '--sandbox', mode === 'change' ? 'workspace-write' : 'read-only', '-C', cwd, ...(model ? ['-m', model] : []), '-'], stdin: 'text' }; },
     parse(e) {
       if (e.type === 'thread.started') return [{ type: 'session', id: e.thread_id }];
       const i = e.item || {};

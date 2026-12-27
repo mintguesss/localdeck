@@ -172,7 +172,7 @@ export async function editModes() {
 // ================= settings: backups =================
 export async function loadBackups() {
   const el = $('#setBackups'); if (!el) return;
-  const r = await api('/api/backups'); const list = r.ok ? r.data : [];
+  const r = await api('/api/backups'); if (!el.isConnected) return; const list = r.ok ? r.data : [];
   set(el, html`<div class="form"><div class="faint small">${t('backups_note')}</div>
     ${list.length ? html`<div class="list short">${list.map((b) => html`<div class="it small"><div class="grow num">${new Date(b.at).toLocaleString(getLang())}<span class="faint"> · ${ago(b.at)}</span></div><button class="btn sm" data-bk="${b.id}">${t('compare_restore')}</button></div>`)}</div>` : html`<div class="faint small mt">${t('backups_none')}</div>`}
     <div class="row mt"><a class="btn sm" href="${ROOT}/api/backups/export" download style="${linkStyle}">${t('export_config')} ↓</a><label class="btn sm filebtn">${t('import_config')}<input type="file" id="bkFile" accept=".json,application/json"></label></div></div>`);
@@ -196,7 +196,7 @@ export async function loadBackups() {
 // ================= settings: plugins =================
 export async function loadPlugins(data) {
   const el = $('#setPlugins'); if (!el) return;
-  const r = data || (await api('/api/plugins')).data; const items = r?.items || [];
+  const r = data || (await api('/api/plugins')).data; if (!el.isConnected) return; const items = r?.items || [];
   set(el, html`<div class="form"><div class="faint small">${t('plugins_note')}</div><code class="small path">${r?.dir || ''}</code>
     <div class="list">${items.map((p) => html`<div class="it"><span class="switch"><input type="checkbox" data-plug="${p.file}" ${p.enabled ? raw('checked') : ''} aria-label="${p.name}"><i></i></span><div class="grow"><div class="name">${p.name} <span class="faint small">${p.version || ''}</span></div><div class="faint small">${p.error || p.adds.join(' · ') || p.file}</div></div>${!p.enabled ? pill('idle', t('off')) : p.error ? pill('critical', t('failed')) : pill('good', t('plugin_on'))}</div>`)}</div>
     <div class="row mt"><button class="btn sm" id="plugReload">${t('reload')}</button></div></div>`);

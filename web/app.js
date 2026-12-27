@@ -12,7 +12,7 @@ import { AT, ROOT, partAt } from './base.js';
 import { LOOK, PRESETS, START, applyLook, kept, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook, styleRow } from './look-panel.js';
 import { copy } from './agent-tools.js';
-import { askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
+import { askPush, askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
 import { rig, sceneDrawn, sceneLook, scenePlace, sceneUpdate } from './scene.js';
 import { board } from './pictures.js';
 import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
@@ -147,7 +147,7 @@ function shell() {
   const nav = (cls) => NAV.filter(([k]) => k !== 'all' || together()).map(([k, pic]) => { const a = html`<a href="${k === 'home' ? '#overview' : k === 'all' && AT ? '/#all' : `#${k}`}" data-v="${k}" class="${cls}">${cls === 'bn' ? icon(pic) : ''}${navName(k)}</a>`; return a; });
   set($('#app'), html`<div class="shell">
     <header class="top glass">
-      <div class="brand"><img src="icon.svg" alt=""><span class="word">LocalDeck</span><button type="button" class="hostb" id="hostBtn" title="${t('sw_title')}" aria-haspopup="true" aria-expanded="false"><span id="hostName"></span><i aria-hidden="true"></i></button></div>
+      <div class="brand"><img class="lg-r" src="icon.svg" alt=""><img class="lg-g" src="icon-glass.svg" alt=""><span class="word">LocalDeck</span><button type="button" class="hostb" id="hostBtn" title="${t('sw_title')}" aria-haspopup="true" aria-expanded="false"><span id="hostName"></span><i aria-hidden="true"></i></button></div>
       <div class="hmenu" id="hostMenu" hidden></div>
       <nav class="tabs" aria-label="${t('nav_l')}">${nav('tb')}</nav>
       <div class="top-right"><span class="live off" id="live"><i></i><span>${t('disconnected')}</span></span>
@@ -175,7 +175,7 @@ function connect() {
   es.addEventListener('starting', (e) => openCold(JSON.parse(e.data), S.st?.startedAt));
   es.addEventListener('pulse', (e) => { S.pulse = JSON.parse(e.data); pulse(); });
   es.addEventListener('share', (e) => sharePush(JSON.parse(e.data)));
-  es.addEventListener('ai', (e) => { agentsPush(JSON.parse(e.data)); batchPush(); });
+  es.addEventListener('ai', (e) => { const x = JSON.parse(e.data); agentsPush(x); askPush(x); batchPush(); });
   es.addEventListener('projects', (e) => { S.projects = JSON.parse(e.data); if (S.view === 'projects') schedule(); });
   es.onerror = () => { setLive(false); if (es.readyState === 2 && S.es === es) setTimeout(() => { if (S.es === es && !document.hidden) connect(); }, 5000); }; // refused for good: ask again ourselves
 }
@@ -461,8 +461,10 @@ function areaChart(el, h, { low = 0, bare = false, table = false, label = '', ga
 }
 
 // ---------- services ----------
+const DOING = { start: 'ac_start', stop: 'ac_stop', restart: 'ac_restart', deploy: 'ac_deploy' };
+export const doing = (id) => { const k = DOING[S.acting?.get(id) || S.st.acting?.[id]]; return k ? t(k) : ''; };
 function svcState(s) {
-  const st = S.st.statuses?.[s.id];
+  const st = S.st.statuses?.[s.id]; if (doing(s.id)) return { kind: 'idle', label: doing(s.id) };
   if (!st) return { kind: 'idle', label: '–' };
   if (st.up && st.health && !st.health.ok) return { kind: 'warning', label: t('unhealthy') };
   if (st.up) return { kind: 'good', label: t('up') };
@@ -487,7 +489,8 @@ async function act(id, action, force = false) {
     if (!ok) { schedule(); return; }
   }
   toast(`${t(action === 'autostart-on' || action === 'autostart-off' ? 'autostart' : action)} ${name}…`, action === 'deploy' ? 60000 : 3500);
-  const r = await api(`/api/services/${id}/${action}`, { method: 'POST', body: { force } });
+  S.acting ||= new Map(); S.acting.set(id, action); schedule(); let r; try { r = await api(`/api/services/${id}/${action}`, { method: 'POST', body: { force } }); } finally { S.acting.delete(id); schedule(); }
+  if (r.data?.busy) return toast(t('ac_busy', { x: name }), 4000);
   if (r.status === 409) {
     const go = await dialog(html`<h3>${t(action === 'stop' ? 'needed_title' : 'blocked_title')}</h3><p class="muted">${r.data.message}</p>`, [{ label: t('cancel'), value: false }, { label: t(action === 'stop' ? 'force_stop' : 'force_start'), value: true, cls: 'danger' }]);
     if (go) return act(id, action, true);
@@ -685,7 +688,7 @@ async function showLogExplain(id) {
 // ---------- overview: digest ----------
 async function digestCard() {
   const el = $('#digestBox'); if (!el) return;
-  const r = await api('/api/digest');
+  const r = await api('/api/digest'); if (!el.isConnected) return;
   const d = r.data; $('#digestCard')?.toggleAttribute('hidden', !d);
   set(el, html`${d ? html`<pre class="digest">${d.text}</pre><div class="faint small">${ago(d.at)}${d.viaAi ? ' · AI' : ''}</div>` : html`<div class="faint small">${t('digest_none')}</div>`}
     <div class="row mt"><button class="btn sm" id="digestNow">${t('digest_send')}</button><a class="small" href="#settings">${t('digest_settings')}</a></div>`);

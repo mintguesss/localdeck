@@ -22,10 +22,10 @@ export function cleanEnv(env, hide = []) {
 export const MAX_PROMPT = 24000; // Antigravity takes the question as an argument, and Windows limits those
 
 // -> { promise, stop } ; the promise gives { state, answer, error, session, cut, ms }
-export function ask({ id, found, mode, cwd, prompt, model = '', minutes = 15, turns = 40, tests = false, session = '', mcp = null, carry = null, env = process.env, hide = [], tmp, onEvent = () => {}, onPid = () => {} }) {
+export function ask({ id, found, mode, cwd, prompt, model = '', minutes = 15, turns = 40, tests = false, once = false, session = '', mcp = null, carry = null, env = process.env, hide = [], tmp, onEvent = () => {}, onPid = () => {} }) {
   const agent = agentOf(id); const text = String(prompt).slice(0, MAX_PROMPT); const t0 = Date.now();
   let promptFile = null; if (id === 'grok') { fs.mkdirSync(tmp, { recursive: true }); promptFile = path.join(tmp, `prompt-${t0.toString(36)}-${Math.random().toString(36).slice(2, 8)}.txt`); fs.writeFileSync(promptFile, text, { mode: 0o600 }); }
-  const o = { mode, cwd, prompt: text, model, minutes, turns, tests, session, mcp, promptFile }; const plan = carry ? carryArgs(agent, { ...o, ...carry }) : agent.args(o);
+  const o = { mode, cwd, prompt: text, model, minutes, turns, tests, once, session, mcp, promptFile }; const plan = carry ? carryArgs(agent, { ...o, ...carry }) : agent.args(o);
   let child; let state = null; let timer; let killed; const said = []; let open = ''; let final = null; let err = ''; let error = ''; let sid = session || null; let cut = false;
   // paths as the project sees them; the folder may be reached through a link
   const roots = [path.resolve(cwd)]; try { roots.push(fs.realpathSync(cwd)); } catch { /* the program will say so */ }

@@ -152,10 +152,10 @@ const waitBox = (r, k) => html`<div class="working"><div class="pv-h"><span clas
 const note = (kind, ic, title, text, more = '') => html`<div class="note ${kind}">${icon(ic)}<div class="grow">${title ? html`<b>${title}</b>` : ''}${text ? html`<p>${text}</p>` : ''}</div>${more}</div>`;
 const failBox = (r) => note(r.state === 'stopped' ? '' : 'bad', r.state === 'stopped' ? 'stop' : 'alert', t(r.state === 'stopped' ? 'ph_stopped' : 'ph_failed'), failWord(r.error) || r.error);
 const diffView = (j) => diffs(A.patch, j.change.files);
-export function diffs(patch, files = []) {
+export function diffs(patch, files = [], open = 3) {
   return html`<div class="diffs">${patch.map((f, i) => {
     const x = files.find((y) => y.path === f.path); const lines = f.lines.map((l) => html`<div class="${{ '+': 'p', '-': 'm', '@': 'at' }[l.c] || ''}">${l.t || ' '}</div>`);
-    return html`<details class="diff" ${i < 3 ? raw('open') : ''}><summary><b class="ellipsis grow">${f.path}</b>${f.kind === 'changed' ? '' : html`<span class="faint">${t(`fk_${f.kind}`)}</span>`}${x?.plus ? html`<span class="plus num">+${x.plus}</span>` : ''}${x?.minus ? html`<span class="minus num">−${x.minus}</span>` : ''}</summary>${f.binary ? html`<p class="faint">${t('fk_binary')}</p>` : html`<div class="code">${lines}${f.more ? html`<div class="at">${t('and_more', { n: f.more })}</div>` : ''}</div>`}</details>`;
+    return html`<details class="diff" ${i < open ? raw('open') : ''}><summary><b class="ellipsis grow">${f.path}</b>${f.kind === 'changed' ? '' : html`<span class="faint">${t(`fk_${f.kind}`)}</span>`}${x?.plus ? html`<span class="plus num">+${x.plus}</span>` : ''}${x?.minus ? html`<span class="minus num">−${x.minus}</span>` : ''}</summary>${f.binary ? html`<p class="faint">${t('fk_binary')}</p>` : html`<div class="code">${lines}${f.more ? html`<div class="at">${t('and_more', { n: f.more })}</div>` : ''}</div>`}</details>`;
   })}</div>`;
 }
 // what the owner can do now
@@ -166,7 +166,7 @@ function nextStep(j) {
     const who = A.who || j.look.ai; const mine = S.ag?.tools?.find((x) => x.id === who);
     return html`<section class="act"><h3>${t(again ? 'plan_again' : 'plan_ok')}</h3><p class="muted">${t('plan_ok_s')}</p><textarea id="jNotes" rows="2" maxlength="2000" placeholder="${t('plan_notes')}" aria-label="${t('plan_notes')}">${A.notes}</textarea><div class="hand-b">${S.ag ? aiSelect(who, 'who') : ''}${modelSelect(who, A.model)}${mine?.tests ? html`<label class="row small"><input type="checkbox" class="cb" id="jTests" ${A.tests ? raw('checked') : ''}> ${t('plan_tests')}</label>` : ''}<span class="grow"></span><button class="btn primary" data-j="approve" ${A.busy ? raw('disabled') : ''}>${t('plan_go')}</button></div></section>`;
   }
-  if (j.phase === 'review') return html`<section class="act"><h3>${t('rev_t')}</h3><p class="muted">${t('rev_s', { x: j.projectName })}</p><div class="hand-b"><button class="btn danger" data-j="drop">${t('rev_drop')}</button><span class="grow"></span><button class="btn primary" data-j="take" ${A.busy ? raw('disabled') : ''}>${t('rev_take')}</button></div></section>`;
+  if (j.phase === 'review') return html`${j.held ? note('', 'eye', '', t(`af_held_${j.held}`)) : ''}<section class="act"><h3>${t('rev_t')}</h3><p class="muted">${t('rev_s', { x: j.projectName })}</p><div class="hand-b"><button class="btn danger" data-j="drop">${t('rev_drop')}</button><span class="grow"></span><button class="btn primary" data-j="take" ${A.busy ? raw('disabled') : ''}>${t('rev_take')}</button></div></section>`;
   if (j.phase === 'taken') return note('good', 'check', t('taken_t', { x: j.projectName }), t('taken_s'), html`<button class="btn sm" data-j="undo">${t('taken_undo')}</button>`);
   return '';
 }
@@ -175,7 +175,7 @@ function jobView() {
   const cut = (r) => (r.cut ? html`<p class="warnline">${icon('alert')} ${t('job_cut')}</p>` : ''); const answer = (r) => html`<div class="md">${raw(md(r.answer))}</div>${cut(r)}`;
   const head = [pr ? html`<a class="plainlink" href="#projects/${pr.id}">${pr.name}</a>` : j.projectName, kindOf(j), ago(j.at)].filter(Boolean).map((x, i) => html`${i ? ' · ' : ''}${x}`);
   let main;
-  if (C) main = html`${live(C) ? waitBox(C, 'job_changing') : C.state !== 'done' ? failBox(C) : html`<section class="d-s"><h3>${t('done_t')}</h3>${answer(C)}</section>${A.patch?.length ? html`<section class="d-s"><h3>${t('diff_t')} <span>${t('n_files', { n: C.files.length })}</span></h3>${diffView(j)}</section>` : ''}`}${nextStep(j)}${fold(`plan-${j.id}`, t('plan_t'), html`${answer(L)}${C.notes ? html`<p class="muted">${t('plan_noted', { x: C.notes })}</p>` : ''}`)}`;
+  if (C) main = html`${live(C) ? waitBox(C, 'job_changing') : C.state !== 'done' ? failBox(C) : html`<section class="d-s"><h3>${t('done_t')}</h3>${answer(C)}</section>${A.patch?.length ? html`<section class="d-s"><h3>${t('diff_t')} <span>${t('n_files', { n: C.files.length })}</span></h3>${diffView(j)}</section>` : ''}`}${nextStep(j)}${L.skipped ? '' : fold(`plan-${j.id}`, t('plan_t'), html`${answer(L)}${C.notes ? html`<p class="muted">${t('plan_noted', { x: C.notes })}</p>` : ''}`)}`;
   else if (live(L)) main = waitBox(L, 'job_looking');
   else if (L.state !== 'done') main = html`${failBox(L)}<div class="d-a"><button class="btn" data-j="again">${t('job_again')}</button></div>`;
   else main = html`<section class="d-s">${answer(L)}</section>${nextStep(j)}`;
@@ -183,13 +183,19 @@ function jobView() {
   paint(el, html`<a class="backlink on" href="#ai/jobs">${icon('back')} ${t('jobs_all')}</a>
     <header class="d-h"><div class="grow"><h1>${jobTitle(j)}</h1><p>${head}</p></div><span class="phase ${PH[j.phase]}">${t(`ph_${j.phase}`)}</span></header>
     ${clash ? note('bad', 'alert', t(clash[1] ? 'clash_undo' : 'clash_t'), t('clash_s', { x: clash[2] || '–' })) : j.message ? note('bad', 'alert', '', j.message) : ''}
-    <div class="d-c job-c"><div>${main}</div><aside><section class="d-s"><h3>${t('who_did')}</h3>${by(L, 'did_look')}${C ? by(C, 'did_change') : ''}</section>
+    <div class="d-c job-c"><div>${main}</div><aside><section class="d-s"><h3>${t('who_did')}</h3>${L.skipped ? '' : by(L, 'did_look')}${C ? by(C, 'did_change') : ''}</section>
       ${!live(L) && did.length ? html`<section class="d-s"><h3>${t('did_t')} <span>${did.length}</span></h3>${trail(did)}</section>` : ''}
       <section class="d-s">${fold('job-sent', t('ho_sent_past'), html`<pre class="log words">${j.prompt}</pre>`)}${resume ? fold('job-more', t('go_on'), html`<p class="muted">${t('go_on_s')}</p>${cmdBox(resume)}`) : ''}<button class="linkbtn faint" data-j="remove">${t('job_remove')}</button></section></aside></div>`);
 }
 function jobChange(e) {
   const c = e.target; if (c.id === 'jNotes') A.notes = c.value; if (c.id === 'jTests') A.tests = c.checked; if (c.name === 'model') A.model = c.value;
   if (c.name === 'who') { A.who = c.value; A.model = ''; c.blur(); jobView(); }
+}
+// the question before a change goes in or away; the assistant asks the same
+export async function sureOf(j, op) {
+  if (op === 'drop') return sure(t('drop_q'), t('drop_s'), t('rev_drop')); if (op !== 'take') return true;
+  const l = j.change.files; const files = html`<ul class="files">${l.slice(0, 12).map((f) => html`<li><span class="ellipsis grow">${f.path}</span>${f.kind === 'deleted' ? html`<span class="minus">${t('fk_deleted')}</span>` : html`${f.plus ? html`<span class="plus">+${f.plus}</span>` : ''}${f.minus ? html`<span class="minus">−${f.minus}</span>` : ''}`}</li>`)}</ul>${l.length > 12 ? html`<p class="faint">${t('and_more', { n: l.length - 12 })}</p>` : ''}`;
+  return sure(t('take_q', { x: j.projectName }), t('take_s'), t('rev_take'), 'primary', files);
 }
 const sure = (title, text, label, cls = 'danger', more = '') => dialog(html`<h3>${title}</h3><p class="muted">${text}</p>${more}`, [{ label: t('cancel'), value: false }, { label, value: true, cls }]);
 async function jobClick(e) {
@@ -199,12 +205,8 @@ async function jobClick(e) {
     if (j.kind === 'ask' || j.kind === 'model') { A.draft = j.task; A.where = j.project || ''; location.hash = '#ai/jobs'; return; }
     return send({ kind: j.kind, project: j.project || undefined, service: j.ref, item: j.ref, file: j.ref }, j.look.ai, '');
   }
-  if (op === 'drop' && !await sure(t('drop_q'), t('drop_s'), t('rev_drop'))) return;
+  if (!await sureOf(j, op)) return;
   if (op === 'remove' && !await sure(t('remove_job_q'), t(j.phase === 'review' ? 'remove_job_open' : 'remove_job_s'), t('remove'))) return;
-  if (op === 'take') {
-    const l = j.change.files; const files = html`<ul class="files">${l.slice(0, 12).map((f) => html`<li><span class="ellipsis grow">${f.path}</span>${f.plus ? html`<span class="plus">+${f.plus}</span>` : ''}${f.minus ? html`<span class="minus">−${f.minus}</span>` : ''}</li>`)}</ul>${l.length > 12 ? html`<p class="faint">${t('and_more', { n: l.length - 12 })}</p>` : ''}`;
-    if (!await sure(t('take_q', { x: j.projectName }), t('take_s'), t('rev_take'), 'primary', files)) return;
-  }
   const body = op === 'approve' ? { ai: A.who || j.look.ai, model: A.model, notes: $('#jNotes')?.value || '', tests: Boolean($('#jTests')?.checked) } : {};
   A.busy = op; b.disabled = true; const r = await api(`/api/agents/jobs/${j.id}/${op}`, { method: 'POST', body }); A.busy = '';
   if (!r.ok && r.data.code !== 'conflict') toast(`✕ ${codeWord(r.data)}`, 7000);

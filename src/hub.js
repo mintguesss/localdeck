@@ -114,9 +114,9 @@ export class Hub extends EventEmitter {
     const lent = () => this.keys?.lent?.() || []; const said = () => this.emit('ai', null);
     this.aiQuota = new Quota({ find: (id) => this.toolbox.find(id), exec: run, dir: this.workDir, hide: lent, stopAt: () => limitsOf(this.config.agents).stopAt, onChange: said });
     this.outbox = new Outbox({ stateDir: config.stateDir, workDir: this.workDir, toolbox: this.toolbox, book: this.aiSessions, quota: this.aiQuota, limits: () => limitsOf(this.config.agents), hide: lent, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: said, logger: this.logger, turn: (q) => this.askTurn(q), elsewhere: (x) => this.crew.handOn(x) });
-    this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), logger: this.logger });
+    this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), onPut: () => this.refreshProjects?.().catch(() => {}), logger: this.logger }); this.askPids = new Set();
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
-    this.userStopped = new Set(); this.advisor = new Advisor({ load: () => this.loadJson('advice.json', null), save: (d) => this.saveJson('advice.json', d) });
+    this.acting = new Map(); this.userStopped = new Set(); this.advisor = new Advisor({ load: () => this.loadJson('advice.json', null), save: (d) => this.saveJson('advice.json', d) });
     this.links = new Links({ config, name: () => this.config.ui?.name || (config.demo ? 'demo-box' : os.hostname()), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
     this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.repos = new Repos({ linked: () => this.fleet.linked, call: (p, q) => this.via.call(p, q, { ms: 9000 }) }); this.updater = new Updater(); this.restart = null; // set by the command line: end, and be started again
     this.autoUp = new AutoUpdate({ demo: Boolean(config.demo), updater: this.updater, on: () => config.update?.auto === true, busy: () => atWork(this), again: () => Boolean(this.restart) && supervised({ processes: this.snap?.processes }), restart: () => this.restart?.(), audit: (e) => this.audit(e), version: this.fleet.version, logger: this.logger }); this.state.version = this.fleet.version; this.state.build = buildOf(this.updater.root, this.fleet.version);
@@ -496,9 +496,16 @@ export class Hub extends EventEmitter {
   // ---- actions (all go through here so they're audited) ----
   service(id) { return this.services.find((s) => s.id === id); }
 
-  async act(id, action, { force = false, actor = 'ui' } = {}) {
+  // One thing at a time for each service. What is under way is part of the state,
+  // so every open page shows it, also one that was loaded in the middle of it.
+  async act(id, action, opts = {}) {
     const s = this.service(id); if (!s) return { ok: false, message: `unknown service ${id}` };
-    let r;
+    const on = this.acting.get(id); if (on) return { ok: false, busy: true, doing: on, message: `already busy: ${on}` };
+    const say = () => { this.state = { ...this.state, acting: Object.fromEntries(this.acting) }; this.emit('state', this.state); };
+    this.acting.set(id, action); say(); try { return await this.doAct(s, action, opts); } finally { this.acting.delete(id); say(); }
+  }
+  async doAct(s, action, { force = false, actor = 'ui' } = {}) {
+    const id = s.id; let r;
     if (action === 'start' || action === 'restart') {
       const adm = this.scheduler.admission(s, this.state.gpu, this.state.statuses || {}, this.state.gpus);
       if (!adm.ok && !force) return { ok: false, blocked: true, message: adm.reason };
@@ -787,7 +794,7 @@ export class Hub extends EventEmitter {
 
   // ---- AI tools ----
   mcpCommand() { if (this.config.demo) return null; const c = command({ config: this.config.__file || '' }); return { command: c.node, args: c.args(['mcp']) }; }
-  aiSessionList() { return this.demoSessions ? this.demoSessions() : this.aiSessions.list({ projects: this.projects, jobs: this.aiJobs.sessions(), workDir: this.workDir, doing: this.outbox.doing() }).map((s) => ({ ...s, linked: Boolean(this.outbox.linkedTo(s.key)) })); }
+  aiSessionList() { return this.demoSessions ? this.demoSessions() : this.aiSessions.list({ projects: this.projects, jobs: this.aiJobs.sessions(), workDir: this.workDir, doing: new Map([...this.outbox.doing(), ...[...this.askPids].map((pid) => [pid, null])]) }).map((s) => ({ ...s, linked: Boolean(this.outbox.linkedTo(s.key)) })); }
   aiRecent() { return this.demoRecent ? this.demoRecent() : this.aiSessions.recent({ projects: this.projects, workDir: this.workDir }); }
   aiBrief() { const l = this.aiSessionList(); return { sessions: l.slice(0, 30), jobs: this.aiJobs.list().slice(0, 12), outbox: this.outbox.list(), quota: this.aiQuota.all(), batches: this.batches.brief() }; }
   // Linked computers on the same subscription take turns, the oldest wish first.

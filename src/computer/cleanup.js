@@ -29,11 +29,13 @@ export function targets({ env = process.env, home, platform = process.platform }
   return list.filter((t) => t.dirs.length);
 }
 
-export async function sizeOf(p, { limit = 400000 } = {}) {
+// newer: stop at the first thing touched after this moment. A folder in use is
+// known by one glance then, not by counting its hundred thousand files.
+export async function sizeOf(p, { limit = 400000, newer = Infinity } = {}) {
   let bytes = 0; let files = 0; let newest = 0; const dirs = [];
   const look = async (q) => { let st; try { st = await fsp.lstat(q); } catch { return; } if (st.mtimeMs > newest) newest = st.mtimeMs; if (st.isDirectory()) dirs.push(q); else { bytes += st.size; files++; } };
   await look(p);
-  while (dirs.length && files < limit) await some(dirs.splice(-4), 4, async (d) => { let l; try { l = await fsp.readdir(d); } catch { return; } await some(l, 24, (n) => look(path.join(d, n))); });
+  while (dirs.length && files < limit && newest <= newer) await some(dirs.splice(-4), 4, async (d) => { let l; try { l = await fsp.readdir(d); } catch { return; } await some(l, 24, (n) => look(path.join(d, n))); });
   return { bytes, files, newest };
 }
 // a few at a time: one by one, ten thousand files take most of a minute
@@ -42,16 +44,17 @@ async function some(list, n, fn) { let i = 0; await Promise.all(Array.from({ len
 const base = (n) => String(n || '').toLowerCase().replace(/\.exe$/, '');
 
 // What could go for each target right now.
-export async function survey(list, { processes = [], now = Date.now(), protect = [] } = {}) {
+export async function survey(list, { processes = [], now = Date.now(), protect = [], onProgress = () => {} } = {}) {
+  const seen = new Map(); for (const t of list) for (const d of t.dirs) seen.set(d, await fsp.readdir(d).catch(() => null)); const of = [...seen.values()].reduce((a, l) => a + (l?.length || 0), 0); let n = 0;
   const out = []; const exes = processes.filter((p) => p.exe).map((p) => p.exe); const cmds = processes.map((p) => p.cmd || '').join('\n').toLowerCase();
   for (const t of list) {
     const busy = (t.app || []).find((a) => processes.some((p) => base(p.name) === a));
     const items = []; let kept = 0;
     for (const dir of t.dirs) {
-      let names; try { names = await fsp.readdir(dir); } catch { continue; }
-      await some(names, 6, async (n) => {
-        const full = path.join(dir, n); const s = await sizeOf(full);
-        const tooNew = t.minAgeDays && now - s.newest < t.minAgeDays * DAY;
+      const names = seen.get(dir); if (!names) continue;
+      await some(names, 6, async (name) => {
+        const full = path.join(dir, name); const newer = t.minAgeDays ? now - t.minAgeDays * DAY : Infinity; const s = await sizeOf(full, { newer }); onProgress(++n, of, t.id);
+        const tooNew = s.newest > newer;
         const inUse = exes.some((e) => within(e, full)) || cmds.includes(full.toLowerCase());
         const ours = protect.some((x) => x && (within(x, full) || within(full, x)));
         if (tooNew || inUse || ours) { kept++; return; }
@@ -64,17 +67,29 @@ export async function survey(list, { processes = [], now = Date.now(), protect =
   return out;
 }
 
+// Takes away one entry with all that is in it, several files at a time, and
+// tells about each. What a program holds open stays, the rest goes. A link is
+// removed as a link; what it points to is never entered.
+export async function wipe(p, { onFile = () => {}, stop = () => false } = {}) {
+  let held = null; const no = (e) => { if (e.code !== 'ENOENT') held ||= e; };
+  const drop = async (q, kind) => {
+    if (stop()) return;
+    if (!kind.isDirectory()) { try { const size = (await fsp.lstat(q)).size; await fsp.unlink(q); onFile(size); } catch (e) { no(e); } return; }
+    let l; try { l = await fsp.readdir(q, { withFileTypes: true }); } catch (e) { return no(e); }
+    await some(l, q === p ? 8 : 4, (x) => drop(path.join(q, x.name), x)); if (!stop()) await fsp.rmdir(q).catch(no);
+  };
+  await drop(p, await fsp.lstat(p)); if (held) throw held;
+}
+
 // Remove exactly the planned entries. Anything that changed since the plan, or
 // that Windows holds open, stays.
-export async function remove(items, { minAgeDays = 0, now = Date.now(), onProgress = () => {}, rm = (p) => fsp.rm(p, { recursive: true, force: false, maxRetries: 0 }) } = {}) {
-  let freed = 0; let removed = 0; const skipped = []; let n = 0;
+export async function remove(items, { minAgeDays = 0, now = Date.now(), onFile = () => {}, stop = () => false, rm = wipe } = {}) {
+  let freed = 0; let removed = 0; const skipped = []; const newer = minAgeDays ? now - minAgeDays * DAY : Infinity;
   for (const it of items) {
-    onProgress(++n, items.length);
+    if (stop()) break;
     try {
-      const s = await sizeOf(it.path);
-      if (minAgeDays && now - s.newest < minAgeDays * DAY) { skipped.push({ path: it.path, why: 'changed' }); continue; }
-      try { await rm(it.path); freed += s.bytes; removed++; } catch (e) {
-        const left = await sizeOf(it.path); freed += Math.max(0, s.bytes - left.bytes); // a folder with one locked file loses the rest
+      if (minAgeDays && (await sizeOf(it.path, { newer })).newest > newer) { skipped.push({ path: it.path, why: 'changed' }); continue; }
+      try { await rm(it.path, { onFile: (b) => { freed += b; onFile(b); }, stop }); if (!stop()) removed++; } catch (e) {
         skipped.push({ path: it.path, why: /EBUSY|EPERM|EACCES|ENOTEMPTY/.test(e.code) ? 'in-use' : e.code || e.message });
       }
     } catch (e) { skipped.push({ path: it.path, why: e.message }); }

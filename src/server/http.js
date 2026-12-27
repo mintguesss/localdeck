@@ -249,7 +249,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/(start|stop|restart|autostart-on|autostart-off|unload-ollama|deploy)$/)) && req.method === 'POST') {
         const b = await body(req);
         const r = await hub.act(m[1], m[2], { force: Boolean(b.force), actor: req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui' });
-        return send(res, r.blocked ? 409 : r.ok ? 200 : 500, r);
+        return send(res, r.blocked || r.busy ? 409 : r.ok ? 200 : 500, r);
       }
       if (p === '/api/gpu/settings' && req.method === 'POST') {
         const b = await body(req);
@@ -277,7 +277,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       if (p === '/api/assistant' && req.method === 'POST') {
         if (!hub.assistant) return send(res, 503, { error: 'assistant not configured', code: 'none' });
         const b = await body(req, 512 * 1024);
-        return send(res, 200, await hub.assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : [], { where: b.where }));
+        return send(res, 200, await hub.assistant.chat(Array.isArray(b.messages) ? b.messages.slice(-30) : [], { where: b.where, project: b.project ? String(b.project) : '' }));
       }
       if (p === '/api/assistant/info') return send(res, 200, { ...(hub.assistant ? await (hub.assistant.ready || hub.assistant.info).call(hub.assistant) : { available: false }), local: config.demo ? '' : await localAnswerer(config, hub) });
       if (p === '/api/events') {

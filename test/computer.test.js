@@ -9,7 +9,7 @@ import path from 'node:path';
 import { ConfirmBook } from '../src/computer/confirm.js';
 import { guard, within } from '../src/computer/guard.js';
 import { scanNode, folder, biggest, growth, forget, byKind, explain, duplicates, parseScanLine, finish } from '../src/computer/disk.js';
-import { survey, remove, targets } from '../src/computer/cleanup.js';
+import { survey, remove, sizeOf, targets } from '../src/computer/cleanup.js';
 import { assess, diagnose } from '../src/computer/health.js';
 import { groupApps, canEnd, nowOf, ownTree, runsOf, scriptOf, startName } from '../src/computer/apps.js';
 import { openPorts, track, scopeOf } from '../src/computer/network.js';
@@ -108,6 +108,12 @@ test('cleanup: keeps what is new, in use or ours; removes only what was listed',
   const busy = await remove([{ path: path.join(d, 'later') }], { rm: async () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); } }); assert.equal(busy.skipped[0].why, 'in-use'); assert.equal(busy.freed, 0);
   const s = await survey([{ id: 'chrome', dirs: [d], app: ['chrome'] }], { processes: [{ pid: 2, name: 'chrome.exe' }] }); assert.equal(s[0].busy, 'chrome');
 });
+test('cleanup: a folder in use is known by one glance, progress reaches the end, links are not entered', async () => {
+  const d = tmp(); for (let i = 0; i < 300; i++) put(path.join(d, 'busy', `s${i % 6}`, `f${i}`), 1); let got = await sizeOf(path.join(d, 'busy'), { newer: Date.now() - 86400000 }); assert.ok(got.files < 60, `stopped early, not after ${got.files}`); got = await sizeOf(path.join(d, 'busy')); assert.equal(got.files, 300);
+  const seen = []; await survey([{ id: 'a', dirs: [d] }, { id: 'b', dirs: [path.join(d, 'busy')] }], { onProgress: (n, of, id) => seen.push([n, of, id]) }); assert.equal(seen.length, 7); assert.deepEqual(seen.at(-1), [7, 7, 'b']); assert.deepEqual(seen.map((x) => x[0]), [1, 2, 3, 4, 5, 6, 7]);
+  const mine = put(path.join(d, 'mine', 'letter'), 9); fs.mkdirSync(path.join(d, 'c')); fs.symlinkSync(path.join(d, 'mine'), path.join(d, 'c', 'l'), 'junction'); put(path.join(d, 'c', 'x', 'y'), 40); let n = 0; const r = await remove([{ path: path.join(d, 'c') }], { onFile: () => n++ }); assert.equal(r.removed, 1); assert.ok(!fs.existsSync(path.join(d, 'c'))); assert.ok(fs.existsSync(mine), 'what a link points to stays'); assert.ok(r.freed >= 40); assert.equal(n, 2);
+  let k = 0; const h = await remove([{ path: path.join(d, 'busy') }, { path: path.join(d, 'mine') }], { onFile: () => k++, stop: () => k >= 20 }); assert.ok(k >= 20 && k < 60, String(k)); assert.equal(h.removed, 0); assert.ok(fs.existsSync(mine), 'stopped means stopped');
+});
 test('cleanup targets stay inside cache folders', () => {
   for (const t of targets({ env: { LOCALAPPDATA: 'C:\\U\\AppData\\Local', TEMP: 'C:\\U\\AppData\\Local\\Temp' }, home: 'C:\\U', platform: 'win32' })) for (const d of t.dirs) assert.match(d, /cache|temp|build|dumps|WER/i, d);
 });
@@ -205,6 +211,16 @@ test('deleting: planned, checked twice, to the recycle bin, and only what was sh
   }
   sys.bins[0].bypass = false; const link = path.join(home, 'stuff', 'l'); fs.symlinkSync(path.join(home, 'stuff'), link, 'junction'); assert.equal((await c.prepare('trash', { paths: [link] })).blocked[0].code, 'link'); assert.equal((await c.prepare('trash', { paths: [path.join(link, 'keep.txt')] })).preview.items[0].path, keep, 'links are resolved to the real place');
   assert.equal((await c.prepare('trash', { paths: [] })).error, 'nothing selected'); assert.equal((await c.prepare('format', {})).error, 'unknown action format');
+});
+
+test('pressed twice: one look, one job', async () => {
+  const { home, c, finish: done } = rig(); const win = process.platform === 'win32'; const pip = win ? path.join(home, 'AppData', 'Local', 'pip', 'Cache') : path.join(home, process.platform === 'darwin' ? 'Library/Caches' : '.cache', 'pip'); put(path.join(pip, 'http', 'a'), 500);
+  let looks = 0; const plan = c.planClean.bind(c); c.planClean = async (q, look) => { looks++; await new Promise((ok) => setTimeout(ok, 40)); return plan(q, look); };
+  const a = c.prepare('clean', { ids: ['pip'] }); const b = c.prepare('clean', { ids: ['pip'] }); assert.deepEqual(c.looking().map((x) => x.kind), ['clean']); const [x, y] = await Promise.all([a, b]); assert.equal(x.id, y.id); assert.equal(looks, 1); assert.deepEqual(c.looking(), []);
+  assert.equal((await c.prepare('clean', { ids: ['pip'] })).id, x.id, 'the page was loaded anew: the same answer'); assert.equal((await c.prepare('clean', { ids: ['pip', 'npm'] })).id !== x.id, true, 'another choice is another look'); assert.equal(looks, 2);
+  let go; const hold = new Promise((ok) => { go = ok; }); const real = c.runClean.bind(c); c.runClean = async (p, job) => { await hold; return real(p, job); };
+  const other = await c.prepare('clean', { ids: ['pip'] }); const r = await c.run(x.id); assert.ok(r.job); assert.equal((await c.prepare('clean', { ids: ['pip'] })).job, r.job); const no = await c.run(other.id); assert.equal(no.code, 'already-running'); assert.equal(no.job, r.job); go(); await done(); const j = c.jobs[0]; assert.equal(j.status, 'done'); assert.equal(j.result.freed, 500); assert.equal(j.freed, 500);
+  assert.equal((await c.prepare('clean', { ids: ['pip'] })).error, 'already-clean', 'after the work the old answer is not used again');
 });
 
 test('scan, drill down, forget what was deleted', async () => {

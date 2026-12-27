@@ -21,7 +21,8 @@ import { HardwareMonitor, NetRate, VitalsLog, vitalsReport } from './vitals.js';
 import { realSys } from './sys.js';
 import { refreshOf } from '../config.js';
 
-const MB = 1048576; const PORTABLE = ['sleep', 'lock', 'restart', 'shutdown'];
+const MB = 1048576; const ALONE = ['clean', 'bin', 'update', 'copy']; // never two of these at once
+const PORTABLE = ['sleep', 'lock', 'restart', 'shutdown'];
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 async function fingerprint(p, bytes) {
@@ -33,7 +34,7 @@ async function fingerprint(p, bytes) {
 const CORES = Math.max(1, os.cpus().length);
 export class Computer {
   constructor(hub, { sys = realSys, now = () => new Date() } = {}) {
-    this.hub = hub; this.sys = sys; this.now = now; this.plans = new ConfirmBook({ now: () => now().getTime() });
+    this.hub = hub; this.sys = sys; this.now = now; this.plans = new ConfirmBook({ now: () => now().getTime() }); this.looks = new Map(); // kind -> the look that is under way, or the last one
     this.jobs = []; this.lists = {}; this.scans = {}; this.apps = []; this.ports = []; this.portBook = hub.loadJson('ports.json', {});
     const h = hub.loadJson('health.json', null); this.health = h; this.updates = hub.loadJson('updates.json', null); this.copyLog = hub.loadJson('copies.json', {});
     this.usage = new UsageLog({ stateDir: hub.config.stateDir, keepDays: hub.config.history?.keepDays || 30, name: 'ram' }); this.memHistory = [];
@@ -133,9 +134,12 @@ export class Computer {
   job(kind, title, fn) {
     const j = { id: crypto.randomBytes(6).toString('hex'), kind, title, status: 'running', at: this.now().toISOString(), progress: '', abort: new AbortController() };
     this.jobs.unshift(j); this.jobs.length = Math.min(this.jobs.length, 30);
-    j.done = (async () => { try { const r = await fn(j); j.status = r?.ok === false ? 'failed' : 'done'; j.result = r || {}; } catch (e) { j.status = 'failed'; j.result = { ok: false, message: e.message }; } j.endedAt = this.now().toISOString(); return j; })();
+    j.done = (async () => { try { const r = await fn(j); j.status = r?.ok === false ? 'failed' : 'done'; j.result = r || {}; } catch (e) { j.status = 'failed'; j.result = { ok: false, message: e.message }; } j.endedAt = this.now().toISOString(); this.seenAll(); return j; })();
     return j;
   }
+  seenAll() { for (const [k, x] of this.looks) if (x.over) this.looks.delete(k); } // something changed: look again next time
+  // the same question asked twice at once is asked once
+  once(key, fn) { this.asked ||= new Map(); let p = this.asked.get(key); if (!p) { p = fn().finally(() => this.asked.delete(key)); this.asked.set(key, p); } return p; }
   jobList() { return this.jobs.map(({ abort, done, ...j }) => j); }
   running(kind) { return this.jobs.find((j) => j.status === 'running' && (!kind || j.kind === kind)); }
 
@@ -196,8 +200,9 @@ export class Computer {
   overview() {
     const st = this.hub.state; return { mem: this.mem, cpuPct: st.cpuPct, disks: st.disks || [], health: this.health ? { at: this.health.at, findings: assess(this.health.raw, { disks: st.disks || [], startupCount: this.startup?.items.filter((e) => e.enabled).length }) } : null, slow: this.slow, uptimeDays: this.health?.raw?.uptimeDays ?? null, updates: this.updates?.items?.length ?? null, atRisk: atRisk(this.hub.projects).length, unknownPorts: this.ports.filter((p) => !this.portBook[p.key]?.ok).length, power: this.powerInfo(), apps: this.apps.slice(0, 5).map(({ pids, exe, ...a }) => a) };
   }
-  async refreshHealth() { if (!this.on) return null; this.health = { at: this.now().toISOString(), raw: await this.sys.health() }; this.hub.saveJson('health.json', this.health); return this.health; }
-  async checkSlow() {
+  refreshHealth() { return this.once('health', async () => { if (!this.on) return null; this.health = { at: this.now().toISOString(), raw: await this.sys.health() }; this.hub.saveJson('health.json', this.health); return this.health; }); }
+  checkSlow() { return this.once('slow', () => this.lookSlow()); }
+  async lookSlow() {
     const s = await this.sys.sample(); const procs = this.hub.snap?.processes || []; const by = new Map(procs.map((p) => [p.pid, p])); const cpu = new Map();
     for (const x of s.procs || []) { const p = by.get(x.pid) || { pid: x.pid, name: x.name || `pid ${x.pid}` }; const l = label(p, this.owner); const g = cpu.get(l.key) || { name: l.name, pct: 0 }; g.pct = Math.round((g.pct + x.pct) * 10) / 10; cpu.set(l.key, g); }
     const st = this.hub.state; const c = (st.disks || []).find((d) => d.name.toUpperCase() === 'C' || d.name === '/');
@@ -219,7 +224,7 @@ export class Computer {
     const seen = []; for (const e of this.startup.items) { const h = e.service || !e.nowMB ? '' : homeOf(e.command); if (!h) continue; if (seen.some((x) => x.startsWith(h) || h.startsWith(x))) e.twice = true; else seen.push(h); }
     return this.startup;
   }
-  async refreshUpdates() { if (!this.on) return null; const r = await this.sys.updates(); this.updates = { at: this.now().toISOString(), ...r }; this.hub.saveJson('updates.json', this.updates); return this.updates; }
+  refreshUpdates() { return this.once('updates', async () => { if (!this.on) return null; const r = await this.sys.updates(); this.updates = { at: this.now().toISOString(), ...r }; this.hub.saveJson('updates.json', this.updates); return this.updates; }); }
   network() { return { ports: this.ports.map((p) => ({ ...p, ok: Boolean(this.portBook[p.key]?.ok), since: this.portBook[p.key]?.at || null })) }; }
   knowPort(key) { if (!this.portBook[key]) return { ok: false, message: 'not found' }; this.portBook[key].ok = true; this.hub.saveJson('ports.json', this.portBook); return { ok: true }; }
   sameDisk(a, b) { const l = this.health?.raw?.letters || []; const id = (p) => l.find((x) => x.letter.toUpperCase() === String(p)[0].toUpperCase())?.disk; return id(a) != null && id(a) === id(b); }
@@ -238,14 +243,22 @@ export class Computer {
     if (!this.on) return { error: 'computer pages are off' };
     const fn = { trash: this.planTrash, clean: this.planClean, bin: this.planBin, end: this.planEnd, startup: this.planStartup, update: this.planUpdate, power: this.planPower, copy: this.planCopy }[kind];
     if (!fn) return { error: `unknown action ${kind}` };
-    const r = await fn.call(this, q); return r.error ? r : this.plans.add(kind, r.payload, r.preview);
+    if (ALONE.includes(kind) && this.running(kind)) return { error: 'already running', job: this.running(kind).id };
+    // Looking takes a moment. Asked again meanwhile (the page was loaded anew, or
+    // it is open twice), the answer is the same one, not a second look.
+    const key = JSON.stringify([kind, { ...q, kind: undefined }]); const had = this.looks.get(kind); const now = this.now().getTime();
+    if (had?.key === key && (!had.over || (['clean', 'trash'].includes(kind) && now - had.over < 60000 && this.plans.has(had.id)))) return had.run;
+    const look = { key, kind, pct: null, doing: '', over: 0, id: null }; this.looks.set(kind, look);
+    look.run = (async () => { const r = await fn.call(this, q, look); const p = r.error ? r : this.plans.add(kind, r.payload, r.preview); look.id = p.id || null; return p; })().finally(() => { look.over = this.now().getTime(); }); return look.run;
   }
+  // how far the looking has come, for whoever waits for it
+  looking() { return [...this.looks.values()].filter((x) => !x.over).map(({ kind, pct, doing }) => ({ kind, pct, doing })); }
 
-  async planTrash({ paths, forever = false }) {
+  async planTrash({ paths, forever = false }, look = {}) {
     const list = [...new Set((Array.isArray(paths) ? paths : []).map(String))].slice(0, 40); if (!list.length) return { error: 'nothing selected' };
     const items = []; const blocked = [];
-    for (const p of list) {
-      let real; try { const st = await fsp.lstat(p); if (st.isSymbolicLink()) { blocked.push({ path: p, code: 'link' }); continue; } real = await fsp.realpath(p); } catch { blocked.push({ path: p, code: 'missing' }); continue; }
+    for (const [n, p] of list.entries()) {
+      look.pct = list.length > 1 ? Math.round(n / list.length * 90) : null; look.doing = path.basename(p); let real; try { const st = await fsp.lstat(p); if (st.isSymbolicLink()) { blocked.push({ path: p, code: 'link' }); continue; } real = await fsp.realpath(p); } catch { blocked.push({ path: p, code: 'missing' }); continue; }
       const g = guard(real, this.guardCtx()); if (!g.ok) { blocked.push({ path: p, code: g.code, by: g.by }); continue; }
       const s = await sizeOf(real); items.push({ path: real, bytes: s.bytes, files: s.files, newest: Math.round(s.newest), warnings: [...g.warnings, ...(this.now() - s.newest < 7 * 86400000 ? [{ code: 'recent' }] : []), ...(this.managedInside(real).length ? [{ code: 'has-managed', x: this.managedInside(real).slice(0, 3).join(', ') }] : [])] });
     }
@@ -264,10 +277,10 @@ export class Computer {
     }
     return { payload: { items: top, forever: irreversible }, preview: { items: top, blocked, notes, bytes: top.reduce((a, i) => a + i.bytes, 0), files: top.reduce((a, i) => a + i.files, 0), irreversible } };
   }
-  async planClean({ ids }) {
+  async planClean({ ids }, look = {}) {
     const want = new Set(Array.isArray(ids) ? ids.map(String) : []); const c = this.guardCtx();
     const list = targets({ env: this.sys.env, home: this.sys.home, platform: this.sys.platform }).filter((t) => want.has(t.id)); if (!list.length) return { error: 'nothing selected' };
-    const s = (await survey(list, { processes: c.processes, now: this.now().getTime(), protect: c.protect })).filter((t) => t.items.length); const go = s.filter((t) => !t.busy);
+    const s = (await survey(list, { processes: c.processes, now: this.now().getTime(), protect: c.protect, onProgress: (n, of, id) => { look.pct = Math.round(n / of * 100); look.doing = id; } })).filter((t) => t.items.length); const go = s.filter((t) => !t.busy);
     if (!go.length) return { error: s.length ? 'program-running' : 'already-clean', by: s[0]?.busy };
     return { payload: { targets: go }, preview: { groups: go.map((t) => ({ id: t.id, bytes: t.bytes, count: t.count, kept: t.kept, items: t.items.slice(0, 12).map((i) => ({ path: i.path, bytes: i.bytes })) })), skipped: s.filter((t) => t.busy).map((t) => ({ id: t.id, by: t.busy })), bytes: go.reduce((a, t) => a + t.bytes, 0), rebuildable: true } };
   }
@@ -297,13 +310,15 @@ export class Computer {
   async planCopy({ id }) {
     const b = this.copies().find((x) => x.id === id); if (!b) return { error: 'gone' }; if (this.running('copy')) return { error: 'already running' };
     if (!fs.existsSync(b.from)) return { error: 'source folder is missing' }; const d = await compare(b);
-    return { payload: { id }, preview: { name: b.name, from: b.from, to: b.to, files: d.files, bytes: d.bytes, replaced: d.replaced, total: d.total, list: d.list, sameDisk: b.sameDisk } };
+    return { payload: { id, files: d.files }, preview: { name: b.name, from: b.from, to: b.to, files: d.files, bytes: d.bytes, replaced: d.replaced, total: d.total, list: d.list, sameDisk: b.sameDisk } };
   }
 
   // ================= run =================
   async run(id, { ack = false, actor = 'ui' } = {}) {
     if (!this.on) return { ok: false, message: 'computer pages are off' };
+    const kind = this.plans.kindOf(id); if (ALONE.includes(kind) && this.running(kind)) return { ok: false, code: 'already-running', message: 'already running', job: this.running(kind).id };
     const p = this.plans.take(id, { ack }); if (p.error) return { ok: false, code: p.error, message: p.error === 'expired' ? 'this confirmation is too old; look again' : 'confirm that this cannot be undone' };
+    this.seenAll();
     const a = p.payload; const log = (r, what) => { this.hub.audit({ actor, action: `computer-${p.kind}`, service: what, ok: r.ok, message: r.message }); return r; };
     if (p.kind === 'power') {
       if (a.action === 'wake') return log(await this.sys.wake(a.mac), 'wake'); if (a.action === 'lock') return log(await this.sys.power('lock'), 'lock');
@@ -318,7 +333,7 @@ export class Computer {
   async runTrash({ items, forever }, job) {
     let freed = 0; const failed = []; const c = this.guardCtx(); let n = 0;
     for (const it of items) {
-      job.progress = `${++n}/${items.length}`;
+      job.progress = `${++n}/${items.length}`; job.pct = Math.round((n - 1) / items.length * 100); job.doing = path.basename(it.path);
       // the plan may be minutes old: look again before touching anything
       let real; try { real = await fsp.realpath(it.path); } catch { failed.push(`${it.path}: missing`); continue; }
       const g = guard(real, c); const s = await sizeOf(it.path);
@@ -331,14 +346,15 @@ export class Computer {
     return { ok: !failed.length, freed, failed, message: failed[0] || `${(freed / 1e9).toFixed(2)} GB` };
   }
   async runClean({ targets: list }, job) {
+    const all = list.reduce((a, t) => a + t.items.reduce((b, i) => b + i.files, 0), 0) || 1; let files = 0; job.freed = 0; job.pct = 0; const stop = () => job.abort.signal.aborted;
     let freed = 0; let removed = 0; const skipped = [];
     for (const t of list) {
-      const procs = this.hub.snap?.processes || []; const def = targets({ env: this.sys.env, home: this.sys.home, platform: this.sys.platform }).find((x) => x.id === t.id);
+      if (stop()) break; job.doing = t.id; const procs = this.hub.snap?.processes || []; const def = targets({ env: this.sys.env, home: this.sys.home, platform: this.sys.platform }).find((x) => x.id === t.id);
       if ((def?.app || []).some((x) => procs.some((p) => baseName(p.name).toLowerCase() === x))) { skipped.push(...t.items.map((i) => ({ path: i.path, why: 'in-use' }))); continue; }
       const ok = t.items.filter((i) => def?.dirs.some((d) => within(i.path, d, this.sys.platform) && i.path !== d));
-      const r = await remove(ok, { minAgeDays: t.minAgeDays, now: this.now().getTime(), rm: this.sys.remove, onProgress: (n, of) => { job.progress = `${t.id} ${n}/${of}`; } }); freed += r.freed; removed += r.removed; skipped.push(...r.skipped);
+      const r = await remove(ok, { minAgeDays: t.minAgeDays, now: this.now().getTime(), stop, onFile: (b) => { files++; job.freed += b; job.pct = Math.min(99, Math.round(files / all * 100)); job.progress = `${job.pct}%`; } }); freed += r.freed; removed += r.removed; skipped.push(...r.skipped);
     }
-    return { ok: true, freed, removed, skipped: skipped.length, message: `${(freed / 1e9).toFixed(2)} GB, ${skipped.length} skipped` };
+    return { ok: true, freed, removed, stopped: stop(), skipped: skipped.length, message: `${(freed / 1e9).toFixed(2)} GB, ${skipped.length} skipped` };
   }
   async runEnd({ list, force }) {
     const now = new Map((this.hub.snap?.processes || []).map((p) => [p.pid, p])); const same = list.filter((x) => { const p = now.get(x.pid); return p && p.name === x.name && (p.exe || null) === x.exe; }); // a pid can be reused
@@ -347,12 +363,12 @@ export class Computer {
     const left = same.filter((x) => this.sys.alive(x.pid)).length; return { ok: left === 0, left, message: left ? `${left} still running` : 'closed' };
   }
   async runUpdate({ items }, job) {
-    const results = []; for (const it of items) { job.progress = `${it.name} (${results.length + 1}/${items.length})`; const r = await this.sys.update(it); results.push({ name: it.name, ok: r.ok, message: r.message }); }
+    const results = []; for (const it of items) { job.progress = `${it.name} (${results.length + 1}/${items.length})`; job.pct = Math.round(results.length / items.length * 100); job.doing = it.name; const r = await this.sys.update(it); results.push({ name: it.name, ok: r.ok, message: r.message }); }
     this.refreshUpdates().catch(() => {}); const bad = results.filter((r) => !r.ok); return { ok: !bad.length, results, message: bad.length ? `${bad.map((b) => `${b.name}: ${b.message}`).join('; ')}`.slice(0, 300) : `${results.length} updated` };
   }
-  async runCopyJob({ id }, job) {
+  async runCopyJob({ id, files: of = 0 }, job) {
     const b = this.copies().find((x) => x.id === id); if (!b) return { ok: false, message: 'gone' };
-    const r = await runCopy(b, { now: this.now(), onProgress: (n) => { job.progress = String(n); } }); const at = this.now().toISOString();
+    const r = await runCopy(b, { now: this.now(), onProgress: (n) => { job.progress = String(n); job.pct = of ? Math.min(99, Math.round(n / of * 100)) : null; } }); const at = this.now().toISOString();
     this.copyLog[id] = { at, okAt: r.ok ? at : this.copyLog[id]?.okAt || null, ok: r.ok, copied: r.copied, bytes: r.bytes, failed: r.failed, message: r.message }; this.hub.saveJson('copies.json', this.copyLog);
     return { ...r, message: r.message || `${r.copied} files` };
   }

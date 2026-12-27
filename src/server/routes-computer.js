@@ -39,6 +39,7 @@ export async function computerRoutes({ req, res, p, url, hub, config, send, body
   if (get) {
     if (part === '' || part === 'overview') return ok({ enabled: true, ...c.overview(), jobs: c.jobList().slice(0, 8) });
     if (part === 'jobs') return ok(c.jobList());
+    if (part === 'looking') return ok(c.looking());
     if (part === 'disk') return ok(c.disk(url.searchParams.get('root'), url.searchParams.get('path')));
     if (part === 'duplicates') return ok(await c.duplicatesView(url.searchParams.get('root')));
     if (part === 'cleanup') return ok(await c.cleanupNow(url.searchParams.get('ahead') ? 86400000 : undefined));
@@ -59,7 +60,7 @@ export async function computerRoutes({ req, res, p, url, hub, config, send, body
   if (part === 'prepare') { const r = await c.prepare(str(b.kind, 20), b); return ok(r, r.error ? 409 : 200); }
   if (part === 'run') { const r = await c.run(str(b.id, 40), { ack: b.ack === true, actor }); return ok(r, r.ok ? (r.job ? 202 : 200) : r.code ? 409 : 500); }
   if (part === 'scan') { const r = c.scan(str(b.root, 200)); return ok(r, r.ok ? 202 : 409); }
-  if (part === 'cancel') { const j = c.jobs.find((x) => x.id === b.job && x.kind === 'scan' && x.status === 'running'); j?.abort.abort(); return ok({ ok: Boolean(j) }); }
+  if (part === 'cancel') { const j = c.jobs.find((x) => x.id === b.job && ['scan', 'clean'].includes(x.kind) && x.status === 'running'); j?.abort.abort(); return ok({ ok: Boolean(j) }); }
   if (part === 'power/cancel') return ok(c.cancelPower(actor));
   if (part === 'slow') return ok(await c.checkSlow());
   if (part === 'health') return ok(await c.refreshHealth());

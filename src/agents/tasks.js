@@ -30,10 +30,10 @@ export function lookPrompt({ task, facts = '', log = '', files = '', lang, plan 
   return redact(`You are helping the owner of this computer. They sent the request through LocalDeck, a dashboard; unless the task says so, it has nothing to do with LocalDeck itself.\n\n${block('task', task)}\n${block('facts', clip(facts, 9000))}${block('log', clip(log, 11000))}${block('files', clip(files, 3000))}\n${RULES}\n\n${plan ? `${PLAN}${long ? ' The complete file text you propose does not count towards that; put it in one ``` block.' : ''}` : 'Keep it under 300 words. Use plain Markdown: short paragraphs, "-" lists. Lead with what matters most.'}\nWrite in ${langName(lang)}.`);
 }
 export function changePrompt({ task, plan, notes = '', tests, lang }) {
-  return redact(`You are helping the owner of this computer. They sent the request through LocalDeck, a dashboard; unless the task says so, it has nothing to do with LocalDeck itself. The owner has read a plan and approved it.\n\n${block('task', task)}\n${block('plan', clip(plan, 12000))}${block('owner_notes', notes)}
+  return redact(`You are helping the owner of this computer. They sent the request through LocalDeck, a dashboard; unless the task says so, it has nothing to do with LocalDeck itself. ${plan ? 'The owner has read a plan and approved it.' : 'Look at the files the task is about before you change anything.'}\n\n${block('task', task)}\n${block('plan', clip(plan, 12000))}${block('owner_notes', notes)}
 Rules for this step:
 - The current folder is a copy of the project. Nothing here reaches the real project until the owner accepts it.
-- Make the changes the plan describes and nothing else. Where the owner's notes differ from the plan, the notes win.
+- ${plan ? "Make the changes the plan describes and nothing else. Where the owner's notes differ from the plan, the notes win." : 'Make the change the task asks for and nothing else. When it is unclear, make the smallest change that does it, and say what you assumed.'}
 - Stay inside this folder. Do not commit, push, install packages, or start servers.
 - ${tests ? "You may run the project's own test, lint and build commands. If they need packages that are not installed, skip them and say so." : 'Do not run commands; edit files only.'}
 
