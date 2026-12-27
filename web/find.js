@@ -9,7 +9,7 @@ import { openAsk } from './ask.js';
 import { guideFind, openGuide } from './guide.js';
 
 const W = { list: [], at: 0, hits: [], i: 0 }; const IC = { page: 'list', project: 'folder', service: 'server', talk: 'chat', todo: 'check', model: 'part', ask: 'spark', guide: 'eye' };
-const PAGES = () => ['overview', 'computer', 'services', 'gpu', 'ai', 'models', 'projects', 'maint', 'assistant', 'settings'].map((v) => ({ k: 'page', n: t(v), h: v, w: v, c: '' })).filter((x) => x.h !== 'assistant').concat(S.cfg?.linked ? [{ k: 'page', n: t('all_t'), h: 'all', w: 'all', c: '' }] : [], [['jobs', 'ai/jobs'], ['use', 'ai/use'], ['keys', 'ai/keys']].map(([k, h]) => ({ k: 'page', n: `${t('ai')} · ${t(`ai_tab_${k}`)}`, h, w: k, c: '' })), S.cfg?.linked ? ['batch', 'files'].map((k) => ({ k: 'page', n: `${t('all_t')} · ${t(`al_tab_${k}`)}`, h: `all/${k}`, w: t(`gd_${k}_w`), c: '' })) : [], guideFind());
+const PAGES = () => ['overview', 'computer', 'services', 'gpu', 'ai', 'projects', 'folio', 'models', 'maint', 'assistant', 'settings'].map((v) => ({ k: 'page', n: t(v === 'folio' ? 'pf_t' : v), h: v, w: v === 'folio' ? 'portfolio repofolio' : v, c: '' })).filter((x) => x.h !== 'assistant').concat(S.cfg?.linked ? [{ k: 'page', n: t('all_t'), h: 'all', w: 'all', c: '' }] : [], [['jobs', 'ai/jobs'], ['use', 'ai/use'], ['keys', 'ai/keys']].map(([k, h]) => ({ k: 'page', n: `${t('ai')} · ${t(`ai_tab_${k}`)}`, h, w: k, c: '' })), S.cfg?.linked ? ['batch', 'files'].map((k) => ({ k: 'page', n: `${t('all_t')} · ${t(`al_tab_${k}`)}`, h: `all/${k}`, w: t(`gd_${k}_w`), c: '' })) : [], guideFind());
 const here = () => $('#findBox');
 
 export async function openFind() {

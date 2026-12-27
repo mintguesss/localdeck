@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { FILM_IDS, film } from '../web/movies.js';
 import { STRINGS } from '../web/i18n.js';
-import { GROUPS, TOPICS } from '../web/topics.js';
+import { GROUPS, TOPICS, topicOn } from '../web/topics.js';
 import { aboutOf, aboutProject, firstLine, short } from '../src/about.js';
 
 const web = (f) => fs.readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
@@ -18,7 +18,7 @@ test('what a service is for: own words first, then known programs, then the proj
 
 test('the guide: every topic has its words in both languages, a film, and points at something that exists', () => {
   const words = web('i18n.js'); const twice = (k) => assert.equal((words.match(new RegExp(`^  ${k}: `, 'gm')) || []).length, 2, k); const all = ['index.html', ...fs.readdirSync(new URL('../web/', import.meta.url)).filter((f) => f.endsWith('.js') && !['guide.js', 'tour.js', 'topics.js', 'movies.js'].includes(f)), ...fs.readdirSync(new URL('../web/rig/', import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => `rig/${f}`)].map(web).join('\n');
-  assert.equal(TOPICS.length, 12); assert.deepEqual([...FILM_IDS].sort(), TOPICS.map((x) => x.id).sort()); for (const g of GROUPS) twice(`gd_g_${g}`); assert.ok(TOPICS.every((x) => GROUPS[x.g]));
+  assert.equal(TOPICS.length, 19); assert.deepEqual([...FILM_IDS].sort(), TOPICS.map((x) => x.id).sort()); for (const g of GROUPS) twice(`gd_g_${g}`); assert.ok(TOPICS.every((x) => GROUPS[x.g]));
   for (const x of TOPICS) {
     for (const k of [`gd_${x.id}`, `gd_${x.id}_w`, ...x.tour.map((_, i) => `gd_${x.id}_${i + 1}`), ...Array.from({ length: x.more || 0 }, (_, i) => `gd_${x.id}_x${i + 1}`)]) twice(k); for (const k of [`gd_${x.id}_${x.tour.length + 1}`, `gd_${x.id}_x${(x.more || 0) + 1}`]) assert.ok(!new RegExp(`^  ${k}: `, 'm').test(words), `${k} never shows`);
     for (const l of Object.keys(STRINGS)) x.tour.forEach((_, i) => assert.match(STRINGS[l][`gd_${x.id}_${i + 1}`], /^[^|]{2,60}\|[^|]{4,}$/, `${l} ${x.id} ${i + 1}: a title and a text`));
@@ -26,6 +26,11 @@ test('the guide: every topic has its words in both languages, a film, and points
     for (const [, sel = ''] of x.tour) for (const [, a, b, c] of sel.matchAll(/#([\w-]+)|\.([\w-]+)|\[(data-[\w-]+)/g)) assert.ok(a ? all.includes(`id="${a}"`) || all.includes(`.id = '${a}'`) : all.includes(b || c), `${x.id}: ${a || b || c}`);
   }
   for (const [, id] of all.matchAll(/howBtn\('(\w+)'\)/g)) assert.ok(TOPICS.some((x) => x.id === id), id); for (const [, k] of words.matchAll(/^  (gd_\w+|bq_\w+|sv_\w+|tw_\w+): /gm)) twice(k);
+});
+
+test('a guide for every page in the menu, and steps that fit the style and what is there', () => {
+  const app = web('app.js'); const pages = [...new Set(TOPICS.filter((x) => x.page).map((x) => x.page))]; assert.deepEqual(pages.sort(), ['ai', 'all', 'computer', 'gpu', 'overview', 'projects', 'services']); for (const p of pages) assert.equal(topicOn(p)?.page, p); assert.equal(topicOn('folio').id, 'p_projects'); assert.equal(topicOn('models').id, 'p_projects'); assert.equal(topicOn('settings'), null); assert.match(app, /id="pgHow"/);
+  for (const x of TOPICS) { for (const style of ['rig', 'glass']) if (x.page) assert.ok(x.tour.filter(([, , , when]) => !when || when === 'project' || when === style).length >= 3, `${x.id} ${style}: enough is left without any of the extras`); for (const [page = '', , , when = ''] of x.tour) { assert.ok(['', 'rig', 'glass', 'repo', 'project', '?'].includes(when), `${x.id} ${when}`); if (page.startsWith('folio')) assert.equal(when, 'repo'); if (page === 'projects/*') assert.equal(when, 'project'); } }
 });
 
 test('the films: whole drawings, each with names of its own', () => {

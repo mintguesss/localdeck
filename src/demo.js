@@ -15,6 +15,7 @@ import { groupModels } from './ai/model-use.js';
 import { demoJobs, demoOutbox, demoQuota, demoRecentList, demoSessionList, demoToolList } from './demo-agents.js';
 import { command, plan } from './agents/connect.js';
 
+import { demoPicture, demoWorks } from './demo-folio.js';
 const DEMO_ROOT = process.platform === 'win32' ? 'D:\\projects' : '/home/demo/projects';
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
@@ -172,6 +173,8 @@ export class DemoHub extends Hub {
   async inferSchedule() {}
   async scanAi() {}
   async refreshRepofolio() {}
+  works() { return demoWorks(); }
+  async workPicture(id) { return demoPicture(id); }
   async pollPeers() {}
 
   async tick() {

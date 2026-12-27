@@ -33,8 +33,9 @@ src/batch.js             a list of work spread over the computers: who gets what
 src/about.js             one sentence on what a service is for: own words, known programs, or its project
 src/agents/handoff.js    a conversation written down for another computer
 src/ai/setup.js          how the AI tools are set up, to compare computers
-src/repofolio.js         read repofolio inventory.json, publish localdeck.json
-src/demo.js              demo hub with made-up data (localdeck demo)
+src/repofolio.js         read repofolio inventory.json and the published site, lend its address to linked computers, publish localdeck.json
+src/pictures.js          the pictures of the portfolio: fetched once, kept for a week, public addresses only
+src/demo.js              demo hub with made-up data (localdeck demo); demo-folio.js draws its portfolio
 src/rules.js             SERVERS.md tables, exposure rules, registry drift, free-port suggestions
 src/alerts.js            alert rules + debounce; src/notify/* channel plugins
 src/preview.js           "open it here": finds how a project runs, starts and stops it, the tailnet door
@@ -63,6 +64,8 @@ src/ai/local.js          picks an installed Ollama model, and says why one canno
 src/mcp/server.js        stdio MCP server that proxies the HTTP API
 web/                     no-build UI (ES modules, one stylesheet)
 web/ask.js               the assistant's panel, on every page
+web/opening.js           what is shown until the first true picture is there (drawn in index.html, before any script)
+web/folio.js             the portfolio: its page, the strip on the projects page, the picture in a project
 web/guide.js             the guide: topics.js (what there is and what each step points at), movies.js (the films, drawn in SVG), tour.js (dims the page and lights one element after the other)
 ```
 

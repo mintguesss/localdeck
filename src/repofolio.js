@@ -37,13 +37,28 @@ export async function loadSite(url) {
   const file = new URL('projects.json', /\/$|\.json$/.test(url) ? url : `${url}/`); const r = await fetch(file, { signal: AbortSignal.timeout(10000) }); if (!r.ok) throw new Error(`${file.host} answered ${r.status}`);
   return siteRows(await r.json(), new URL('.', file).href);
 }
-const web = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
+const web = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : ''); const words = (l, n, max) => (Array.isArray(l) ? l : []).filter((x) => typeof x === 'string' && x).slice(0, n).map((x) => x.slice(0, max));
 export function siteRows(j, root) {
   return { url: web(root), generatedAt: j.generatedAt, repos: (j.projects || []).filter((r) => r.repo).map((r) => {
     let sites = Array.isArray(r.deployments) ? r.deployments.filter((d) => web(d.url)).map((d) => ({ name: d.name || '', url: d.url, ok: typeof d.ok === 'boolean' ? d.ok : null, status: Number(d.status) || null })) : null;
     if (!sites?.length) { const live = (r.links || []).filter((l) => l.label === 'live' && web(l.url)); if (live.length) sites = live.map((l) => ({ name: 'live', url: l.url, ok: null, status: null })); }
-    return { fullName: r.repo, name: r.name, status: r.status, stars: r.stars, archived: r.status === 'archived', category: r.category || null, summary: r.summary || '', about: String(r.brief?.about || '').slice(0, 600), on: true, page: web(root) && r.id ? `${root}#/p/${encodeURIComponent(r.id)}` : web(root), ...(sites ? { deployments: sites } : {}), ...(typeof r.release === 'string' ? { release: r.release } : {}) };
+    return { fullName: r.repo, name: r.name, status: r.status, stars: r.stars, archived: r.status === 'archived', category: r.category || null, summary: r.summary || '', about: String(r.brief?.about || '').slice(0, 600), on: true, page: web(root) && r.id ? `${root}#/p/${encodeURIComponent(r.id)}` : web(root), id: String(r.id || r.repo).slice(0, 120), image: web(r.image), code: web(r.codeUrl), stack: words(r.stack, 6, 30), features: words(r.brief?.features, 5, 200), updated: r.updated || null, featured: r.featured === true, ...(sites ? { deployments: sites } : {}), ...(typeof r.release === 'string' ? { release: r.release } : {}) };
   }) };
+}
+// Everything on the portfolio, for the page that shows it: also what is not on
+// this computer. "local" is the project here, when there is one.
+export function worksOf(site, projects = []) {
+  const here = new Map(); for (const p of projects) { const k = repoOf(p.git?.remote); if (k && !here.has(k)) here.set(k, p.id); }
+  return (site?.repos || []).map((r) => ({ id: r.id, name: r.name, fullName: r.fullName, category: r.category, status: r.status, stars: r.stars, summary: r.summary, about: r.about, features: r.features || [], stack: r.stack || [], updated: r.updated || null, featured: Boolean(r.featured), picture: Boolean(r.image), page: r.page, code: r.code || '', deployments: r.deployments || [], release: r.release || null, local: here.get(String(r.fullName).toLowerCase()) || null }));
+}
+// The address is asked for once: a computer without one takes it from a linked
+// one that has it. Only from one that was given it, never what that one was lent
+// itself. While the lender is off, what it said last still counts.
+export async function lentSite({ linked = [], call, load, save }) {
+  const kept = load(); const said = new Set(); let found = null;
+  for (const p of linked) { const r = await Promise.resolve(call(p, '/api/repofolio')).catch(() => null); if (!r?.data) continue; said.add(p.name); const url = web(r.data.own ?? r.data.site); if (url) { found = { url, from: p.name }; break; } }
+  if (!found && kept?.url && linked.some((p) => p.name === kept.from) && !said.has(kept.from)) found = kept;
+  if (found?.url !== kept?.url || found?.from !== kept?.from) save(found); return found;
 }
 // The newer one wins for what both know. Findings and uptime from an old scan
 // are dropped after a week: they are more likely wrong than useful. Whether a

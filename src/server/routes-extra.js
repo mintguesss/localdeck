@@ -130,7 +130,11 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/ai/projects/rescan' && req.method === 'POST') { hub.scanAi().catch(() => {}); return send(res, 202, { ok: true }), true; }
 
   // ---- repofolio, peers, export ----
-  if (p === '/api/repofolio') return send(res, 200, hub.repofolio ? { source: hub.repofolio.source, generatedAt: hub.repofolio.generatedAt, site: hub.repofolio.site || '', siteAt: hub.repofolio.siteAt || null, byProject: hub.repofolioByProject } : { source: null, byProject: {} }), true;
+  if (p === '/api/repofolio') { const r = hub.repofolio; const own = String(config.repofolio?.site || ''); return send(res, 200, r ? { source: r.source, generatedAt: r.generatedAt, own, from: hub.siteFrom || '', site: r.site || '', siteAt: r.siteAt || null, byProject: hub.repofolioByProject, works: hub.works() } : { source: null, own, byProject: {}, works: [] }), true; }
+  if (p === '/api/repofolio/picture') {
+    const x = await hub.workPicture(String(url.searchParams.get('id') || '')); if (!x) return send(res, 404, { error: 'no picture' }), true;
+    const b = x.body || fs.readFileSync(x.file); res.writeHead(200, { 'content-type': x.type, 'content-length': b.length, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }); return res.end(b), true;
+  }
   if (p === '/api/export/localdeck.json') return send(res, 200, exportForRepofolio(hub, { machine: config.export?.machine })), true;
   if (p === '/api/peers' && req.method === 'GET') return send(res, 200, hub.peerList ? hub.peerList() : Object.values(hub.peers)), true;
   if (p === '/api/peers/link' && req.method === 'POST') { // refusals are 409: a 401 would sign this page out
@@ -374,13 +378,14 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     }
     if (b.ui?.theme && ['violet', 'graphite'].includes(b.ui.theme)) patch.ui = { ...(config.demo ? config.ui : {}), theme: b.ui.theme };
     if (b.ui && 'look' in b.ui) patch.ui = { ...(config.demo ? config.ui : {}), ...patch.ui, look: cleanLook(b.ui.look) };
+    if (b.repofolio && 'site' in b.repofolio) { let v = String(b.repofolio.site || '').trim().slice(0, 300); if (v && !/^https?:\/\//i.test(v)) v = `https://${v}`; if (v) try { new URL(v); } catch { return send(res, 400, { error: 'that is not a web address', code: 'fo_bad_addr' }), true; } patch.repofolio = { ...config.repofolio, site: v }; }
     if (b.ui && 'name' in b.ui) patch.ui = { ...(config.demo ? config.ui : {}), ...patch.ui, name: cleanName(b.ui.name) };
     const errors = validate({ ...config, ...patch });
     if (errors.length) return send(res, 400, { error: errors.join('; ') }), true;
     const running = (c) => JSON.stringify(['ollama', 'llamaswap'].map((k) => { const { borrow, lend, ...x } = c.proxy?.[k] || {}; return x; })); const was = running(config);
     saveConfig(config, patch);
     hub.audit({ actor, action: 'settings', keys: Object.keys(patch) });
-    if (patch.ai) await rebuildAssistant();
+    if (patch.ai) await rebuildAssistant(); if (patch.repofolio) await hub.runJob('repofolio');
     if (patch.peers) await hub.pollPeers().catch(() => {}); // the page shows at once whether it worked
     return send(res, 200, { ok: true, restartNeeded: Boolean(patch.proxy) && was !== running(config) }), true;
   }

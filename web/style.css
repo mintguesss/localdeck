@@ -411,14 +411,11 @@ select, input[type=time], .row > input { background: rgba(var(--shade),.25); bor
 /* sizes: what it is, how big, what to do */
 .srow { display: grid; grid-template-columns: minmax(0, 1fr) 11.875rem minmax(9.375rem, auto); gap: 0.375rem 1.625rem; align-items: center; padding: 0.875rem 0; border-top: 1px solid var(--hair); } .srow:first-child { border-top: 0; } .srow .name { font-weight: 600; font-size: 1.0625rem; } .sr-b .meter { margin-top: 0.375rem; height: 0.375rem; } .sr-c { text-align: right; } .muted + .faint.path { opacity: .85; }
 
-/* loading: the deck stacks up while the page starts; empty cards shimmer until their data is here */
-#splash { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; transition: opacity .5s, transform .5s; } #splash.bye { opacity: 0; transform: scale(1.05); pointer-events: none; } #splash:not(.bye) ~ #app { opacity: 0; } #app { transition: opacity .5s; }
-#splash svg { width: 128px; height: 128px; overflow: visible; } #splash b { font-size: 1.375rem; font-weight: 600; letter-spacing: .01em; } #splash i { width: 150px; height: 4px; border-radius: 4px; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat rgba(var(--ink),.1); background-size: 45% 100%; animation: slide 1.3s ease-in-out infinite; }
-.sp { animation: stack 1.9s cubic-bezier(.3,.8,.3,1) infinite both; } .s2 { animation-delay: .13s; } .s3 { animation-delay: .26s; } @keyframes stack { 0% { transform: translateY(-20px); opacity: 0; } 32%, 74% { transform: none; opacity: 1; } 100% { transform: translateY(7px); opacity: 0; } } @keyframes slide { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+/* loading: empty cards shimmer until their data is here (what is shown before the page: opening.css) */
 .load:empty { min-height: 5.75rem; border-radius: calc(1rem * var(--k-r)); background-image: linear-gradient(90deg, rgba(var(--ink),.03) 25%, rgba(var(--ink),.12) 50%, rgba(var(--ink),.03) 75%); background-size: 220% 100%; animation: shimmer 1.4s linear infinite; } @keyframes shimmer { from { background-position: 120% 0; } to { background-position: -100% 0; } }
 /* movement only: animating opacity here would switch off the blur behind the glass */
 .enter > * { animation: rise .35s ease-out; } @keyframes rise { from { transform: translateY(12px); } }
-@media (prefers-reduced-motion: reduce) { .sp, #splash i, .load:empty, .enter > *, .ring .rc, .run i { animation: none; } .ring .rv, .ring .rd, .segbar > i { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .load:empty, .enter > *, .ring .rc, .run i { animation: none; } .ring .rv, .ring .rd, .segbar > i { transition: none; } }
 
 @media (max-width: 1080px) { .g-svc { gap: 0.75rem; } .g-svc .svc { padding: 1rem 1rem 0.25rem; } .g-svc .actions { gap: 0.375rem; } .g-svc .actions .btn { padding: 0.4375rem 0.625rem; font-size: .875rem; } .g-svc .facts { gap: 0.375rem 1rem; } }
 @media (max-width: 760px) { .stiles, .g-svc { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

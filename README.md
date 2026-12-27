@@ -61,11 +61,18 @@ It uses the AI tools you are already signed in to (Claude Code, Codex, Grok, Ant
 
 What is next, what is not pushed yet, whether the website works. Push, update, open it in your editor, or run it on this computer to have a look.
 
-![A project with its to-dos, commits and sync state](docs/screenshots/projects.jpg)
+Your [repofolio](https://github.com/mintguesss/repofolio) portfolio is a page of its own: a big picture of each work, whether its website answers, and the way back to its folder on this computer.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/projects.jpg" alt="A project with its to-dos, commits and sync state"></td>
+    <td width="50%"><img src="docs/screenshots/folio.jpg" alt="The portfolio: one work large, the others below it"></td>
+  </tr>
+</table>
 
 ### It shows you how
 
-Twelve short films, and a tour on the real screen: one thing lights up, a card says what it is for. Next to every feature there is a *How does this work?*
+Nineteen short films, and a tour on the real screen: one thing lights up, a card says what it is for. Next to every feature there is a *How does this work?*
 
 <table>
   <tr>

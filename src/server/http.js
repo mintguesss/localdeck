@@ -105,7 +105,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   hub.on('state', (s) => push('state', s));
   hub.on('projects', (p) => push('projects', p));
   let aiSoon = null; hub.on('ai', () => { aiSoon ||= setTimeout(() => { aiSoon = null; push('ai', hub.aiBrief()); }, 250); }); // many small steps, one message
-  hub.on('share', (x) => push('share', x));
+  hub.on('share', (x) => push('share', x)); hub.on('starting', (x) => push('starting', x));
   setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000).unref();
   setInterval(() => { if (clients.size && hub.pulse) push('pulse', hub.pulse()); }, 1500).unref();
 

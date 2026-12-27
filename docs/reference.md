@@ -85,7 +85,7 @@
 - **Projects you can work from.** A to-do list per project, its latest commits, unfinished files and GitHub checks, with buttons to push, update, or open the folder, a terminal or VS Code. The first page collects every open to-do and everything that needs a hand. Pushing shows the commits first; updating only fast-forwards; nothing is ever committed, merged or reset for you.
 - **See a project before it is deployed.** "Open it here" finds how a project runs (npm scripts, FastAPI, Flask, Streamlit, Django, or plain pages), starts it on this computer and opens localhost. Other devices on your tailnet get their own address, which works only with the key in the link and closes with the preview. It stops by itself after 4 hours. Keys typed into LocalDeck are not passed on.
 - **Projects on disk.** Size by category (venv, node_modules, models, data, .git), git state, and stale caches you can delete.
-- **[repofolio](https://github.com/mintguesss/repofolio).** Give it the address of your portfolio (`"repofolio": { "site": "https://you.github.io/hub/" }`) and the projects page shows which projects are on it, what visitors read there and whether each website answers. It also reads repofolio's `inventory.json` and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
+- **[repofolio](https://github.com/mintguesss/repofolio).** Give it the address of your portfolio in the settings and it gets a page of its own next to your projects: one work at a time with a large picture, all of them below, by kind, with a website, on this computer, or with a website that does not answer. The projects page shows the four that changed last. Linked computers share the address, so you give it once. It also reads repofolio's `inventory.json` and publishes `localdeck.json` (what runs here, uptime, AI used) for repofolio to show back.
 
 ### AI
 
@@ -105,7 +105,7 @@
 
 ### The page itself
 
-- **A guide inside.** Twelve short films, and a tour on the real screen: the page goes dark, one thing lights up, a card says what it is for. It turns the pages by itself and never presses a button. At the top of the settings, next to the things it explains, or press Ctrl+K.
+- **A guide inside.** Nineteen short films, one for every page and one for every feature that spans several, and a tour on the real screen: the page goes dark, one thing lights up, a card says what it is for. It turns the pages by itself and never presses a button. The small **?** beside the name of the open page shows you around that page. Everything is at the top of the settings, next to the things it explains, or under Ctrl+K.
 - **A gaming rig, out of the box.** Your computers stand on a black stage as 3D models, taken apart, and their lights are the numbers: memory sticks and drives light up as far as they are full, the chips on the graphics card glow in the colour of whoever uses them, a service that stopped is pulled out of its cabinet, and all lights turn amber when something needs a look. Click a part and the camera goes up to it, with who uses it, how it went and what you can do about it beside it. Turn them, put them together, or look at the mesh. Five colour sets, a white one included. All words stay ordinary text beside the picture. Prefer something quieter? Switch to the pale lavender glass style.
 - **Make it yours.** Colours, light or dark, five backgrounds or your own picture, glass, corners and typeface, with eight ready-made looks. Text stays readable for any colour you pick. A look can be copied as a short code.
 - **Phone-friendly.** English and 繁體中文, a bottom nav on mobile, installable as an app. Reach it over your tailnet; it is never public.
@@ -393,8 +393,9 @@ Failed sign-ins are listed on the first tab of **Computer**, under *What happene
 ## repofolio
 
 LocalDeck looks for a project that has `repofolio.config.yml` and reads its `out/inventory.json`. To point at one directly, set `"repofolio": { "inventory": "/path/to/inventory.json" }`.
-If repofolio publishes your site, add its address as `"site": "https://you.github.io/hub/"`: LocalDeck then takes the status and stars of public repos from its `projects.json` whenever that is newer than the scan. Findings from a scan older than a week are hidden.
+If repofolio publishes your site, give its address under **Settings → repofolio** (`"site": "https://you.github.io/hub/"` in the file): LocalDeck then takes the status and stars of public repos from its `projects.json` whenever that is newer than the scan. Findings from a scan older than a week are hidden.
 The Projects page then shows each repo's stars, latest release, deployments and health issues.
+A computer without an address takes it from a linked one that has it; `"site": false` turns that off. The pictures of your works are fetched by LocalDeck itself, kept for a week in `.state/pictures`, and only from public https addresses or your own site, so the page never contacts another website.
 The other way, `GET /api/export/localdeck.json` (or `localdeck export`) lists which repos run here, their uptime and the AI they use.
 It contains no paths, ports or hostnames, so [repofolio](https://github.com/mintguesss/repofolio) can show it on its private admin page.
 

@@ -63,15 +63,18 @@ let turn = 0;
 export async function applyLook(look, root = document.documentElement) {
   const mine = ++turn; const o = { ...LOOK, ...(look || {}) }; const s = root.style; const same = Object.keys(LOOK).every((k) => o[k] === LOOK[k]);
   root.dataset.style = o.style === 'rig' ? 'rig' : 'glass'; const told = () => root.dispatchEvent(new CustomEvent('ld-look'));
-  if (same) { for (const v of VARS) s.removeProperty(v); root.dataset.mode = 'dark'; root.dataset.motion = 'on'; meta('#241f3a'); return told(); }
+  if (same) { for (const v of VARS) s.removeProperty(v); root.dataset.mode = 'dark'; root.dataset.motion = 'on'; meta('#241f3a'); if (root === document.documentElement) keepVars(root); return told(); }
   const p = palette(o); const n = (c) => rgb(c).join(','); const set = (k, v) => s.setProperty(k, v); const g = o.glass / 100;
   root.dataset.mode = o.mode; root.dataset.motion = o.motion ? 'on' : 'off'; meta(p.page);
   set('--bg', p.bg); set('--surface', p.surface); set('--page', p.page); set('--ink', n(p.ink)); set('--shade', p.light ? n(hex(0.5, 0.06 * p.k, p.hue)) : '0,0,0'); set('--glass-tint', `rgba(${n(p.light ? '#ffffff' : hex(0.3, 0.062 * p.k, p.hue))},${g})`); set('--tint-rgb', n(p.tint));
   set('--text', p.text); set('--text-2', p.text2); set('--text-3', p.text3); set('--heading', p.text); set('--accent', p.accent); set('--accent-strong', p.strong); set('--accent-grad', `linear-gradient(135deg, ${p.strong}, ${p.strong2})`); set('--accent-edge', `rgba(${n(p.accent)},.45)`); set('--accent-soft', `rgba(${n(p.accent)},.1)`); set('--s7', p.series); set('--pop', p.pop); set('--s-other', p.light ? hex(0.66, 0.02 * p.k, p.hue) : hex(0.62, 0.035 * p.k, p.hue)); set('--note', p.light ? '#8a5a00' : '#fde68a');
   set('--edge', `rgba(${n(p.ink)},${p.light ? 0.12 : 0.1})`); set('--edge-hi', `rgba(${n(p.ink)},.24)`); set('--hair', `rgba(${n(p.ink)},${p.light ? 0.1 : 0.07})`);
   set('--blur', o.frost ? `blur(${o.frost}px) saturate(125%) brightness(${p.light ? 1.04 : 0.88})` : 'none'); set('--r', `${o.corners}px`); set('--k-r', String(o.corners / 20)); set('--veil', n(p.page)); set('--dim', String(o.dim / 100)); set('--bg-blur', `${o.blur}px`); set('--font', FONT[o.font] || FONT.system); set('--cl-fill', p.light ? p.strong : p.series); p.rgb.forEach((c, i) => set(`--rgb${i + 1}`, c)); told();
-  const w = await wallpaper(o, p); if (mine === turn) set('--wallpaper', w);
+  const w = await wallpaper(o, p); if (mine !== turn) return; set('--wallpaper', w); if (root === document.documentElement) keepVars(root);
 }
+// what early.js puts on before anything is drawn the next time
+function keepVars(root) { try { const v = {}; for (const k of VARS) { const x = root.style.getPropertyValue(k); if (x && x.length < 4000) v[k] = x; } localStorage.setItem('ld-vars', JSON.stringify({ style: root.dataset.style, mode: root.dataset.mode, motion: root.dataset.motion, meta: document.querySelector('meta[name="theme-color"]')?.content, v })); } catch { /* private window */ } }
+export const kept = () => { try { return Boolean(localStorage.getItem('ld-vars')); } catch { return false; } };
 function meta(c) { document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c); }
 // a small picture of a look, for the preset buttons
 export function swatch(look) { const o = { ...LOOK, ...look }; const p = palette(o); return `background:radial-gradient(80% 90% at 85% 0%, ${p.series}, transparent 70%), radial-gradient(80% 90% at 0% 100%, ${p.strong}, transparent 70%), ${p.page};--c:${p.light ? 'rgba(255,255,255,.72)' : 'rgba(255,255,255,.16)'};--d:${p.series};--t:${p.text}`; }

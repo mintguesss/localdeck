@@ -61,11 +61,18 @@ npx github:mintguesss/localdeck demo
 
 接下來要做什麼、還有什麼沒推上去、網站正不正常，都寫在一頁。可以直接推送、更新、用編輯器打開，或在這台電腦跑起來看看。
 
-![專案：待辦、commit 與同步狀態](docs/screenshots/projects.zh-TW.jpg)
+[repofolio](https://github.com/mintguesss/repofolio) 作品集自己有一頁：每件作品一張大圖，看得到網站通不通，也能直接回到這台電腦上的那個資料夾。
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/projects.zh-TW.jpg" alt="專案：待辦、commit 與同步狀態"></td>
+    <td width="50%"><img src="docs/screenshots/folio.zh-TW.jpg" alt="作品集：一件放大，其他排在下面"></td>
+  </tr>
+</table>
 
 ### 教學直接帶著你做
 
-十二支小影片，也能在真的畫面上帶路：只有一個地方亮著，旁邊說明它是做什麼的。每個功能旁邊都有「怎麼用？」。
+十九支小影片，也能在真的畫面上帶路：只有一個地方亮著，旁邊說明它是做什麼的。每個功能旁邊都有「怎麼用？」。
 
 <table>
   <tr>

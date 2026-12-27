@@ -58,7 +58,8 @@ import { Share } from './share.js';
 import { Carried } from './carry.js';
 import { AiSetup } from './ai/setup.js';
 import { Handoffs } from './agents/handoff.js';
-import { findInventory, loadInventory, loadSite, mergeSite, joinProjects } from './repofolio.js';
+import { findInventory, loadInventory, loadSite, mergeSite, joinProjects, lentSite, worksOf } from './repofolio.js';
+import { Pictures } from './pictures.js';
 
 // Older versions took one failed reading for a crash of everything at once.
 export function dropMisreads(crashes) {
@@ -121,7 +122,7 @@ export class Hub extends EventEmitter {
     this.share = new Share({ config, stateDir: config.stateDir, load: () => this.loadJson('share.json', null), save: (d) => this.saveJson('share.json', d), onCome: (f) => { this.audit({ actor: f.from || 'ui', action: 'share-got', what: f.name, ok: true }); this.emit('share', { got: f }); }, logger: this.logger });
     const mine = ownJobs(this); const far = async (c, p, o) => { const to = this.crew.peer(c); return to ? this.via.call(to, p, o) : { status: 404, code: 'gone', error: `${c} is not linked` }; };
     this.batches = new Batches({ rows: () => this.fleet.all(), call: (c, p, o) => (c === this.links.name() ? mine(p, o) : far(c, p, o)), load: () => this.loadJson('batches.json', []), save: (l) => this.saveJson('batches.json', l), parallel: () => limitsOf(this.config.agents).parallel, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: () => this.emit('ai', null), tell: (x) => this.tellBatch(x) });
-    this.peers = {}; this.repofolio = null; this.repofolioByProject = {};
+    this.peers = {}; this.repofolio = null; this.repofolioByProject = {}; this.siteFrom = ''; this.pictures = new Pictures({ dir: path.join(config.stateDir || '.', 'pictures'), logger: this.logger });
     this.digest = this.loadJson('digest.json', null);
     this.models = this.loadJson('models.json', null);
     this.computer = new Computer(this); this.engines = new EngineShare();
@@ -233,7 +234,7 @@ export class Hub extends EventEmitter {
   }
 
   async tick() {
-    const n = ++this.state.tick;
+    const n = ++this.state.tick; const say = (step) => { if (n === 1) { this.state.starting = step; this.emit('starting', step); } }; say(1); // how far the first round is, for a page that waits for it
     const taskNames = this.services.filter((s) => s.startup?.type === 'scheduled-task').map((s) => s.startup.task);
     const units = this.services.filter((s) => s.startup?.type === 'systemd-user').map((s) => s.startup.unit);
     const labels = this.services.filter((s) => s.startup?.type === 'launchd').map((s) => s.startup.label);
@@ -261,13 +262,13 @@ export class Hub extends EventEmitter {
     else this.snap = { ...this.snap, listen: ports };
     if (!isWindows && gpu.apps?.length) this.snap.gpuProcesses = gpu.apps;
     else if (gpu.gpus?.length) this.snap.gpuProcesses = assignDevices(this.snap.gpuProcesses || [], gpu.gpus, gpu.apps);
-    const tsEvery = refreshOf(this.config).tailscaleSec * 1000;
+    const tsEvery = refreshOf(this.config).tailscaleSec * 1000; say(2);
     if (n === 1 || Date.now() - (this.lastServeAt || 0) >= tsEvery) {
       this.serve = await readServe(this.tsExe);
       if (!this.tsSelf || Date.now() - (this.lastSelfAt || 0) >= tsEvery * 8) { this.tsSelf = await readSelf(this.tsExe); this.lastSelfAt = Date.now(); }
       this.lastServeAt = Date.now();
     }
-    const probes = {};
+    const probes = {}; say(3);
     await Promise.all(this.services.filter((s) => s.health).map(async (s) => { probes[s.id] = await probe(s.health, { timeoutMs: 2500 }); }));
     const ollamaSvc = this.services.find((s) => s.gpu?.preempt === 'ollama-unload');
     const ollamaModels = ollamaSvc ? await ollama.loaded(ollamaSvc.ollamaUrl || this.config.ai.ollama.baseUrl) : null;
@@ -296,7 +297,7 @@ export class Hub extends EventEmitter {
     this.trackUptime(resolved.services, now);
     this.watchdog(resolved.services, now);
     this.state = {
-      ...this.state, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
+      ...this.state, starting: undefined, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
       gpu: gpuInfo, gpus: gpu.gpus || [], cpuPct: this.cpuPct(), mem, disks: this.snap.disks, ...this.computer.brief(),
       statuses: resolved.services, otherGpuProcesses: resolved.otherGpuProcesses, unclaimedVramMB: resolved.unclaimedVramMB, unclaimedByGpu: resolved.unclaimedByGpu,
       mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length,
@@ -731,13 +732,17 @@ export class Hub extends EventEmitter {
 
   async refreshRepofolio() {
     const src = findInventory(this.config, this.projects);
-    const url = this.config.repofolio?.site;
-    if (!src && !url) { this.repofolio = null; this.repofolioByProject = {}; return; }
+    const own = this.config.repofolio?.site; const lent = own || own === false || !this.fleet ? null : await lentSite({ linked: this.fleet.linked, call: (p, q) => this.via.call(p, q, { ms: 5000 }), load: () => this.loadJson('portfolio.json', null), save: (x) => this.saveJson('portfolio.json', x) });
+    const url = own || lent?.url; this.siteFrom = lent?.from || '';
+    if (!src && !url) { this.repofolio = null; this.repoSite = null; this.repofolioByProject = {}; return; }
     // one failed look must not make every project seem to be gone from the portfolio
     const site = await loadSite(url).catch((e) => { this.logger.warn(`repofolio site: ${e.message}`); return this.repoSite?.from === url ? this.repoSite.site : null; });
     this.repoSite = site ? { from: url, site } : null; this.repofolio = mergeSite(src ? await loadInventory(src) : null, site);
     this.repofolioByProject = joinProjects(this.projects, this.repofolio);
   }
+  // what the portfolio page shows, and one of its pictures
+  works() { return worksOf(this.repoSite?.site, this.projects); }
+  async workPicture(id) { const r = this.repoSite?.site?.repos.find((x) => x.id === id); return r?.image ? this.pictures.get(r.image, this.repoSite.site.url) : null; }
 
   async pollPeers() {
     const list = this.config.peers || [];

@@ -3,22 +3,24 @@ import { loadReport, reportView, loadOom, oomView, loadModes, modeCard, modeBar,
 import { loginForm, pairFromLink, pairCard } from './signin.js';
 import { aboutSvc, leadBox, linesAhead, nowBox, pulse, svcTiles, svcCards, svcLine, fold } from './pages.js';
 import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from './projects.js';
+import { folio, folioBind, folioPick, folioSkeleton, works } from './folio.js';
 import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton, toolsBind, toolsSkeleton } from './agents.js';
 import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint } from './library.js';
 import { icon } from './icons.js';
 import { AT, ROOT, partAt } from './base.js';
-import { LOOK, PRESETS, START, applyLook, store, stored } from './look.js';
+import { LOOK, PRESETS, START, applyLook, kept, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook, styleRow } from './look-panel.js';
 import { copy } from './agent-tools.js';
 import { askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
-import { rig, sceneLook, scenePlace, sceneUpdate } from './scene.js';
+import { rig, sceneDrawn, sceneLook, scenePlace, sceneUpdate } from './scene.js';
 import { board } from './pictures.js';
 import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
 import { allAhead, allBind, allPick, allSkeleton, allStay, allView } from './all.js';
 import { openFind } from './find.js';
 import { dropBind, sharePush } from './share.js';
 import { batchPush } from './batch.js';
-import { guideHi } from './guide.js';
+import { guideHi, howRow, howTab } from './guide.js';
+import { openCold, openData, openLeave, openLost, openStep, opening } from './opening.js';
 import { computerAhead, computerSkeleton, computerBind, computerUpdate } from './computer.js';
 import { ahead } from './ahead.js';
 // features.js imports these back; both sides only use them once everything is loaded.
@@ -80,7 +82,7 @@ async function api(path, { method = 'GET', body } = {}) {
 // every size in the stylesheet is relative to this one
 // a theme picked before looks existed
 if (localStorage.getItem('ld-theme') === 'graphite' && !stored()) store({ ...LOOK, ...PRESETS.graphite }); localStorage.removeItem('ld-theme');
-applyLook(stored() || START); // before the first paint, the sign-in page included
+if (stored() || !kept()) applyLook(stored() || START); // before the first paint, the sign-in page included; early.js has put on what was kept from last time
 const SIZES = { normal: 14.5, large: 16, larger: 18 };
 const textSize = () => (SIZES[localStorage.getItem('ld-size')] ? localStorage.getItem('ld-size') : 'normal');
 function applySize() { document.documentElement.style.fontSize = `${SIZES[textSize()]}px`; }
@@ -88,12 +90,14 @@ applySize(); document.documentElement.addEventListener('ld-look', () => sceneLoo
 
 // ---------- app state ----------
 const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, calls: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
-const VIEWS = ['all', 'overview', 'computer', 'services', 'gpu', 'ai', 'projects', 'models', 'settings', 'setup'];
+const VIEWS = ['all', 'overview', 'computer', 'services', 'gpu', 'ai', 'projects', 'folio', 'models', 'settings', 'setup'];
 // The menu: six places, and a seventh once computers are linked. Pages that belong together share one, with tabs of their own.
-const NAV = [['home', 'home'], ['computer', 'screen'], ['services', 'server'], ['gpu', 'chip'], ['ai', 'chat'], ['projects', 'folder'], ['all', 'link']]; const PLACE = { overview: 'home', models: 'projects' }; const placeOf = (v) => PLACE[v] || v;
+const NAV = [['home', 'home'], ['computer', 'screen'], ['services', 'server'], ['gpu', 'chip'], ['ai', 'chat'], ['projects', 'folder'], ['all', 'link']]; const PLACE = { overview: 'home', models: 'projects', folio: 'projects' }; const placeOf = (v) => PLACE[v] || v;
 const navName = (k) => t({ home: 'nav_home', gpu: 'nav_gpu', all: 'nav_all' }[k] || k); const together = () => Boolean(S.cfg.linked || AT);
 const tabsOf = (label, list) => html`<nav class="subtabs glass" aria-label="${label}">${list.map(([href, text, on]) => html`<a href="${href}" class="${on ? 'on' : ''}" ${on ? raw('aria-current="page"') : ''}>${text}</a>`)}</nav>`;
-const projectTabs = (cur) => tabsOf(t('projects'), [['#projects', t('projects'), cur === 'projects'], ['#models', t('models'), cur === 'models']]);
+const projectTabs = (cur) => tabsOf(t('projects'), [['#projects', t('projects'), cur === 'projects'], ...(S.repo?.site || cur === 'folio' ? [['#folio', html`${t('pf_t')}${works().length ? html` <span class="n">${works().length}</span>` : ''}`, cur === 'folio']] : []), ['#models', t('models'), cur === 'models']]);
+// whether there is a portfolio is known a moment after the page: its tab is put in without drawing the page again
+let tabsAs = ''; function tabsLate() { const el = S.view === 'projects' || PLACE[S.view] === 'projects' ? $('#view > .subtabs') : null; if (!el) return; const now = projectTabs(S.view).s; const has = Boolean(el.querySelector('[href="#folio"] .n')) || !works().length; if (has && Boolean(el.querySelector('[href="#folio"]')) === now.includes('#folio')) return; tabsAs = document.createElement('div'); tabsAs.innerHTML = now; el.replaceWith(tabsAs.firstElementChild); }
 
 function seriesColor(id) {
   const gpuIds = (S.cfg?.services || []).filter((s) => s.gpu).map((s) => s.id);
@@ -104,20 +108,20 @@ const svcName = (id) => (id === '_other' ? t('other') : S.cfg?.services.find((s)
 
 // ---------- boot ----------
 async function boot() {
-  setLang('auto');
+  setLang('auto'); openStep(0, t('op_0'));
   const link = pairFromLink();
-  const cfg = () => fetch(`${ROOT}/api/config`, { credentials: 'same-origin' }); let r = await cfg(); if (AT && r.status >= 500) { location.href = '/'; return; }
+  // no answer at all: it may be starting again, so ask until there is one
+  const cfg = async () => { for (;;) { try { return await fetch(`${ROOT}/api/config`, { credentials: 'same-origin' }); } catch { openLost(); await new Promise((r) => setTimeout(r, 2000)); } } }; let r = await cfg(); if (AT && r.status >= 500) { location.href = '/'; return; }
   if (r.status === 401 && link) { const p = await api('/api/pair/claim', { method: 'POST', body: { key: link } }); if (!p.ok) return showLogin(p.data.code); r = await cfg(); }
   if (r.status === 401) return showLogin();
   S.cfg = await r.json();
   S.demo = Boolean(S.cfg.demo);
-  setLang(S.cfg.ui?.lang || 'auto');
+  setLang(S.cfg.ui?.lang || 'auto'); openStep(1, t('op_1'));
   startLook(S.cfg.ui?.look || (S.cfg.ui?.theme === 'graphite' ? PRESETS.graphite : null));
   document.title = AT ? `LocalDeck · ${AT}` : S.cfg.ui?.title || 'LocalDeck';
   shell(); cameBack(); dropBind();
   if (S.demo) loadAgents(); // the made-up jobs come in the language of the page
-  connect(); setTimeout(ready, 6000);
-  loadSide();
+  connect();
   setInterval(loadSide, 15000);
   window.addEventListener('hashchange', route);
   if (!S.demo && !S.cfg.setupDone && !S.cfg.services.length && !location.hash) location.hash = '#setup';
@@ -126,17 +130,17 @@ async function boot() {
 // what the other pages will ask for, while nobody waits for it
 function soon() {
   const keep = (k, q) => async () => { if (S[k]) return; const r = await api(q); if (r.ok) S[k] ||= r.data; };
-  return ahead([linesAhead, keep('models', '/api/models'), () => S.ag || loadAgents(), ...(S.cfg.linked && !AT ? [allAhead] : []), ...computerAhead().slice(0, -2), keep('keys', '/api/ai/keys'), keep('calls', '/api/ai/calls?days=30'), keep('aiProjects', '/api/ai/projects'), keep('land', '/api/ai/landscape'), ...computerAhead().slice(-2)]);
+  return ahead([linesAhead, keep('models', '/api/models'), keep('repo', '/api/repofolio'), () => S.ag || loadAgents(), ...(S.cfg.linked && !AT ? [allAhead] : []), ...computerAhead().slice(0, -2), keep('keys', '/api/ai/keys'), keep('calls', '/api/ai/calls?days=30'), keep('aiProjects', '/api/ai/projects'), keep('land', '/api/ai/landscape'), ...computerAhead().slice(-2)]);
 }
 
 function showLogin(error) {
   if (AT) { location.href = '/'; return; } // signed out of the computer that shows this one
   if (S.es) { S.es.close(); S.es = null; }
-  ready(); loginForm(error);
+  openLeave(true); loginForm(error);
 }
 
 function shell() {
-  const nav = (cls) => NAV.filter(([k]) => k !== 'all' || together()).map(([k, pic]) => html`<a href="${k === 'home' ? '#overview' : k === 'all' && AT ? '/#all' : `#${k}`}" data-v="${k}" class="${cls}">${cls === 'bn' ? icon(pic) : ''}${navName(k)}</a>`);
+  const nav = (cls) => NAV.filter(([k]) => k !== 'all' || together()).map(([k, pic]) => { const a = html`<a href="${k === 'home' ? '#overview' : k === 'all' && AT ? '/#all' : `#${k}`}" data-v="${k}" class="${cls}">${cls === 'bn' ? icon(pic) : ''}${navName(k)}</a>`; return cls === 'bn' ? a : html`<span class="nv">${a}${howTab(k)}</span>`; });
   set($('#app'), html`<div class="shell">
     <header class="top glass">
       <div class="brand"><img src="icon.svg" alt=""><span class="word">LocalDeck</span><button type="button" class="hostb" id="hostBtn" title="${t('sw_title')}" aria-haspopup="true" aria-expanded="false"><span id="hostName"></span><i aria-hidden="true"></i></button></div>
@@ -150,6 +154,7 @@ function shell() {
     </header>
     <div class="demo-bar glass" id="demoBar" hidden>${t('demo_banner')}</div>
     <main id="view"></main>
+    <footer class="pg-how" id="pgHow" hidden></footer>
     <nav class="bottomnav glass" aria-label="${t('nav_l')}">${nav('bn')}</nav></div>`);
   $('#lookBtn').onclick = openLook; $('#findBtn').onclick = openFind; $('#askBtn').onclick = toggleAsk; hostBind(); hostBox();
   setLive(S.live); // redrawing the shell (language switch) doesn't change the connection
@@ -161,7 +166,9 @@ function connect() {
   if (S.es) S.es.close();
   const es = new EventSource(`${ROOT}/api/events`);
   S.es = es;
-  es.addEventListener('state', (e) => { S.st = JSON.parse(e.data); setLive(true); schedule(); if (S.st.at) ready(); });
+  // just after it was started it knows nothing yet: what is on the page stays, and a page being opened says so
+  es.addEventListener('state', (e) => { const x = JSON.parse(e.data); setLive(true); if (!x.at) { if (!S.st?.at) S.st = x; openCold(x.starting, x.startedAt); return; } S.st = x; openData(); schedule(); if (opening()) ready(); });
+  es.addEventListener('starting', (e) => openCold(JSON.parse(e.data), S.st?.startedAt));
   es.addEventListener('pulse', (e) => { S.pulse = JSON.parse(e.data); pulse(); });
   es.addEventListener('share', (e) => sharePush(JSON.parse(e.data)));
   es.addEventListener('ai', (e) => { agentsPush(JSON.parse(e.data)); batchPush(); });
@@ -184,38 +191,40 @@ async function loadSide() {
   const jobs = [api('/api/gpu').then((r) => { if (r.ok) S.gpu = r.data; })];
   const checks = Boolean($('#upChecks')); if (S.view === 'projects' || checks || !S.projects.length) jobs.push(api('/api/projects').then((r) => { if (r.ok) S.projects = r.data; }));
   if (S.view === 'overview') jobs.push(api('/api/projects/todos').then((r) => { if (r.ok) { S.todos = r.data.todos; S.here = r.data.local; } }));
+  if (['folio', 'models'].includes(S.view)) jobs.push(api('/api/repofolio').then((r) => { if (r.ok) S.repo = r.data; }));
   if (S.view === 'projects' || (S.view === 'overview' && !S.repo)) jobs.push(api('/api/ai/projects').then((r) => { if (r.ok) S.aiProjects = r.data; }), api('/api/repofolio').then((r) => { if (r.ok) S.repo = r.data; }), api('/api/projects/groups').then((r) => { if (r.ok) S.groups = r.data; }));
   if (checks) jobs.push(api('/api/maintenance').then((r) => { if (r.ok) S.maint = r.data; }), api('/api/audit').then((r) => { if (r.ok) S.audit = r.data; }));
-  await Promise.allSettled(jobs);
+  await Promise.allSettled(jobs); S.sided = true; tabsLate();
   schedule();
 }
 
-// The opening animation stays until there is something to show, but never blocks for long.
-function ready() { const el = $('#splash'); if (!el || el.classList.contains('bye')) return; const wait = Math.max(0, 700 - performance.now()); setTimeout(() => { el.classList.add('bye'); setTimeout(() => el.remove(), 600); }, wait); }
+// The opening leaves once the page behind it is drawn, and with the numbers there it never waits long for that.
+let seen = 0; function ready() { if (seen) return; seen = performance.now(); const look = () => { if (!opening()) return; if ((S.sided && sceneDrawn()) || performance.now() - seen > 4000) return openLeave(); setTimeout(look, 60); }; look(); }
 
 S.redraw = () => { if ($('#view')) route(true); };
 let raf = 0;
 function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; update(); }); }
 
-const PICK = { projects: () => projectsPick(), models: () => modelsPick(), all: () => allPick() }; // pages where the address also says which item is open
+const PICK = { projects: () => projectsPick(), folio: () => folioPick(), models: () => modelsPick(), all: () => allPick() }; // pages where the address also says which item is open
 function route(anew = false) {
   const before = S.view; let v = (location.hash || '#overview').slice(1).split('/')[0]; if (v === 'all' && AT) { window.history.replaceState(null, '', '#overview'); v = 'overview'; } // working together is shown at the address itself, never through another computer
   // addresses from before these moved: upkeep is on the computer's first tab, the assistant opens over any page
   if (v === 'maint') { window.history.replaceState(null, '', '#computer'); v = 'computer'; } if (v === 'assistant') { const back = $('#view')?.childElementCount && before ? before : 'overview'; window.history.replaceState(null, '', `#${back}`); openAsk(); if ($('#view')?.childElementCount) return; v = back; }
   S.view = VIEWS.includes(v) ? v : 'overview';
   document.querySelectorAll('.shell a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === placeOf(S.view)));
-  if (anew !== true && S.view === before && ((PICK[S.view] && ($('#view .split') || (S.view === 'all' && allStay()))) || (rig() && partAt().page === S.page && $('#view').childElementCount))) { PICK[S.view]?.(); askTick(); return sceneUpdate(); }
+  if (anew !== true && S.view === before && ((PICK[S.view] && ($('#view .split, #foPage') || (S.view === 'all' && allStay()))) || (rig() && partAt().page === S.page && $('#view').childElementCount))) { PICK[S.view]?.(); askTick(); return sceneUpdate(); }
   const view = $('#view'); view.onclick = null; S.page = partAt().page;
   set(view, SKELETON[S.view]()); view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
   BIND[S.view]?.();
   loadSide();
-  update(); scenePlace(); askTick();
+  update(); scenePlace(); askTick(); howRow();
 }
 
 function update() {
   if (!S.st || !$('#view')) return;
   hostBox();
   const demo = $('#demoBar'); if (demo) demo.hidden = !S.demo;
+  if (!S.st.at) return; // nothing is known yet, so nothing is said: empty boxes shimmer
   UPDATE[S.view]?.(); sceneUpdate();
 }
 
@@ -249,6 +258,7 @@ const SKELETON = {
     <section class="glass card">${fold('g-wl', t('workloads'), html`<div class="scroll-x" id="wlBox"></div>`)}${fold('g-proc', t('per_process'), html`<div class="scroll-x" id="procBox"></div>`)}${fold('g-lease', t('leases'), html`<div id="leaseBox"></div>`)}${fold('g-log', t('sched_log'), html`<div class="list" id="logBox"></div>`)}</section></div>`,
   projects: () => html`${projectTabs('projects')}${projectsSkeleton()}`,
   ai: () => { const [, a, b] = location.hash.split('/'); if (a === 'job' && b) return html`${aiTabs('jobs')}<div class="stack aip">${jobSkeleton()}</div>`; const tab = ['jobs', 'use', 'keys'].includes(a) ? a : 'talk'; return html`${aiTabs(tab)}<div class="stack aip">${tab === 'use' ? aiSkeleton() : tab === 'keys' ? html`${toolsSkeleton()}${aiKeysSkeleton()}` : agentsSkeleton(tab)}</div>`; },
+  folio: () => html`${projectTabs('folio')}${folioSkeleton()}`,
   models: () => html`${projectTabs('models')}${modelsSkeleton()}`,
   settings: () => {
     const f = (id, title, box, extra = '') => fold(`set-${id}`, title, html`<div id="${box}"></div>`, { note: extra });
@@ -271,6 +281,7 @@ const UPDATE = {
   computer() { computerUpdate(); maint(); },
   gpu() { vramHero(); schedBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
   projects() { projects(); },
+  folio() { folio(); },
   ai() {},
   models() { modelsView(); },
   settings() {},
@@ -286,6 +297,7 @@ const BIND = {
   settings() { loadSettings(); },
   models() { modelsBind(); loadModels(); },
   projects() { projectsBind(); },
+  folio() { folioBind(); },
   gpu() {
     bindTableToggle(); loadReport(); loadOom();
     $('#enforceSw').onchange = async (e) => {
@@ -711,10 +723,14 @@ function bindKeys(el) {
 async function loadModels() { const r = await api('/api/models'); if (r.ok) S.models = r.data; modelsView(); }
 
 // ================= settings view =================
+function siteForm() {
+  const f = $('#foSite'); if (!f) return; if (!S.repo) api('/api/repofolio').then((r) => { if (r.ok) { S.repo = r.data; const i = $('#foAddr'); if (i && !i.value) { i.value = S.repo.own || ''; if (S.repo.from) i.placeholder = t('fo_from', { x: S.repo.from }); } } });
+  f.onsubmit = async (e) => { e.preventDefault(); const b = f.querySelector('button'); b.disabled = true; const r = await api('/api/settings', { method: 'POST', body: { repofolio: { site: f.site.value } } }); if (r.ok) { const n = await api('/api/repofolio'); if (n.ok) S.repo = n.data; } b.disabled = false; toast(r.ok ? t('saved') : `✕ ${t(r.data.code || 'failed')}`); if (r.ok && works().length) location.hash = '#folio'; };
+}
 async function loadSettings() {
   const [r, src, rf, m] = await Promise.all([api('/api/settings'), api('/api/projects/sources'), api('/api/refresh'), S.models ? null : api('/api/models')]);
   if (r.ok) S.settings = r.data; if (src.ok) S.sources = src.data; if (rf.ok) S.refresh = rf.data; if (m?.ok) S.models = m.data;
-  settingsView(); sourcesView(); refreshView(); modelDirsView(); loadBackups(); loadPlugins();
+  settingsView(); siteForm(); sourcesView(); refreshView(); modelDirsView(); loadBackups(); loadPlugins();
 }
 
 // ---------- settings: project sources ----------
@@ -897,7 +913,7 @@ json query: status   ==   ok</pre></details>
   $('#rtokCopy').onclick = () => copy(key);
   $('#rtokShow').onclick = () => { const i = $('#rtok'); i.type = i.type === 'password' ? 'text' : 'password'; };
 
-  set($('#setExport'), html`<div class="small muted">${t('export_note')}</div><div class="row mt"><a class="btn sm" href="${ROOT}/api/export/localdeck.json" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">localdeck.json ↗</a><code class="small faint">localdeck export --out localdeck.json</code></div>`);
+  set($('#setExport'), html`<form id="foSite"><label for="foAddr"><b>${t('fo_addr')}</b></label><div class="row mt-xs"><input id="foAddr" name="site" type="text" inputmode="url" class="grow" value="${S.repo?.own || ''}" placeholder="${S.repo?.from ? t('fo_from', { x: S.repo.from }) : 'https://you.github.io/hub/'}" autocomplete="off" spellcheck="false"><button class="btn sm primary">${t('save')}</button></div><p class="small muted">${t('fo_addr_s')}</p></form><div class="small muted mt">${t('export_note')}</div><div class="row mt"><a class="btn sm" href="${ROOT}/api/export/localdeck.json" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">localdeck.json ↗</a><code class="small faint">localdeck export --out localdeck.json</code></div>`);
 }
 async function saveSettings(patch) {
   const r = await api('/api/settings', { method: 'POST', body: patch });

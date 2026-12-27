@@ -2,6 +2,7 @@
 // nothing picked, the right side answers "what should I do now": open to-dos
 // across all projects and the things that need a hand, with the button next to them.
 import { t } from './i18n.js';
+import { folioPicture, folioStrip } from './folio.js';
 import { $, S, html, raw, set, ago, pill, toast, api, dialog, svcState, act, showLogExplain, bytes, PROVIDER_LABEL } from './app.js';
 import { handOver } from './agents.js';
 import { icon } from './icons.js';
@@ -71,26 +72,19 @@ function drawList() {
 
 // ---------- right side: all projects ----------
 const range = () => { const l = S.projects.filter((p) => p.weeks?.some(Boolean)).sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt)).slice(0, 8); return l.length > 1 ? html`<section class="d-s"><h3>${t('pi_weeks')}</h3>${hills(l)}</section>` : ''; };
-// the portfolio at a glance: websites first, then what is on it without one
-function portfolioAll() {
-  const l = S.projects.filter(pfOf); if (!S.repo?.site) return ''; const live = l.filter((p) => pfOf(p).deployments?.length).sort((a, b) => Number(Boolean(siteBad(b))) - Number(Boolean(siteBad(a)))); const rest = l.filter((p) => !live.includes(p));
-  return html`<section class="d-s"><h3>${t('pf_t')} <span>${l.length}</span></h3>${live.length ? html`<div class="pf-l">${live.map((p) => { const d = siteBad(p) || pfOf(p).deployments[0]; return html`<div class="svl">${siteDot(d)}<div class="grow"><a class="plainlink" href="#projects/${p.id}"><b>${p.name}</b></a><div class="faint ellipsis">${pfState(d)} · ${out(d.url, hostOf(d.url))}</div></div></div>`; })}</div>` : ''}
-    ${rest.length ? html`<p class="muted">${t(live.length ? 'pf_rest' : 'pf_only')} ${raw(rest.map((p) => html`<a class="plainlink" href="#projects/${p.id}">${p.name}</a>`.s).join(document.documentElement.lang === 'en' ? ', ' : '、'))}</p>` : l.length ? '' : html`<p class="muted">${t('pf_none')}</p>`}<p class="pf-f">${out(S.repo.site, t('pf_open'))} <span class="faint">${t('pf_at', { x: ago(S.repo.siteAt) })}</span></p></section>`;
-}
 function portfolio(p) {
   if (!S.repo?.site) return ''; const r = pfOf(p); const head = html`<h3>${t('pf_t')}</h3>`; if (!r) return html`<section class="d-s">${head}<p class="muted">${t(p.git?.remote ? 'pf_off' : 'pf_no_remote')}</p></section>`;
-  return html`<section class="d-s">${head}${(r.deployments || []).map((d) => html`<div class="svl">${siteDot(d)}<div class="grow"><b class="pf-u">${out(d.url, hostOf(d.url))}</b><div class="faint">${pfState(d)}</div></div></div>`)}
+  return html`<section class="d-s">${head}${folioPicture(p)}${(r.deployments || []).map((d) => html`<div class="svl">${siteDot(d)}<div class="grow"><b class="pf-u">${out(d.url, hostOf(d.url))}</b><div class="faint">${pfState(d)}</div></div></div>`)}
     ${r.about && r.about !== r.summary ? html`<blockquote class="pf-q">${r.about}</blockquote>` : html`<p class="muted">${t('pf_same')}</p>`}<p class="pf-f">${out(r.page, t('pf_page'))} <span class="faint">${t('pf_at', { x: ago(S.repo.siteAt) })}</span></p></section>`;
 }
 function overview() {
   const nd = needs(); const td = S.projects.flatMap((p) => openTodos(p).map((x) => ({ p, x }))).sort((a, b) => ORDER.indexOf(stageOf(a.p)) - ORDER.indexOf(stageOf(b.p)));
   const recent = S.projects.filter((p) => p.git?.lastCommitAt).sort((a, b) => days(a.git.lastCommitAt) - days(b.git.lastCommitAt)).slice(0, 6); const sorted = [...S.projects].sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt));
-  return html`<header class="d-h"><div class="grow"><h1>${t('pj_now')}</h1><p>${t('pj_now_s', { n: S.projects.length, m: S.projects.filter((p) => stageOf(p) === 'active').length })}</p></div><a class="btn sm" href="#settings">${t('manage_sources')}</a></header>${runningNow()}${rig() ? '' : range()}
+  return html`<header class="d-h"><div class="grow"><h1>${t('pj_now')}</h1><p>${t('pj_now_s', { n: S.projects.length, m: S.projects.filter((p) => stageOf(p) === 'active').length })}</p></div><a class="btn sm" href="#settings">${t('manage_sources')}</a></header>${runningNow()}${folioStrip()}${rig() ? '' : range()}
     <section class="d-s"><h3>${t('todos')}${td.length ? html` <span>${td.length}</span>` : ''}</h3>
       ${td.length ? td.slice(0, 12).map(({ p, x }) => todoRow(p, x, true)) : html`<p class="muted">${t('todos_empty')}</p>`}
       <form class="add" data-tadd=""><select name="p" aria-label="${t('project')}">${sorted.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form></section>
     <section class="d-s"><h3>${t('needs_hand')}${nd.length ? html` <span>${nd.length}</span>` : ''}</h3>${nd.length ? html`${nd.slice(0, 8).map((x) => needRow(x))}${nd.length > 8 ? html`<p class="faint">${t('and_more', { n: nd.length - 8 })}</p>` : ''}` : html`<p class="muted">${t('needs_none')}</p>`}</section>
-    ${portfolioAll()}
     <section class="d-s"><h3>${t('pj_recent')}</h3>${recent.map((p) => html`<a class="rec plainlink" href="#projects/${p.id}"><b class="ellipsis">${p.name}</b><span class="ellipsis muted">${p.git.lastCommitSubject}</span>${rig() ? spark(p.weeks) : ''}<span class="faint">${ago(p.git.lastCommitAt)}</span></a>`)}</section>`;
 }
 
