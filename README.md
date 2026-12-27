@@ -1,6 +1,6 @@
 <p align="center"><img src="web/icon.svg" width="88" alt=""></p>
 <h1 align="center">LocalDeck</h1>
-<p align="center"><b>Everything that runs on your own computers, on one page.</b><br>Services, graphics memory, projects, your AI tools, and several computers that feel like one.</p>
+<p align="center"><b>Everything that runs on your own computers, on one page.</b><br>Services, graphics memory, projects, your AI tools, and your other computers.</p>
 <p align="center">
   <a href="https://github.com/mintguesss/localdeck/actions/workflows/test.yml"><img src="https://github.com/mintguesss/localdeck/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
   <img src="https://img.shields.io/github/package-json/v/mintguesss/localdeck?label=version&color=8b6fd6" alt="Release">
@@ -24,7 +24,7 @@ Opens the whole dashboard with made-up data on http://127.0.0.1:8899. It does no
 
 ### See what is going on
 
-The parts are lit as far as they are used. Click one and the camera goes up to it: who uses it, how the last hour went, and what you can do about it. When the computer is slow, one button finds out why.
+Processor, graphics card, memory and drives: how much is used, and by whom, is written next to the part, with the temperature of the processor and the graphics card. (Windows tells no program the processor's; with the free [LibreHardwareMonitor](docs/reference.md#computer) running it shows up too.) Click one and the camera goes up to it, with the last hour and what you can do about it. When the computer is slow, one button finds out why. When a drive is nearly full, it lists what can be cleaned, shows how far it is, and can be stopped halfway.
 
 ![The camera has gone up to the graphics card; beside it who uses the memory, the last hour, and buttons](docs/screenshots/rig-part.jpg)
 
@@ -32,7 +32,7 @@ The parts are lit as far as they are used. Click one and the camera goes up to i
 
 Two local models that load at the same time knock each other out. LocalDeck gives every service a priority and makes room before the important one starts: it unloads the models of the others, without closing the programs, waits for a render to finish, and puts everything back afterwards. It works with ComfyUI, Stable Diffusion WebUI, Ollama, vLLM, LM Studio, llama-swap and text-generation-webui, and with your own programs through a [small API](docs/reference.md#leases-from-any-language).
 
-### Several computers, used like one
+### Several computers, side by side
 
 ![Three linked computers side by side, each showing its own state](docs/screenshots/rig-all.jpg)
 
@@ -57,6 +57,16 @@ It uses the AI tools you are already signed in to (Claude Code, Codex, Grok, Ant
 
 ![How much of the limit is left, the open conversations, and what waits to be sent](docs/screenshots/talk.jpg)
 
+### An assistant that can also change files
+
+`Ctrl+J` opens it on any page, and it knows what you are looking at. Ask why something is slow, or say what should change in a project.
+
+- **Show me first:** an AI tool makes the change in a copy, and every changed line is listed next to the conversation. You put it in, or not.
+- **Put it straight in:** the same, without waiting for you. It still stops and asks when a file would be deleted.
+- Either way, one press takes the change out again.
+
+![The assistant beside a project: two files changed, the lines shown, and the buttons to put them in or not](docs/screenshots/assistant.jpg)
+
 ### Projects you can pick up again
 
 What is next, what is not pushed yet, whether the website works. Push, update, open it in your editor, or run it on this computer to have a look.
@@ -74,7 +84,7 @@ This computer, GitHub and the portfolio are three tabs. Private repos are listed
 
 ### It shows you how
 
-Nineteen short films, and a tour on the real screen: one thing lights up, a card says what it is for. Every page has a *How does this work?*
+Nineteen short films, and a tour on the real screen: one thing lights up, a card says what it is for. Every page has a *How does this work?* that explains the tab you are on, and every step can end the tour.
 
 <table>
   <tr>
@@ -103,7 +113,6 @@ A gaming rig drawn in plain WebGL2, or quiet glass without any 3D. Colours, back
   <tr><td nowrap><b>Services</b></td><td>Start, stop, logs, uptime, start with the computer, dependencies, restart after a crash, one-click deploy. Task Scheduler, pm2, Docker, systemd, launchd or a plain command</td></tr>
   <tr><td nowrap><b>Computer</b></td><td>What takes up the disk, what is safe to clean, startup programs, updates, open ports, backups, simple "when this, do that" rules</td></tr>
   <tr><td nowrap><b>Models</b></td><td>Every model on disk, which project uses it, whether it fits right now</td></tr>
-  <tr><td nowrap><b>Assistant</b></td><td>Ask in plain words on any page. It can suggest an action; you press the button</td></tr>
   <tr><td nowrap><b>Connections</b></td><td>MCP server, Prometheus, Homepage, Homarr, Uptime Kuma, a Windows tray icon, plugins, and <a href="https://github.com/mintguesss/repofolio">repofolio</a> for your portfolio</td></tr>
 </table>
 

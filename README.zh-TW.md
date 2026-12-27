@@ -1,6 +1,6 @@
 <p align="center"><img src="web/icon.svg" width="88" alt=""></p>
 <h1 align="center">LocalDeck</h1>
-<p align="center"><b>你電腦上跑的所有東西，一頁看完。</b><br>服務、顯存、專案、你在用的 AI，還有好幾台用起來像同一台的電腦。</p>
+<p align="center"><b>你電腦上跑的所有東西，一頁看完。</b><br>服務、顯存、專案、你在用的 AI，還有其他幾台電腦。</p>
 <p align="center">
   <a href="https://github.com/mintguesss/localdeck/actions/workflows/test.yml"><img src="https://github.com/mintguesss/localdeck/actions/workflows/test.yml/badge.svg" alt="測試"></a>
   <img src="https://img.shields.io/github/package-json/v/mintguesss/localdeck?label=version&color=8b6fd6" alt="版本">
@@ -24,7 +24,7 @@ npx github:mintguesss/localdeck demo
 
 ### 一眼看懂電腦現在怎樣
 
-零件用了多少就亮多少。點一個，鏡頭會靠過去，旁邊列出誰在用、最近一小時的變化、可以怎麼處理。覺得電腦變慢，按一個按鈕就會找出原因。
+處理器、顯示卡、記憶體、硬碟各用了多少、是誰在用，都標在零件旁邊，處理器和顯示卡還有溫度。（Windows 不提供處理器溫度，另外開著免費的 [LibreHardwareMonitor](docs/reference.zh-TW.md) 就會出現。）點一個，鏡頭會靠過去，列出最近一小時的變化和可以怎麼處理。電腦變慢時，按一個按鈕就會找出原因。硬碟快滿時，會列出可以清掉的檔案；清理看得到進度，中途也能停。
 
 ![鏡頭靠近顯示卡，旁邊是誰在用顯存、最近一小時和可以按的按鈕](docs/screenshots/rig-part.zh-TW.jpg)
 
@@ -32,7 +32,7 @@ npx github:mintguesss/localdeck demo
 
 兩個本機模型同時載入，就會互相擠爆。LocalDeck 讓每個服務有優先順序，重要的要跑之前先騰出空間：把其他服務的模型退出顯存，程式不用關；正在算的圖會等它算完；用完再放回去。支援 ComfyUI、Stable Diffusion WebUI、Ollama、vLLM、LM Studio、llama-swap、text-generation-webui，自己寫的程式也能透過[簡單的 API](docs/reference.md#leases-from-any-language) 先要空間。
 
-### 好幾台電腦，用起來像同一台
+### 好幾台電腦一起管
 
 ![三台連在一起的電腦並排，各自顯示自己的狀態](docs/screenshots/rig-all.zh-TW.jpg)
 
@@ -57,6 +57,16 @@ npx github:mintguesss/localdeck demo
 
 ![額度還剩多少、開著的對話、排好要送的話](docs/screenshots/talk.zh-TW.jpg)
 
+### 助理會回答，也能改檔案
+
+在任何一頁按 `Ctrl+J` 就會打開，它知道你正在看哪裡。可以問哪個程式占最多，也可以直接說專案要改什麼。
+
+- **改好給我看**：AI 工具先在副本裡改，改了哪幾行列在對話旁邊，由你決定要不要放進專案。
+- **改好直接放進去**：改完自動放進專案；要刪除檔案時，還是會停下來問。
+- 兩種都能按一下就復原。
+
+![專案旁邊的助理：改好兩個檔案，列出改了哪幾行，下面是放進專案和不要了的按鈕](docs/screenshots/assistant.zh-TW.jpg)
+
 ### 隔很久也接得回來的專案
 
 接下來要做什麼、還有什麼沒推上去、網站正不正常，都寫在一頁。可以直接推送、更新、用編輯器打開，或在這台電腦跑起來看看。
@@ -74,7 +84,7 @@ npx github:mintguesss/localdeck demo
 
 ### 教學直接帶著你做
 
-十九支小影片，也能在真的畫面上帶路：只有一個地方亮著，旁邊說明它是做什麼的。每一頁都有「怎麼用？」。
+十九支小影片，也能在真的畫面上帶路：只有一個地方亮著，旁邊說明它是做什麼的。每一頁都有「怎麼用？」，只講你正在看的那個分頁，每一步都能結束。
 
 <table>
   <tr>
@@ -103,7 +113,6 @@ npx github:mintguesss/localdeck demo
   <tr><td nowrap><b>服務</b></td><td>啟動、停止、紀錄、上線率、開機自動啟動、相依順序、當機自動重啟、一鍵部署。支援工作排程器、pm2、Docker、systemd、launchd 或一般指令</td></tr>
   <tr><td nowrap><b>電腦</b></td><td>什麼占空間、哪些可以放心清、開機啟動項目、軟體更新、對外開放的埠、備份、「發生什麼就做什麼」的規則</td></tr>
   <tr><td nowrap><b>模型</b></td><td>硬碟上所有模型、哪個專案在用、現在跑不跑得動</td></tr>
-  <tr><td nowrap><b>助理</b></td><td>在任何一頁用平常講話的方式問。它可以提議動作，按鈕由你按</td></tr>
   <tr><td nowrap><b>串接</b></td><td>MCP 伺服器、Prometheus、Homepage、Homarr、Uptime Kuma、Windows 系統匣、外掛，以及作品集工具 <a href="https://github.com/mintguesss/repofolio">repofolio</a></td></tr>
 </table>
 
