@@ -53,7 +53,7 @@
 
 - **管整台電腦，不只顯卡**：現在為什麼慢、什麼東西占空間（用白話說明）、哪些快取可以放心清、誰在吃記憶體、什麼跟著開機啟動、軟體更新、對外開放的埠、資料夾備份、從手機睡眠或關機，還有「發生什麼就做什麼」的規則。
 - **誰在用什麼**：總覽直接標出 CPU、顯示卡（Windows，和工作管理員同一種算法）、記憶體和每顆硬碟是誰在用、各用多少。模型頁把檔案整理成一個個模型，說明用途、是哪個專案的哪個檔案在用。
-- **一個月的 CPU、溫度和網路**：每分鐘記一次，畫在同一條時間軸上。直接標出最忙的一小時和是誰在忙、最熱的時候、每天用了多少網路，可以匯出 CSV。CPU 溫度在 Linux 直接讀得到；Windows 要另外開著 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 的 *Options → Remote Web Server*；macOS 不提供。
+- **一個月的 CPU、溫度和網路**：每分鐘記一次，畫在同一條時間軸上。直接標出最忙的一小時和是誰在忙、最熱的時候、每天用了多少網路，可以匯出 CSV。CPU 溫度在 Linux 直接讀得到；Windows 要另外開著 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 的 *Options → Remote Web Server → Run*，一分鐘內就會出現。讀得到的時候，首頁 CPU 旁邊也會標出來。macOS 不提供。
 - **自家規則**：把埠的登記表、Tailscale `serve`／`funnel` 設定拿來和實際監聽的埠比對，不該公開的東西公開了就警告。
 - **通知**：可發到 ntfy、Telegram、Discord 或任何 webhook。
 

@@ -29,7 +29,7 @@ export function widgetData(hub) {
     scheduler: !sc?.ok ? 'no-data' : (sc.devices || [sc]).some((d) => d.deficit > 0) ? 'short' : 'ok',
     deficitMB: sc?.ok ? Math.max(0, sc.deficit) : null,
     status: down.length || alerts.some((a) => a.level === 'error') ? 'bad' : alerts.length ? 'warn' : 'ok',
-    cpuPct: st.cpuPct ?? null,
+    cpuPct: st.cpuPct ?? null, cpuC: st.cpuC ?? null,
     memPct: st.mem ? Math.round((1 - st.mem.freeMB / st.mem.totalMB) * 100) : null,
   };
 }
@@ -74,6 +74,7 @@ export function metricsText(hub, { now = Date.now() } = {}) {
   fam('localdeck_oom_24h', 'Out-of-memory errors seen in the last 24 hours.', 'gauge', [[{}, st.oom24h ?? NaN]]);
   fam('localdeck_gpu_leases', 'Granted VRAM leases.', 'gauge', [[{}, hub.scheduler?.leases?.size ?? 0]]);
   fam('localdeck_cpu_utilization_ratio', 'CPU utilization, 0 to 1.', 'gauge', [[{}, st.cpuPct == null ? NaN : st.cpuPct / 100]]);
+  if (st.cpuC != null) fam('localdeck_cpu_temperature_celsius', 'CPU temperature, where the system or LibreHardwareMonitor tells it.', 'gauge', [[{}, st.cpuC]]);
   if (st.mem) {
     fam('localdeck_memory_used_bytes', 'RAM in use.', 'gauge', [[{}, (st.mem.totalMB - st.mem.freeMB) * MB]]);
     fam('localdeck_memory_total_bytes', 'RAM size.', 'gauge', [[{}, st.mem.totalMB * MB]]);

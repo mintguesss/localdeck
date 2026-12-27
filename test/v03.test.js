@@ -63,6 +63,7 @@ test('widget data: flat, display strings, no paths or commands', () => {
 test('metrics: Prometheus text with escaped labels', () => {
   const m = metricsText(fakeHub());
   assert.match(m, /^# TYPE localdeck_gpu_memory_used_bytes gauge$/m);
+  assert.ok(!m.includes('cpu_temperature'), 'nothing is said when nobody knows it'); const warm = fakeHub(); warm.state.cpuC = 61; assert.match(metricsText(warm), /^localdeck_cpu_temperature_celsius 61$/m); assert.equal(widgetData(warm).cpuC, 61); assert.equal(widgetData(fakeHub()).cpuC, null);
   assert.match(m, /^localdeck_gpu_memory_used_bytes\{gpu="0",name="RTX"\} 9437184000$/m);
   assert.match(m, /^localdeck_service_up\{service="web",name="Web"\} 0$/m);
   assert.match(m, /name="ComfyUI \\"main\\""/);

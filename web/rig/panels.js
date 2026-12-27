@@ -4,7 +4,7 @@
 import { $, S, html, raw, act, api, areaChart, big, bytes, curGpu, gb, gpuList, one, seriesColor, showLogExplain, svcState, toast } from '../app.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
-import { FOLDER, laneOf } from '../pages.js';
+import { FOLDER, cpuTempSteps, fold, laneOf } from '../pages.js';
 import { partAt } from '../base.js';
 import { AI_NAME, lasted } from '../agents.js';
 import { stateWord, talkAt, titleOf, writeTo } from '../talk.js';
@@ -33,7 +33,7 @@ const PANEL = {
   },
   cpu() {
     const st = S.st; const v = S.pulse?.cpuPct ?? st.cpuPct; const l = (st.cpuBy || []).slice(0, LIST); const rest = Math.round((v || 0) - l.reduce((a, x) => a + x.pct, 0));
-    return { title: 'CPU', sub: '', head: top(Math.round(v ?? 0), '%', (v || 0) / 100), body: list([...l.map((x) => row(x.name, `${x.pct < 1 ? '<1' : Math.round(x.pct)}%`, x.pct / 100)), ...(l.length && rest >= 2 ? [row(t('dn_other'), `${rest}%`, rest / 100, { ink: 'var(--s-other)' })] : [])], t('pn_calm')), foot: html`<span class="grow"></span>${ask('cpu')}${go('#computer', t('pn_slow'))}` };
+    return { title: 'CPU', sub: '', head: top(Math.round(v ?? 0), '%', (v || 0) / 100, st.cpuC != null ? `${t('temp')} ${st.cpuC}°C` : ''), body: html`${list([...l.map((x) => row(x.name, `${x.pct < 1 ? '<1' : Math.round(x.pct)}%`, x.pct / 100)), ...(l.length && rest >= 2 ? [row(t('dn_other'), `${rest}%`, rest / 100, { ink: 'var(--s-other)' })] : [])], t('pn_calm'))}${st.cpuC == null && st.os === 'win32' ? fold('cpu-temp', t('ct_how'), cpuTempSteps()) : ''}`, foot: html`<span class="grow"></span>${ask('cpu')}${go('#computer', t('pn_slow'))}` };
   },
   ram() {
     const m = S.st.mem; if (!m) return null; const used = m.totalMB - m.freeMB; const l = (S.st.memBy || []).slice(0, LIST); const rest = used - l.reduce((a, x) => a + x.mb, 0);

@@ -62,6 +62,8 @@ function setRing(id, pct, detail) {
   if (calm.matches || from === p || document.hidden) { b.textContent = p; return; }
   let i = 0; w.count = setInterval(() => { i++; b.textContent = Math.round(from + (p - from) * (1 - (1 - i / 12) ** 3)); if (i >= 12) clearInterval(w.count); }, 50);
 }
+// Windows does not tell ordinary programs how hot the processor is; this is how to get it anyway.
+export const cpuTempSteps = () => html`<p class="muted">${t('vt_no_win')}</p><ol class="ct-steps"><li>${t('ct_1')} <a href="https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases" target="_blank" rel="noopener">LibreHardwareMonitor ↗</a></li><li>${t('ct_2')}</li><li>${t('ct_3')}</li></ol><p class="muted">${t('ct_4')}</p>`;
 // Under each ring: which programs, and how much each. What is left over is
 // said too, in its own words: "other" for the processor, "unclear" for the
 // graphics card, whose driver counts work it does not put a name to.
@@ -74,9 +76,9 @@ export function nowBox() {
   const el = $('#nowBox'); const st = S.st; if (!el) return;
   if (!el.querySelector('[data-ring]')) set(el, html`<div class="rings">${ringShell('cpu', t('cpu'))}${ringShell('gpu', 'GPU')}</div><div class="uses" id="usesBox"></div>`);
   const g = st.gpu; const by = st.cpuBy || [];
-  setRing('cpu', S.pulse?.cpuPct ?? st.cpuPct, ''); ringBy('cpu', by, st.cpuPct, 'dn_other', t('by_cpu'));
+  setRing('cpu', S.pulse?.cpuPct ?? st.cpuPct, st.cpuC != null ? `${st.cpuC}°C` : ''); ringBy('cpu', by, st.cpuPct, 'dn_other', t('by_cpu'));
   if (g) ringBy('gpu', st.gpuBy?.[g.index] || [], g.utilPct, 'by_unknown', t('by_gpu'));
-  setRing('gpu', g ? S.pulse?.gpuPct ?? g.utilPct : null, ''); // temperature and power are in the card beside it
+  setRing('gpu', g ? S.pulse?.gpuPct ?? g.utilPct : null, st.cpuC != null && g?.tempC != null ? `${g.tempC}°C` : ''); // both rings say it or neither, so the lists below start level
   usesBox();
 }
 export function pulse() { if (S.view !== 'overview' || !S.pulse) return; setRing('cpu', S.pulse.cpuPct); if (S.st?.gpu) setRing('gpu', S.pulse.gpuPct); const v = $('#memNow'); if (v && S.pulse.usedMB) set(v, big(S.pulse.usedMB / 1024)); }

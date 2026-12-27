@@ -61,7 +61,7 @@ export function makeToolRunner(hub, { by = '' } = {}) {
     switch (name) {
       case 'get_overview': {
         const st = hub.state;
-        return { at: st.at, gpu: st.gpu, unclaimedVramMB: st.unclaimedVramMB, services: hub.services.map(svcView), cpuPct: st.cpuPct, mem: st.mem, disks: st.disks, alerts: st.alerts, ollamaLoaded: st.ollama };
+        return { at: st.at, gpu: st.gpu, unclaimedVramMB: st.unclaimedVramMB, services: hub.services.map(svcView), cpuPct: st.cpuPct, cpuC: st.cpuC, mem: st.mem, disks: st.disks, alerts: st.alerts, ollamaLoaded: st.ollama };
       }
       case 'get_service': {
         const s = hub.service(input.id);

@@ -569,3 +569,6 @@ pre.log.words { word-break: normal; overflow-wrap: anywhere; } #hoText { max-hei
 }
 /* the portfolio on the projects page */
 .pf-g { margin-left: .4rem; color: var(--text-3); } .pf-g .ico { width: .85rem; height: .85rem; vertical-align: -.1rem; } .pf-g.bad { color: var(--serious); } .pf-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: .3rem 1.4rem; } .pf-l .grow { min-width: 0; } .pf-u { overflow-wrap: anywhere; } .pf-q { margin: .5rem 0 0; padding: .1rem 0 .1rem .8rem; border-left: 2px solid rgba(var(--tint-rgb), .6); color: var(--text-2); line-height: 1.6; } .d-s .pf-f { margin-top: .6rem; display: flex; flex-wrap: wrap; gap: .2rem .8rem; }
+
+/* the steps to get the processor's temperature on Windows */
+.ct-steps { margin: .5rem 0; padding-left: 1.4rem; display: grid; gap: .4rem; font-size: .9375rem; line-height: 1.55; } .ct-steps a { color: var(--accent-t, var(--accent)); font-weight: 600; }

@@ -80,6 +80,6 @@ export class HardwareMonitor {
   constructor({ url = 'http://127.0.0.1:8085/data.json', get = fetch, now = Date.now } = {}) { Object.assign(this, { url, get, now }); this.next = 0; }
   async read() {
     if (this.now() < this.next) return null;
-    try { const r = await this.get(this.url, { signal: AbortSignal.timeout(1500) }); const v = r.ok ? hardwareMonitorCpuC(await r.json()) : null; if (v == null) this.next = this.now() + 600000; return v; } catch { this.next = this.now() + 600000; return null; } // not there: ask again in ten minutes
+    try { const r = await this.get(this.url, { signal: AbortSignal.timeout(1500) }); const v = r.ok ? hardwareMonitorCpuC(await r.json()) : null; if (v == null) this.next = this.now() + 60000; return v; } catch { this.next = this.now() + 60000; return null; } // not there: ask again in a minute
   }
 }

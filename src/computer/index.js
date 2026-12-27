@@ -88,9 +88,9 @@ export class Computer {
   partsOf(s) { const c = (this.partCache ||= new WeakMap()); if (!c.has(s)) c.set(s, diskParts(s)); return c.get(s); }
   // Who uses the processor, the memory and the drives, for the overview.
   brief() {
-    if (!this.on) return { cpuBy: [], gpuBy: {}, memBy: [], diskBy: {} };
+    if (!this.on) return { cpuBy: [], gpuBy: {}, memBy: [], diskBy: {}, cpuC: null, os: this.sys.platform };
     const diskBy = {}; for (const d of this.drives()) { const s = this.getScan(d); if (s) diskBy[/^[a-z]:/i.test(d) ? d[0].toUpperCase() : d] = { at: s.at, parts: this.partsOf(s) }; }
-    return { cpuBy: this.busy || [], gpuBy: this.gpuUse || {}, memBy: this.apps.slice(0, 6).filter((a) => a.mb >= 200).map((a) => ({ name: a.name, mb: a.mb, service: a.service })), diskBy };
+    return { cpuC: this.nowVitals?.cpuC ?? null, os: this.sys.platform, cpuBy: this.busy || [], gpuBy: this.gpuUse || {}, memBy: this.apps.slice(0, 6).filter((a) => a.mb >= 200).map((a) => ({ name: a.name, mb: a.mb, service: a.service })), diskBy };
   }
   // set by the hub from os or /proc
   setMem(mem) { this.mem = mem; }

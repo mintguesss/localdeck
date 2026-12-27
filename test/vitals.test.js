@@ -50,7 +50,7 @@ test('temperature: the processor, where the system tells', () => temp((dir) => {
 test('temperature: LibreHardwareMonitor on Windows, asked again only now and then', async () => {
   const T = (Text, Value) => ({ Text, Value, Type: 'Temperature', Children: [] }); const tree = { Children: [{ Text: 'PC', Children: [{ Text: 'NVIDIA', HardwareId: '/gpu-nvidia/0', ImageURL: 'images_icon/nvidia.png', Children: [T('GPU Package', '71.0 °C')] }, { Text: 'AMD Ryzen', HardwareId: '/amdcpu/0', ImageURL: 'images_icon/cpu.png', Children: [{ Text: 'Temperatures', Children: [T('CCD1', '49.0 °C'), T('Core (Tctl/Tdie)', '56,4 °C')] }] }] }] };
   assert.equal(hardwareMonitorCpuC(tree), 56); assert.equal(hardwareMonitorCpuC({ hello: 1 }), null); assert.equal(hardwareMonitorCpuC(null), null);
-  let now = 0; let asked = 0; let up = false; const h = new HardwareMonitor({ now: () => now, get: async () => { asked++; if (!up) throw new Error('refused'); return { ok: true, json: async () => tree }; } }); assert.equal(await h.read(), null); assert.equal(await h.read(), null); assert.equal(asked, 1); up = true; now = 600001; assert.equal(await h.read(), 56); assert.equal(await h.read(), 56); assert.equal(asked, 3);
+  let now = 0; let asked = 0; let up = false; const h = new HardwareMonitor({ now: () => now, get: async () => { asked++; if (!up) throw new Error('refused'); return { ok: true, json: async () => tree }; } }); assert.equal(await h.read(), null); assert.equal(await h.read(), null); assert.equal(asked, 1); up = true; now = 60001; assert.equal(await h.read(), 56); assert.equal(await h.read(), 56); assert.equal(asked, 3);
 });
 
 test('AMD cards on Linux without any tool: what the driver itself says', () => temp((dir) => {

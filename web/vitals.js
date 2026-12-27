@@ -4,7 +4,7 @@
 import { $, S, api, html, raw, set } from './app.js';
 import { ROOT } from './base.js';
 import { t, getLang } from './i18n.js';
-import { fold } from './pages.js';
+import { cpuTempSteps, fold } from './pages.js';
 
 const V = { days: 1, data: null, for: 0 }; const L = 8; const R = 52; const GAP = 30;
 const TEMP = ['var(--s2)', 'var(--s4)', 'var(--s5)', 'var(--s7)', 'var(--s1)'];
@@ -67,7 +67,7 @@ function facts(d) {
     ${c ? html`<div><h3>${t('vt_busy')}</h3>${c.busy ? html`<b class="num">${c.busy.pct}%</b><p>${t('vt_busy_at', { x: at(c.busy.t) })}${c.busy.who ? html`<br>${t('vt_busy_who', { x: c.busy.who.name, n: c.busy.who.pct })}` : ''}</p>` : html`<b class="num">${c.most.pct}%</b><p>${at(c.most.at)}</p>`}<p class="faint">${t('vt_avg', { x: `${c.avg}%` })}</p></div>` : ''}
     ${hot ? html`<div><h3>${t('vt_hot')}</h3><b class="num">${hot.max}°</b><p>${nameOf(hot.id)}<br>${at(hot.at)}</p><p class="faint">${t('vt_avg', { x: d.temp.map((z) => `${d.temp.length > 1 ? `${nameOf(z.id)} ` : ''}${z.avg}°`).join(getLang() === 'en' ? ', ' : '、') })}</p></div>` : ''}
     ${d.net ? html`<div class="vt-n"><h3>${t('vt_used')}</h3><div class="vt-nn"><span><i class="sw" style="background:var(--s3)"></i>${t('vt_down')} <b class="num">${amount(d.net.down)}</b></span><span><i class="sw" style="background:var(--s7)"></i>${t('vt_up')} <b class="num">${amount(d.net.up)}</b></span></div>${d.net.days.length > 2 ? netDays(d.net) : ''}</div>` : ''}
-  </div>${!d.temp.some((z) => z.id === 'cpu') && why ? fold('vt-no', t('vt_no'), html`<p class="muted">${t(why)}</p>`) : ''}`;
+  </div>${!d.temp.some((z) => z.id === 'cpu') && why ? fold('vt-no', t('vt_no'), d.os === 'win32' ? cpuTempSteps() : html`<p class="muted">${t(why)}</p>`) : ''}`;
 }
 
 // ---------- the tab ----------
