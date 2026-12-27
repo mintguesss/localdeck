@@ -2,7 +2,7 @@
 // its port, when it last was, and which projects have it in their code. Looked at
 // once per round, so a request that is over within a few seconds can be missed.
 import path from 'node:path';
-import { baseName, label, ownTree } from './computer/apps.js';
+import { baseName, label, ownTree, scriptOf } from './computer/apps.js';
 
 const DAY = 86400000; const NOW = 90000; const KEEP = 30 * DAY;
 const isOllama = (s) => s.gpu?.preempt === 'ollama-unload' || (s.ports || []).includes(11434);
@@ -21,7 +21,7 @@ export class Users {
       else {
         const s = owner.get(t.pid); const p = procs.get(t.pid); if (s?.self || s?.id === to.id) continue;
         if (s) who = { key: `svc:${s.id}`, service: s.id };
-        else if (!p || (own ||= ownTree(processes)).has(t.pid)) continue; // LocalDeck asks every service how it is; that is not use
+        else if (!p || (own ||= ownTree(processes)).has(t.pid) || scriptOf(p.cmd) === 'localdeck.js') continue; // LocalDeck asks every service how it is; that is not use, whichever copy of it
         else if (/^tailscaled?$/i.test(baseName(p.name))) who = { key: 'away', kind: 'away' };
         else { const l = label(p); who = { key: l.key, name: l.name }; }
       }
