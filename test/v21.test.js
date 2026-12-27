@@ -33,7 +33,9 @@ test('services: one that still answers at its port has not stopped, whatever the
   const srv = await listen(); const port = srv.address().port; const { hub, gone } = hubWith([{ id: 'a', ports: [port] }, { id: 'b', ports: [1] }]);
   const st = (id, p, up) => ({ id, up, partial: false, pids: up ? [5] : [], memMB: up ? 90 : 0, vramMB: 0, ports: [{ port: p, up, pid: up ? 5 : null }] }); hub.prevStatuses = { a: st('a', port, true), b: st('b', 1, true) };
   const now = { a: st('a', port, false), b: st('b', 1, false) }; await hub.standsAfterAll(now); assert.equal(now.a.up, true); assert.equal(now.a.memMB, 90); assert.equal(now.a.ports[0].up, true); assert.equal(now.b.up, false);
-  hub.userStopped.add('a'); const later = { a: st('a', port, false) }; await hub.standsAfterAll(later); assert.equal(later.a.up, false, 'one the owner stopped is not asked');
+  // one that listens on a single outer address is knocked at there
+  const asked = []; hub.prevStatuses = { c: { ...st('c', 9, true), ports: [{ port: 9, up: true, addr: '100.64.0.7' }] } }; const out = { c: st('c', 9, false) }; await hub.standsAfterAll(out, async (p, o) => { asked.push(p, ...o.hosts); return o.hosts.includes('100.64.0.7'); }); assert.equal(out.c.up, true); assert.deepEqual(asked, [9, '127.0.0.1', '::1', '100.64.0.7']);
+  hub.prevStatuses = { a: st('a', port, true) }; hub.userStopped.add('a'); const later = { a: st('a', port, false) }; await hub.standsAfterAll(later); assert.equal(later.a.up, false, 'one the owner stopped is not asked');
   srv.close(); await new Promise((r) => setTimeout(r, 30)); assert.equal(await answers(port), false); gone();
 });
 

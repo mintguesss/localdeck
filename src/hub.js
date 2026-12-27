@@ -664,7 +664,7 @@ export class Hub extends EventEmitter {
   async standsAfterAll(statuses, knock = answers) {
     await Promise.all(Object.values(statuses).map(async (st) => {
       const was = this.prevStatuses?.[st.id]; if (st.up || !was?.up || this.userStopped.has(st.id) || !st.ports.length) return;
-      const shut = st.ports.filter((p) => !p.up); if (!(await Promise.all(shut.map((p) => knock(p.port)))).every(Boolean)) return;
+      const shut = st.ports.filter((p) => !p.up); if (!(await Promise.all(shut.map((p) => { const a = was.ports.find((w) => w.port === p.port)?.addr; return knock(p.port, { hosts: ['127.0.0.1', '::1', ...(a && !/^(0\.0\.0\.0|127\.|\*|\[?::)/.test(a) ? [a.replace(/^\[|\]$/g, '')] : [])] }); }))).every(Boolean)) return;
       Object.assign(st, { up: true, partial: false, ports: was.ports, ...(st.pids.length ? {} : { pids: was.pids, memMB: was.memMB, vramMB: was.vramMB }) });
     }));
   }
