@@ -141,7 +141,7 @@ Add `-Tailscale` or `--tailscale` to reach it from your phone and other computer
 
 ## Good to know
 
-Windows with NVIDIA is what it is used on every day. Linux, macOS, AMD and Apple silicon are supported and tested in CI or against sample output, but less on real hardware; [reports and fixes are welcome](https://github.com/mintguesss/localdeck/issues). See [platform support](docs/reference.md#platform-support).
+Windows with NVIDIA is what it is used on every day. Every push also runs on real Linux and macOS machines. AMD cards, several cards and Apple graphics are tested with stand-ins or sample output, not yet on real hardware; [reports and fixes are welcome](https://github.com/mintguesss/localdeck/issues). See [platform support](docs/reference.md#platform-support).
 
 - [Reference](docs/reference.md): every feature, setting and API
 - [Architecture](docs/architecture.md): how it is built, and why

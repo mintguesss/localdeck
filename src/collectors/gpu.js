@@ -2,6 +2,7 @@
 // unified memory). Per-process numbers come from the platform snapshot
 // (Windows performance counters) or, on Linux, from nvidia-smi itself.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import { run } from '../util/exec.js';
 
 // nvidia-smi reports utilization at one instant, so a tick every few seconds
@@ -137,7 +138,7 @@ export class EngineShare {
 export function parseRocmJson(text) {
   let d; try { d = JSON.parse(text); } catch { return []; }
   const pick = (o, re) => { const k = Object.keys(o).find((x) => re.test(x)); const n = k == null ? NaN : parseFloat(o[k]); return Number.isFinite(n) ? n : null; };
-  return Object.keys(d).filter((k) => /^card\d+/.test(k)).sort().map((k, index) => {
+  return Object.keys(d).filter((k) => /^card\d+/.test(k)).sort((a, b) => parseInt(a.slice(4), 10) - parseInt(b.slice(4), 10)).map((k, index) => {
     const c = d[k];
     const total = pick(c, /VRAM Total Memory \(B\)/i); const used = pick(c, /VRAM Total Used Memory \(B\)/i);
     return { index, vendor: 'amd', name: c['Card Series'] || c['Card series'] || c['Card SKU'] || c['Device Name'] || 'AMD GPU', totalMB: total != null ? Math.round(total / 1048576) : null, usedMB: used != null ? Math.round(used / 1048576) : null, utilPct: pick(c, /GPU use \(%\)/i), tempC: pick(c, /Temperature.*(edge|junction)/i), powerW: pick(c, /Power \(W\)/i), powerLimitW: null };
@@ -155,10 +156,19 @@ export function parseIoreg(text, memBytes) {
   return [{ index: 0, vendor: 'apple', unified: true, name: model || 'Apple GPU', totalMB, usedMB: Number.isFinite(inUse) ? Math.round(inUse / 1048576) : null, utilPct: Number.isFinite(util) ? util : null, tempC: null, powerW: null, powerLimitW: null }];
 }
 
+// Linux without rocm-smi: the amdgpu driver itself says how full and how busy a
+// card is (docs.kernel.org/gpu/amdgpu). Graphics inside a processor has a small
+// slice of memory of its own; next to a real card it is left out.
+export function amdFromDriver({ root = '/sys/class/drm', read = (f) => fs.readFileSync(f, 'utf8').trim(), list = (d) => fs.readdirSync(d) } = {}) {
+  const num = (f, by = 1) => { try { const n = Number(read(f)); return Number.isFinite(n) ? Math.round(n / by) : null; } catch { return null; } }; const word = (f) => { try { return read(f); } catch { return ''; } }; let names = []; try { names = list(root).filter((n) => /^card\d+$/.test(n)).sort((a, b) => a.slice(4) - b.slice(4)); } catch { return []; }
+  const l = names.map((n) => `${root}/${n}/device`).map((d) => { let h = ''; try { h = `${d}/hwmon/${list(`${d}/hwmon`)[0]}`; } catch { /* no sensors */ } return { vendor: 'amd', name: word(`${d}/product_name`) || 'AMD GPU', totalMB: num(`${d}/mem_info_vram_total`, 1048576), usedMB: num(`${d}/mem_info_vram_used`, 1048576), utilPct: num(`${d}/gpu_busy_percent`), tempC: num(`${h}/temp1_input`, 1000), powerW: num(`${h}/power1_average`, 1e6) ?? num(`${h}/power1_input`, 1e6), powerLimitW: num(`${h}/power1_cap`, 1e6) }; }).filter((g) => g.totalMB);
+  const big = l.filter((g) => g.totalMB >= 3000); return (big.length ? big : l).map((g, index) => ({ index, ...g }));
+}
+
 async function readAmd() {
   const r = await run('rocm-smi', ['--showproductname', '--showmeminfo', 'vram', '--showuse', '--showtemp', '--showpower', '--json'], { timeout: 8000 });
   const gpus = r.stdout ? parseRocmJson(r.stdout) : [];
-  return gpus.length ? { ok: true, gpus, apps: [] } : null;
+  if (!gpus.length) gpus.push(...amdFromDriver()); return gpus.length ? { ok: true, gpus, apps: [] } : null;
 }
 
 async function readApple() {

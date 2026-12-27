@@ -52,6 +52,8 @@ export class UsageLog {
 
   files() { try { return fs.readdirSync(this.dir).filter((f) => /^\d{4}-\d\d-\d\d\.jsonl$/.test(f)).sort(); } catch { return []; } }
 
+  join(p, r) { return { ...r, u: Math.round((p.u + r.u) / 2), p: Math.max(p.p, r.p), q: maxOf(p.q, r.q) }; }
+
   // Rows between from and to, oldest first, the still-open minute included.
   read(from, to = Date.now(), index = null) {
     const out = [];
@@ -66,7 +68,7 @@ export class UsageLog {
     for (const b of this.open.values()) if (b.t >= from - MIN && b.t <= to && (index == null || b.i === index)) out.push(this.row(b));
     // a restart within one minute leaves two rows for it: keep the fuller picture
     const seen = new Map();
-    for (const r of out) { const k = `${r.t}|${r.i}`; const p = seen.get(k); seen.set(k, p ? { ...r, u: Math.round((p.u + r.u) / 2), p: Math.max(p.p, r.p), q: maxOf(p.q, r.q) } : r); }
+    for (const r of out) { const k = `${r.t}|${r.i}`; const p = seen.get(k); seen.set(k, p ? this.join(p, r) : r); }
     return [...seen.values()].sort((a, b) => a.t - b.t);
   }
 }

@@ -6,7 +6,7 @@ import { t, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { patchFiles } from './md.js';
 import { paint } from './projects.js';
-import { diffs, stepWord } from './agents.js';
+import { AI_NAME, diffs, stepWord } from './agents.js';
 import { at, load, post, rowsNow, tag } from './all.js';
 import { sameProjects } from './compare.js';
 
@@ -33,18 +33,20 @@ async function uncarry(id, c) {
 }
 
 // ---------- handing a conversation over ----------
-export const handBtn = (x) => (x.s.ai === 'claude' && x.s.where !== 'script' && others(x.c).length ? html`<button type="button" class="btn sm" data-hand="${x.s.key}" data-c="${x.c}">${t('ho_btn')}</button>` : '');
+export const handBtn = (x) => ((x.s.hand ?? x.s.ai === 'claude') && x.s.where !== 'script' && others(x.c).length ? html`<button type="button" class="btn sm" data-hand="${x.s.key}" data-c="${x.c}">${t('ho_btn')}</button>` : '');
 async function hand(key, c) {
-  const src = rowsNow().find((r) => r.name === c); const s = src.ai.find((x) => x.key === key); const mine = src.projects.find((p) => p.id === s.project || p.name === s.project); const to = others(c); let who = to[0].name; let where = ''; let todo = '';
+  const src = rowsNow().find((r) => r.name === c); const s = src.ai.find((x) => x.key === key); const mine = src.projects.find((p) => p.id === s.project || p.name === s.project); const to = others(c); let who = to[0].name; let where = ''; let todo = ''; let ai = '';
   const guess = () => { const l = to.find((r) => r.name === who).projects; return (l.find((p) => mine?.key && p.key === mine.key) || l.find((p) => p.name === mine?.name) || l[0])?.id || ''; }; const opts = () => to.find((r) => r.name === who).projects.map((p) => html`<option value="${p.id}" ${p.id === where ? raw('selected') : ''}>${p.name}</option>`); where = guess();
-  const said = dialog(html`<h3>${t('ho_t', { x: s.title || s.folder })}</h3><p class="muted">${t('ho_s')}</p><div class="form"><div class="grid2"><label class="fld"><span>${t('ho_to')}</span><select id="hoC">${to.map((r) => html`<option>${r.name}</option>`)}</select></label><label class="fld"><span>${t('project')}</span><select id="hoP">${opts()}</select></label></div><label class="fld"><span>${t('ho_next')}</span><textarea id="hoT" rows="3" maxlength="1500" placeholder="${t('ho_next_ph')}"></textarea></label>${mine?.dirty ? html`<p class="small muted">${t('ho_dirty', { n: mine.dirty, x: c })}</p>` : ''}</div>`, [{ label: t('cancel'), value: false }, { label: t('ho_write'), value: true, cls: 'primary' }]);
-  $('#hoC').onchange = (e) => { who = e.target.value; where = guess(); set($('#hoP'), opts()); }; $('#hoP').onchange = (e) => { where = e.target.value; }; $('#hoT').oninput = (e) => { todo = e.target.value; }; if (!await said || !where) return;
+  // whoever is over there and signed in; the same one when it can
+  const tools = () => { const l = to.find((r) => r.name === who).tools; return l?.length ? l : ['claude']; }; const ais = () => { const l = tools(); ai = l.includes(ai) ? ai : l.includes(s.ai) ? s.ai : l[0]; return l.map((id) => html`<option value="${id}" ${id === ai ? raw('selected') : ''}>${AI_NAME[id] || id}</option>`); };
+  const said = dialog(html`<h3>${t('ho_t', { x: s.title || s.folder })}</h3><p class="muted">${t('ho_s')}</p><div class="form"><div class="grid2"><label class="fld"><span>${t('ho_to')}</span><select id="hoC">${to.map((r) => html`<option>${r.name}</option>`)}</select></label><label class="fld"><span>${t('project')}</span><select id="hoP">${opts()}</select></label><label class="fld"><span>${t('ho_ai')}</span><select id="hoA">${ais()}</select></label></div><label class="fld"><span>${t('ho_next')}</span><textarea id="hoT" rows="3" maxlength="1500" placeholder="${t('ho_next_ph')}"></textarea></label>${mine?.dirty ? html`<p class="small muted">${t('ho_dirty', { n: mine.dirty, x: c })}</p>` : ''}</div>`, [{ label: t('cancel'), value: false }, { label: t('ho_write'), value: true, cls: 'primary' }]);
+  $('#hoC').onchange = (e) => { who = e.target.value; where = guess(); set($('#hoP'), opts()); set($('#hoA'), ais()); }; $('#hoA').onchange = (e) => { ai = e.target.value; }; $('#hoP').onchange = (e) => { where = e.target.value; }; $('#hoT').oninput = (e) => { todo = e.target.value; }; if (!await said || !where) return;
   const r = await post(at(src), '/api/agents/handoff', { key, lang: getLang() }); if (!r.ok) return toast(`✕ ${word('ho_e', r.data.code)}`, 7000); let gone = false; let x = null;
   const wait = dialog(html`<h3>${t('ho_doing')}</h3><p class="muted"><span class="spin"></span> ${t('ho_doing_s')}</p>`, [{ label: t('cancel'), value: false }]); wait.then(() => { gone = true; });
   for (let i = 0; i < 160 && !gone; i++) { await new Promise((ok) => setTimeout(ok, 2000)); const y = await fetch(`${at(src)}/api/agents/handoff/${r.data.id}`, { credentials: 'same-origin' }).then((z) => z.json()).catch(() => null); if (y && y.state !== 'writing') { x = y; break; } }
   if (gone && !x) return post(at(src), `/api/agents/handoff/${r.data.id}`, {}); $('#dlg').close(); await wait; if (!x?.text) return dialog(html`<h3>${t('ho_failed')}</h3><p class="muted">${x?.error || ''}</p>`, [{ label: t('ok'), value: true }]);
   let text = `${t('ho_msg', { x: c })}\n\n${x.text}\n\n${todo.trim() ? `${t('ho_msg_do')}\n\n${todo.trim()}` : t('ho_msg_ask')}`; const name = to.find((y) => y.name === who); const go = dialog(html`<h3>${t('ho_ready', { x: who })}</h3><p class="muted">${t('ho_ready_s')}</p><textarea id="hoX" class="ho-x" rows="14" maxlength="8000">${text}</textarea>`, [{ label: t('cancel'), value: false }, { label: t('ho_start'), value: true, cls: 'primary' }]);
-  $('#hoX').oninput = (e) => { text = e.target.value; }; if (!await go) return; const a = await post(at(name), '/api/agents/outbox', { op: 'add', project: where, ai: 'claude', text, auto: true, can: 'edit', lang: getLang() }); toast(a.ok ? `✓ ${t('ho_done', { x: who })}` : `✕ ${a.data.message || a.data.error}`, 7000); load(true, true);
+  $('#hoX').oninput = (e) => { text = e.target.value; }; if (!await go) return; const a = await post(at(name), '/api/agents/outbox', { op: 'add', project: where, ai, text, auto: true, can: 'edit', lang: getLang() }); toast(a.ok ? `✓ ${t('ho_done', { x: who })}` : `✕ ${a.data.message || a.data.error}`, 7000); load(true, true);
 }
 
 // ---------- one waiting list ----------

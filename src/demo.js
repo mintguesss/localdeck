@@ -90,6 +90,12 @@ export class DemoHub extends Hub {
       this.usage.add({ t, index: 0, used, total: 24564, util: own.comfyui > 6000 ? 85 : own.transcriber > 5000 ? 38 : 4, owners: own });
       if (gpus > 1) { const o = h >= 10 ? 5200 : 0; this.usage.add({ t, index: 1, used: 300 + o, total: 12288, util: o ? 30 : 0, owners: o ? { ollama: o } : {} }); }
     } });
+    // the same month for the machine itself
+    this.computer.vitals.bulk(() => { for (let t = now - 30 * 86400000; t < now - 60000; t += 60000) {
+      const d = new Date(t); const h = d.getHours(); const wd = d.getDay(); if (h >= 2 && h < 7) continue; const wave = Math.sin(t / 4e6); const lecture = wd > 0 && wd < 6 && h >= 9 && h < 12; const art = h >= 19;
+      const cpu = Math.max(3, Math.min(97, Math.round((lecture ? 46 : art ? 31 + 14 * wave : h >= 14 ? 22 : 9) + 9 * r()))); const hot = Math.round(art ? (wave > 0.2 ? 72 : 63) + 3 * r() : lecture ? 58 + 2 * r() : 41 + 3 * r()); const get = art && wave > 0.55 ? 21e6 * (0.7 + r() * 0.5) : (lecture ? 9e5 : 2.4e5) * (0.4 + r()); const put = h === 13 ? 5.5e6 * (0.6 + r() * 0.5) : 9e4 * (0.4 + r());
+      this.computer.vitals.add({ t, cpu, by: [{ name: lecture ? 'Lecture transcriber' : art ? 'ComfyUI' : 'Google Chrome', pct: Math.round(cpu * 0.6) }], net: { down: get * 60, up: put * 60, downPs: get * 1.4, upPs: put * 1.3 }, gpus: [{ index: 0, tempC: hot }, ...(gpus > 1 ? [{ index: 1, tempC: h >= 10 ? 52 : 36 }] : [])], cpuC: Math.round(37 + cpu * 0.45 + 2 * r()) });
+    } });
     this.ooms = [{ id: 'demo-comfyui', at: new Date(now - 26 * 3600000).toISOString(), service: 'comfyui', gpu: 0, line: 'torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 4.50 GiB. GPU 0 has a total capacity of 23.99 GiB', triedMB: 4608, usedMB: 20260, totalMB: 24564, holders: { transcriber: 6120, comfyui: 11800, _other: 1920 }, count: 3, advice: [{ code: 'peak-too-low', from: 9000, to: 18100, apply: true }, { code: 'held-above', id: 'transcriber', mb: 6120 }, { code: 'other-programs', mb: 1920 }] }];
     // one hour of VRAM history
     for (let i = 450; i > 0; i--) {
@@ -108,7 +114,9 @@ export class DemoHub extends Hub {
       const u = (this.uptime[s.id] = {});
       for (let k = h0 - 167; k <= h0; k++) u[k] = s.id === 'webapp' && (k === h0 - 30 || k === h0 - 31) ? [300, 450] : s.id === 'backup' ? [k % 24 === 3 ? 400 : 0, 450] : [450, 450];
     }
-    this.crashes = { webapp: [{ at: new Date(now - 30 * 3600000).toISOString(), restarted: true, message: 'pm2 start: ok' }] };
+    this.crashes = { webapp: [{ at: new Date(now - 30 * 3600000).toISOString(), restarted: true, message: 'pm2 start: ok' }], comfyui: [2.2, 5.1, 9.4].map((d) => ({ at: new Date(now - d * 86400000).toISOString(), restarted: false })) };
+    // what LocalDeck would propose after watching this computer for a while
+    Object.assign(this.advisor.d, { talks: { 'transcriber>ollama': { n: 31, h: 0, at: now } }, health: Object.fromEntries([['comfyui', 8188], ['ollama', 11434], ['notes-api', 8790]].map(([id, port]) => [id, { port, url: `http://127.0.0.1:${port}${id === 'notes-api' ? '/health' : '/'}`, at: now }])) });
     // a few days of AI calls through LocalDeck
     const calls = [['ollama-proxy', 'local', 'qwen3:8b', 'lecture-transcriber'], ['api', 'anthropic', 'claude-sonnet-5-5', 'side-webapp'], ['api', 'openai', 'gpt-5-mini', 'side-webapp'], ['localdeck-assistant', 'anthropic', 'claude-opus-5-5', 'localdeck'], ['ollama-proxy', 'local', 'nomic-embed-text', 'notes-api']];
     const log = [];
@@ -206,11 +214,11 @@ export class DemoHub extends Hub {
     const sched = await this.scheduler.tick({ gpu, gpus, services: this.services, statuses, activeWindows: windows, probes: {} });
     const unclaimedByGpu = second ? { 0: other } : undefined;
     const mem = { totalMB: 65536, freeMB: 24600 - Math.round(r() * 800) };
-    this.computer.setMem(mem); this.computer.observe({ statuses, disks: this.state.disks || [], gpu, now });
+    this.computer.setMem(mem); this.computer.observe({ statuses, disks: this.state.disks || [], gpu, now }); const got = { rx: (this.gone ||= { rx: 0, tx: 0 }).rx + 4e6 * r() + 2e6, tx: this.gone.tx + 1e6 * r() }; this.gone = got; await this.computer.record({ now, cpuPct: 18 + Math.round(r() * 20), snap: { ok: true, net: [{ id: 'eth', ...got }], cpuC: 48 + Math.round(r() * 5) }, gpus });
     this.recordUsage({ gpus, primary: gpu, statuses, unclaimedVramMB: other, unclaimedByGpu, now });
-    this.trackUptime(statuses, now);
+    this.trackUptime(statuses, now); if (n === 1) this.advise();
     this.state = {
-      ...this.state, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus, mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length, unclaimedByGpu, cpuPct: 18 + Math.round(r() * 20),
+      ...this.state, tips: this.advisor.list, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus, mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length, unclaimedByGpu, cpuPct: 18 + Math.round(r() * 20),
       mem, ...this.computer.brief(), computer: { on: true, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
       statuses, otherGpuProcesses: [{ pid: 4120, name: 'dwm.exe', dedicatedMB: 410 }, { pid: 9900, name: 'chrome.exe', dedicatedMB: other - 410 }], unclaimedVramMB: other,
       ollama: { ok: true, models: s.up.ollama && s.ollamaModel ? [{ name: s.ollamaModel, vramMB: 5200, sizeMB: 5200 }] : [] }, scheduler: sched, activeWindows: windows,

@@ -1,13 +1,14 @@
 // Which AI sessions are open on this computer, and is one of them waiting for
 // the owner? Claude Code answers that itself (`claude agents --json`); it is
 // asked again only when one of its session files changed. The other tools tell
-// LocalDeck through a hook. Kept: tool, folder, state and title. Never what was
-// said. Conversations that were closed lately are read from Claude Code's own
+// LocalDeck through a hook. Kept: tool, folder, state, title and the name of the
+// file the tool keeps the conversation in. Never what was said. Conversations that were closed lately are read from Claude Code's own
 // files: title and folder, nothing else.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ways } from './open.js';
+import { agentOf } from './tools.js';
 
 const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 export const inside = (dir, root) => { const d = path.resolve(dir).toLowerCase(); const r = path.resolve(root).toLowerCase(); return d === r || d.startsWith(r.endsWith(path.sep) ? r : r + path.sep); };
@@ -45,7 +46,7 @@ export class SessionBook {
   hook(ai, b = {}) {
     const key = String(b.session_id || b.sessionId || b.conversationId || '').slice(0, 80); const cwd = String(b.cwd || b.workspaceRoot || b.workspacePaths?.[0] || ''); const name = String(b.hook_event_name || b.hookEventName || '').toLowerCase(); if (!key || !name) return false;
     let state = EVENTS[name]; const kind = b.notification_type || b.notificationType || ''; if (name === 'notification') state = /permission|elicit|needs_input/i.test(kind) ? 'waiting' : undefined; if (!state) return false; if (state === 'gone') { const had = this.told.delete(key); this.keep([...this.told.values()]); return had; }
-    const old = this.told.get(key); const now = this.now(); this.told.set(key, { key, ai, cwd: cwd || old?.cwd || '', title: '', state, needs: state === 'waiting' ? 'ok' : null, where: null, startedAt: old?.startedAt || now, since: old?.state === state ? old.since : now, heard: now });
+    const old = this.told.get(key); const now = this.now(); this.told.set(key, { key, ai, cwd: cwd || old?.cwd || '', title: '', state, needs: state === 'waiting' ? 'ok' : null, where: null, file: String(b.transcript_path || b.transcriptPath || '').slice(0, 600) || old?.file || '', startedAt: old?.startedAt || now, since: old?.state === state ? old.since : now, heard: now });
     if (this.told.size > 200) this.told.delete(this.told.keys().next().value); this.keep([...this.told.values()]); return true;
   }
 
@@ -58,7 +59,7 @@ export class SessionBook {
       const x = doing.has(x0.pid) ? { ...x0, where: doing.get(x0.pid), own: true } : x0;
       const p = this.seen.get(x.key); const since = x.since || (p?.state === x.state ? p.since : now); this.seen.set(x.key, { state: x.state, since });
       const job = jobs.get(x.key) || (workDir && x.cwd && inside(x.cwd, workDir) ? path.basename(path.relative(workDir, x.cwd).split(path.sep)[0]) : null); const pr = projectFor(x.cwd, projects);
-      return { key: x.key, ai: x.ai, title: x.title, state: x.state, needs: x.needs, where: x.where, since, startedAt: x.startedAt, project: pr?.id || null, folder: path.basename(path.resolve(x.cwd || '.')), job, own: Boolean(x.own), go: ways(x) };
+      return { key: x.key, ai: x.ai, title: x.title, state: x.state, needs: x.needs, where: x.where, since, startedAt: x.startedAt, project: pr?.id || null, folder: path.basename(path.resolve(x.cwd || '.')), job, own: Boolean(x.own), hand: Boolean(agentOf(x.ai)?.copies || x.file), go: ways(x) };
     });
     if (this.seen.size > 400) this.seen = new Map([...this.seen].slice(-200));
     const rank = { waiting: 0, busy: 1, idle: 2 }; return rows.sort((a, b) => rank[a.state] - rank[b.state] || b.since - a.since);

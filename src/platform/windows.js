@@ -2,7 +2,7 @@
 // ports, per-process GPU memory (performance counters, because nvidia-smi
 // reports N/A per process under WDDM), disks, scheduled tasks and the
 // Startup folder.
-import { powershellJson, powershell } from '../util/exec.js';
+import { powershellJson, powershell, run } from '../util/exec.js';
 
 const SNAPSHOT = String.raw`
 $taskNames = @(); if ($env:LD_ARG_tasks) { $taskNames = $env:LD_ARG_tasks | ConvertFrom-Json }
@@ -57,6 +57,14 @@ if ($env:LD_ARG_gpuGeneric -eq 'true') {
 $disks = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used -ne $null -and ($_.Used + $_.Free) -gt 0 } | ForEach-Object {
   [pscustomobject]@{ name=$_.Name; usedGB=[math]::Round($_.Used/1GB,1); freeGB=[math]::Round($_.Free/1GB,1) }
 })
+# Bytes through every card that leads out of the house; tunnels run through one of those
+$net = @()
+try {
+  $net = @(foreach ($i in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    if ($i.OperationalStatus -ne 'Up' -or (24,53,131) -contains [int]$i.NetworkInterfaceType -or -not $i.GetIPProperties().GatewayAddresses.Count) { continue }
+    $st = $i.GetIPStatistics(); [pscustomobject]@{ id=$i.Id; rx=$st.BytesReceived; tx=$st.BytesSent }
+  })
+} catch { }
 # The Task Scheduler COM API answers in milliseconds; Get-ScheduledTask takes
 # about a second per task. The cmdlet stays as the fallback (tasks in subfolders).
 $ts = $null; try { $ts = New-Object -ComObject Schedule.Service; $ts.Connect(); $tsRoot = $ts.GetFolder('\') } catch { $ts = $null }
@@ -81,7 +89,7 @@ function Lnk($f, $enabled) { $l = $sh.CreateShortcut($f.FullName); [pscustomobje
 $startup = @()
 $startup += @(Get-ChildItem $startupDir -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $true })
 $startup += @(Get-ChildItem (Join-Path $startupDir 'LocalDeck-disabled') -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { Lnk $_ $false })
-[pscustomobject]@{ at=(Get-Date).ToString('o'); processes=$procs; listen=$listen; gpuProcesses=$gpuList; gpuAdapters=$gpuAdapters; gpuUsage=$gpuUsage; gpuEngines=$gpuEngines; gpuEnginesAt=$gpuEnginesAt; disks=$disks; tasks=$tasks; startup=$startup; startupDir=$startupDir } | ConvertTo-Json -Depth 4 -Compress
+[pscustomobject]@{ at=(Get-Date).ToString('o'); processes=$procs; listen=$listen; gpuProcesses=$gpuList; gpuAdapters=$gpuAdapters; gpuUsage=$gpuUsage; gpuEngines=$gpuEngines; gpuEnginesAt=$gpuEnginesAt; net=$net; disks=$disks; tasks=$tasks; startup=$startup; startupDir=$startupDir } | ConvertTo-Json -Depth 4 -Compress
 `;
 
 export async function snapshot({ taskNames = [] } = {}) {
@@ -91,7 +99,7 @@ export async function snapshot({ taskNames = [] } = {}) {
 }
 
 function normalize(d) {
-  for (const k of ['processes', 'listen', 'gpuProcesses', 'gpuAdapters', 'gpuUsage', 'gpuEngines', 'disks', 'tasks', 'startup']) d[k] = d[k] ? [].concat(d[k]) : [];
+  for (const k of ['processes', 'listen', 'gpuProcesses', 'gpuAdapters', 'gpuUsage', 'gpuEngines', 'net', 'disks', 'tasks', 'startup']) d[k] = d[k] ? [].concat(d[k]) : [];
   return { ok: true, ...d };
 }
 
@@ -151,12 +159,32 @@ export class SnapshotWorker {
   stop() { try { this.child?.kill(); } catch { /* already gone */ } this.child = null; }
 }
 
-// netstat is ~100 ms; Get-NetTCPConnection is ~1.5 s.
-export async function listeningPorts() {
-  const { run } = await import('../util/exec.js');
-  const r = await run('netstat.exe', ['-ano', '-p', 'TCP'], { timeout: 10000 });
-  const r6 = await run('netstat.exe', ['-ano', '-p', 'TCPv6'], { timeout: 10000 });
-  return parseNetstat(r.stdout + '\n' + r6.stdout);
+// Who listens and who talks to whom. netstat is ~100 ms; Get-NetTCPConnection is
+// ~1.5 s. IPv4 and IPv6 are read apart. A half that fails, or comes back empty
+// though it never was, counts as what it said last: otherwise every program
+// that listens only there would look as if it had stopped at once.
+export class Sockets {
+  constructor({ exec = run } = {}) { this.exec = exec; this.last = {}; }
+  async half(proto) {
+    for (let i = 0; i < 2; i++) {
+      const r = await this.exec('netstat.exe', ['-ano', '-p', proto], { timeout: 10000 }); const listen = r.ok ? parseNetstat(r.stdout) : [];
+      if (listen.length) return (this.last[proto] = { listen, talks: parseTalks(r.stdout) });
+      if (!this.last[proto] && proto !== 'TCP') break; // no IPv6 on this computer
+    }
+    return { listen: this.last[proto]?.listen || [], talks: [] };
+  }
+  async read() { const [a, b] = await Promise.all([this.half('TCP'), this.half('TCPv6')]); return { listen: [...a.listen, ...b.listen], talks: [...a.talks, ...b.talks] }; }
+}
+
+// Connections from one program here to a port here: { pid, port }.
+export function parseTalks(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.trim().split(/\s+/); if (m.length < 5 || !/^TCP/i.test(m[0]) || m[3] !== 'ESTABLISHED') continue;
+    const cut = (a) => [a.slice(0, a.lastIndexOf(':')), Number(a.slice(a.lastIndexOf(':') + 1))]; const [from] = cut(m[1]); const [to, port] = cut(m[2]);
+    if (from === to && Number(m[4]) > 4) out.push({ pid: Number(m[4]), port });
+  }
+  return out;
 }
 
 export function parseNetstat(text) {

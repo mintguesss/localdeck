@@ -141,7 +141,7 @@ node bin/localdeck.js serve
 
 ## 補充
 
-每天實際在用的是 Windows 加 NVIDIA。Linux、macOS、AMD 和 Apple 晶片也支援，有 CI 或範例輸出的測試，但真機驗證比較少，[歡迎回報](https://github.com/mintguesss/localdeck/issues)。
+每天實際在用的是 Windows 加 NVIDIA。每次推送也會在真的 Linux 和 macOS 機器上跑一遍。AMD 顯卡、多張顯卡和 Apple 晶片的顯示數字目前是用替身或範例輸出測的，還沒在真的硬體上試過，[歡迎回報](https://github.com/mintguesss/localdeck/issues)。
 
 - [完整說明](docs/reference.zh-TW.md)：每個功能怎麼運作
 - [Reference（英文）](docs/reference.md)：所有設定欄位和 API

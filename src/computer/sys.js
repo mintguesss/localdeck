@@ -269,10 +269,12 @@ async function power(action, sec = 0) {
 }
 // Holds sleep off for as long as the helper lives; it ends with LocalDeck.
 const AWAKE = "Add-Type -Name P -Namespace Ld -MemberDefinition '[DllImport(\"kernel32\")] public static extern uint SetThreadExecutionState(uint f);'; [void][Ld.P]::SetThreadExecutionState([uint32]'0x80000001'); while ([Console]::In.ReadLine() -ne $null) { }";
-function stayAwake() {
-  const o = { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] };
+// lost(why) is called when the helper goes away on its own: not installed, or
+// the system doesn't let it.
+function stayAwake(lost = () => {}) {
+  const o = { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] }; let over = false; let err = ''; const gone = (why) => { if (!over) { over = true; lost(String(why || '').trim().split(/\r?\n/)[0].slice(0, 200)); } };
   const c = isWindows ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(AWAKE, 'utf16le').toString('base64')], o) : isMac ? spawn('caffeinate', ['-i', '-w', String(process.pid)], o) : spawn('systemd-inhibit', ['--what=sleep:idle', '--who=LocalDeck', '--why=work in progress', 'cat'], o);
-  c.on('error', () => {}); return () => { try { c.stdin.end(); } catch { /* gone */ } c.kill(); };
+  c.stderr?.on('data', (d) => { err = (err + d).slice(-1000); }); c.on('error', (e) => gone(e.message)); c.on('close', () => gone(err)); c.stdin?.on('error', () => {}); return () => { over = true; try { c.stdin.end(); } catch { /* gone */ } c.kill(); };
 }
 
 export function wakePacket(mac) {

@@ -1,4 +1,4 @@
-// The Computer page: one tab with nine small sections. Nothing here changes the
+// The Computer page: one tab with ten small sections. Nothing here changes the
 // machine directly: every action goes through confirmRun(), which first asks the
 // server what exactly would happen, shows it, and only then runs that plan.
 import { t, getLang } from './i18n.js';
@@ -9,11 +9,12 @@ import { pool, radar, tanks, tiles } from './pictures.js';
 import { recall, remember } from './ahead.js';
 import { rig, sceneUpdate } from './scene.js';
 import { bootBody, bootGo } from './startup.js';
+import { vitals } from './vitals.js';
 
 // 1 GB = 1024³ here, so the numbers match what Windows Explorer shows
 const bytes = (b) => (b == null ? '–' : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.ceil(b / 1024))} KB`);
 
-const TABS = ['home', 'space', 'memory', 'startup', 'updates', 'network', 'backup', 'power', 'auto'];
+const TABS = ['home', 'space', 'memory', 'history', 'startup', 'updates', 'network', 'backup', 'power', 'auto'];
 const C = { tab: 'home', data: {}, root: null, path: null, pick: new Set(), upd: new Set(), wait: new Set(), again: new Set(), opening: false, turn: 0, memDays: 0 };
 const has = (k) => t(k) !== k;
 const tx = (k, v, or = '') => (has(k) ? t(k, v) : or);
@@ -259,7 +260,7 @@ async function power() {
   const d = await get('power'); if (!d) return; const w = [['lock', '🔒'], ['sleep', '☾'], ['restart', '↻'], ['shutdown', '⏻']];
   body(card(t('power_now'), html`<p class="muted small" style="margin-top:0">${t('power_hint')}</p><div class="row"><label class="row small">${t('in')} <select id="pwIn">${[60, 300, 900, 1800, 3600, 7200].map((s) => html`<option value="${s}">${s < 3600 ? `${s / 60} ${t('unit_min')}` : `${s / 3600} ${t('unit_hours')}`}</option>`)}</select></label>${w.map(([a, i]) => html`<button class="btn ${a === 'lock' ? '' : 'danger'}" data-pw="${a}"><span aria-hidden="true">${i}</span> ${t(`pw_${a}`)}</button>`)}</div>
       ${d.wake.length ? html`<div class="mt small muted">${t('wake_title')}</div><div class="row">${d.wake.map((x) => html`<button class="btn sm" data-wake="${x.name}">${t('pw_wake')}: ${x.name}</button>`)}</div>` : html`<div class="faint small mt">${t('wake_none')}</div>`}`),
-    card(t('stay_awake'), html`<div class="form">${['off', 'busy', 'always'].map((k) => html`<label class="row"><input type="radio" class="cb" name="aw" value="${k}" ${d.keepAwake === k ? raw('checked') : ''}> <span>${t(`aw_${k}`)}</span></label>`)}</div><div class="faint small mt">${d.awake ? t('awake_now') : ''}${d.busy.length ? ` ${t('busy_with', { x: d.busy.join(', ') })}` : ''}</div>`),
+    card(t('stay_awake'), html`<div class="form">${['off', 'busy', 'always'].map((k) => html`<label class="row"><input type="radio" class="cb" name="aw" value="${k}" ${d.keepAwake === k ? raw('checked') : ''}> <span>${t(`aw_${k}`)}</span></label>`)}</div><div class="faint small mt">${d.awake ? t('awake_now') : d.awakeNo != null ? t('awake_no', { x: d.awakeNo || '–' }) : ''}${d.busy.length ? ` ${t('busy_with', { x: d.busy.join(', ') })}` : ''}</div>`),
     card(t('sleep_at'), html`<p class="muted small" style="margin-top:0">${t('sleep_at_hint')}</p><div class="list">${d.sleepAt.map((s, i) => html`<div class="it"><b class="num">${s.at}</b><span class="grow small muted">${s.days?.length ? s.days.map((x) => t(x)).join(' ') : t('every_day')}</span><button class="btn sm" data-sx="${i}">${t('remove')}</button></div>`)}</div><form id="slForm" class="row mt"><input type="time" name="at" required aria-label="${t('time')}" value="02:00"><button class="btn sm" type="submit">＋ ${t('add')}</button></form>`));
   bind('[data-pw]', (x) => confirmRun('power', { action: x.pw, delaySec: Number($('#pwIn').value) })); bind('[data-wake]', (x) => confirmRun('power', { action: 'wake', mac: x.wake }));
   $('#pcBody').querySelectorAll('[name=aw]').forEach((r) => { r.onchange = async () => { await saveSettings({ power: { keepAwake: r.value } }); setTimeout(power, 300); }; });
@@ -284,5 +285,5 @@ async function auto() {
   f.onsubmit = (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); const used = new Set(d.rules.map((r) => r.id)); save([...d.rules, { id: slug(v.name, used), name: v.name, when: { type: v.when, value: UNIT[v.when] ? Number(v.value) : v.value, ...(v.drive ? { drive: v.drive } : {}) }, do: { type: v.do, ...(v.do === 'notify' ? { text: v.target } : { target: v.target, ...(v.on ? { on: v.on } : {}) }) } }]); };
 }
 
-const VIEW = { home, space, memory, startup, updates, network, backup, power, auto };
+const VIEW = { home, space, memory, history: () => vitals(body, get), startup, updates, network, backup, power, auto };
 

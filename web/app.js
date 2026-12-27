@@ -1,6 +1,7 @@
 import { t, setLang, getLang } from './i18n.js';
 import { loadReport, reportView, loadOom, oomView, loadModes, modeCard, modeBar, editModes, loadBackups, loadPlugins, setupStart, setupTick } from './features.js';
 import { loginForm, pairFromLink, pairCard } from './signin.js';
+import { tipsBox } from './tips.js';
 import { aboutSvc, leadBox, linesAhead, nowBox, pulse, svcTiles, svcCards, svcLine, fold } from './pages.js';
 import { projects, projectsBind, projectsPick, projectsSkeleton, nextBox } from './projects.js';
 import { folio, folioBind, folioPick, folioSkeleton, works } from './folio.js';
@@ -250,7 +251,7 @@ const SKELETON = {
       <section class="glass card" id="peersCard" hidden><h2>${t('machines')}<span class="spacer"></span><a class="btn sm" id="allLink" href="#all">${t('all_t')}</a></h2><div class="list" id="peersBox"></div></section>
       <section class="glass card" id="digestCard" hidden><h2>${t('digest')}</h2><div id="digestBox"></div></section>
     </div></div>`,
-  services: () => html`<div class="stack"><section class="glass card slim" id="svcTools"></section><section class="glass card calm" id="svcLine" hidden></section><div class="stack" id="svcCards"></div><section class="glass card"><h2>${t('modes')}<span class="spacer"></span><button class="btn sm" id="modeEdit">${t('edit_modes')}</button></h2><div id="modeBox"></div></section></div>`,
+  services: () => html`<div class="stack"><section class="glass card slim" id="svcTools"></section><section class="glass card calm" id="svcTips" hidden></section><section class="glass card calm" id="svcLine" hidden></section><div class="stack" id="svcCards"></div><section class="glass card"><h2>${t('modes')}<span class="spacer"></span><button class="btn sm" id="modeEdit">${t('edit_modes')}</button></h2><div id="modeBox"></div></section></div>`,
   gpu: () => html`<div class="stack">
     <div class="grid g-hero">
       <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
@@ -281,7 +282,7 @@ const SKELETON = {
 const UPDATE = {
   all() { allView(); },
   overview() { leadBox(); aiBar(); modeBar(); nowBox(); vramHero(); schedBox(); history(); svcTiles(); machines(); nextBox(); },
-  services() { modeCard(); svcLine(); svcCards(); },
+  services() { modeCard(); tipsBox(); svcLine(); svcCards(); },
   setup() { setupTick(); },
   computer() { computerUpdate(); maint(); },
   gpu() { vramHero(); schedBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },

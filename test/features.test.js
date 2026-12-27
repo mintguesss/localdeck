@@ -182,12 +182,13 @@ test('peers: the read-only token is enough, and each failure is named', async ()
 
 // ---------- POSIX & other GPUs ----------
 test('posix parsers: ps, ss, lsof, df, systemctl, launchctl', () => {
-  const ps = parsePs('    1     0  1024 systemd /sbin/init splash\n  812     1 204800 node /usr/bin/node /srv/app/server.js --port 3000\n');
+  const ps = parsePs('    1     0  1024 /sbin/init splash\n  812     1 204800 /usr/bin/node /srv/app/server.js --port 3000\n', '    1 systemd\n  812 node\n'); const app = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'; const mac = parsePs(`   90     1 1024 ${app} --type=x\n   91     1 1024 -zsh\n`, `   90 ${app}\n   91 -zsh\n`); assert.deepEqual([mac[0].name, mac[0].exe, mac[0].cmd, mac[1].name, mac[1].exe], ['Google Chrome', app, `${app} --type=x`, '-zsh', null]); assert.equal(parsePs('5 1 10 /usr/bin/cat x')[0].name, 'cat', 'without the second list'); assert.equal(parsePs('5 1 10 /usr/bin/node a.js', '5 MainThread')[0].name, 'node'); assert.equal(parsePs('5 1 10 node a.js', '5 MainThread', () => '/opt/my apps/node')[0].exe, '/opt/my apps/node');
   assert.deepEqual(ps[1], { pid: 812, ppid: 1, name: 'node', exe: '/usr/bin/node', cmd: '/usr/bin/node /srv/app/server.js --port 3000', wsMB: 200 });
   const ss = parseSs('LISTEN 0      511        127.0.0.1:8800      0.0.0.0:*    users:(("node",pid=812,fd=21))\nLISTEN 0 4096 [::]:22 [::]:*\n');
   assert.deepEqual(ss, [{ addr: '127.0.0.1', port: 8800, pid: 812 }, { addr: '::', port: 22, pid: null }]);
   assert.deepEqual(parseLsof('p812\nf21\nn127.0.0.1:8800\np90\nn*:5000\n'), [{ addr: '127.0.0.1', port: 8800, pid: 812 }, { addr: '0.0.0.0', port: 5000, pid: 90 }]);
   const df = parseDf('Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/nvme0n1p2 488245288 200000000 288245288 41% /\ntmpfs 8000000 0 8000000 0% /run\n/dev/sda1 976762584 500000000 476762584 52% /data\n');
+  assert.deepEqual(parseDf('Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s1s1 482797652 10485760 209715200 5% /\n/dev/disk3s5 482797652 240000000 209715200 54% /System/Volumes/Data\n/dev/disk5s1 976000000 100000000 876000000 11% /Volumes/Backup\n').map((d) => [d.name, d.usedGB, d.freeGB]), [['/', 260.4, 200], ['/Volumes/Backup', 95.4, 835.4]], 'a Mac has one disk, not two');
   assert.deepEqual(df.map((d) => d.name), ['/', '/data']);
   const sc = parseSystemctlShow('Id=web.service\nLoadState=loaded\nActiveState=active\nUnitFileState=enabled\n\nId=gone.service\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n');
   assert.deepEqual(sc, [{ name: 'web.service', exists: true, state: 'Running', enabled: true }, { name: 'gone.service', exists: false, state: 'inactive', enabled: false }]);

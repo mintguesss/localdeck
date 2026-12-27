@@ -22,6 +22,11 @@ jobs:
       # really deletes, ends and switches things, on a machine that is thrown away afterwards
       - if: runner.os == 'Windows'
         run: node test/os-windows.mjs
+      - if: runner.os != 'Windows'
+        run: node test/os-unix.mjs
+      # the whole program with two NVIDIA and two AMD cards, played by stand-ins for their tools
+      - if: runner.os == 'Linux'
+        run: node test/os-gpus.mjs
   # builds the container and checks that it really starts and answers
   container:
     runs-on: ubuntu-latest

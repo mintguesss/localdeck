@@ -281,6 +281,10 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/gpu/oom' && req.method === 'GET') return send(res, 200, hub.ooms), true;
   if ((m = p.match(/^\/api\/gpu\/oom\/([^/]+)\/(apply|dismiss)$/)) && req.method === 'POST') { const id = decodeURIComponent(m[1]); const r = m[2] === 'apply' ? hub.applyOomFix(id, actor) : hub.dismissOom(id); return send(res, r.ok ? 200 : 400, r), true; }
 
+  // ---- settings LocalDeck proposes ----
+  if (p === '/api/tips' && req.method === 'GET') return send(res, 200, hub.advisor.list), true;
+  if (p === '/api/tips' && req.method === 'POST') { const b = await body(req); const key = String(b.key || ''); const r = b.no === true ? hub.dropTip(key) : hub.takeTip(key, { other: b.other === true, name: b.name, actor }); return send(res, r.ok ? 200 : 409, r), true; }
+
   // ---- modes ----
   if (p === '/api/modes' && req.method === 'GET') return send(res, 200, { modes: hub.modes(), active: hub.mode }), true;
   if (p === '/api/modes' && req.method === 'PUT') {

@@ -2,6 +2,7 @@
 // (returns what would happen and a one-time id) and run (that id only).
 import { saveConfig, validate, merge } from '../config.js';
 import { WHEN, DO } from '../computer/automation.js';
+import { vitalsCsv } from '../computer/vitals.js';
 
 const str = (v, n = 200) => String(v ?? '').trim().slice(0, n);
 const days = (v) => (Array.isArray(v) ? v.map((d) => String(d).slice(0, 3).toLowerCase()).filter((d) => ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].includes(d)) : []);
@@ -43,6 +44,8 @@ export async function computerRoutes({ req, res, p, url, hub, config, send, body
     if (part === 'cleanup') return ok(await c.cleanupNow(url.searchParams.get('ahead') ? 86400000 : undefined));
     if (part === 'apps') return ok(c.appList());
     if (part === 'memory') return ok(c.memReport(Math.min(90, Math.max(0.05, Number(url.searchParams.get('days')) || 7))));
+    if (part === 'history') return ok(c.vitalsReport(Math.min(90, Math.max(0.05, Number(url.searchParams.get('days')) || 1))));
+    if (part === 'history.csv') { const days = Math.min(90, Math.max(0.05, Number(url.searchParams.get('days')) || 30)); res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="localdeck-computer.csv"', 'cache-control': 'no-store' }); res.end(vitalsCsv(c.vitals.read(Date.now() - days * 86400000))); return true; }
     if (part === 'startup') return ok(await c.startupNow(url.searchParams.get('ahead') ? 86400000 : undefined));
     if (part === 'updates') return ok(c.updates || { at: null, items: [] });
     if (part === 'network') return ok(c.network());

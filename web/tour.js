@@ -53,11 +53,12 @@ function bring(el) {
 }
 async function go(i) {
   const { x, list } = T; if (!x || i < 0 || i >= list.length) return; const back = i < T.i; const d = box(); const me = ++T.turn; const on = () => T.x && T.turn === me; clearTimeout(T.timer); T.i = i; const { sel, panel: pane, when } = list[i]; const page = where(list[i].page); T.at = page;
-  const same = !page || open() === page; if (!same || !sel || pane !== T.up) { d.classList.add('shut'); T.el = null; } card(true);
+  const same = !page || open() === page; const out = () => { list.splice(i, 1); return go(Math.max(0, Math.min(list.length - 1, back ? i - 1 : i))); }; // not on the page at the moment: it is no step then
+  if (same && when === '?' && i && !pane && !look(sel)) return out(); if (!same || !sel || pane !== T.up) { d.classList.add('shut'); T.el = null; } card(true);
   if (!same) { T.going = true; location.hash = `#${page}`; await nap(60); T.going = false; } if (!on()) return; await panel(pane); if (!on()) return;
   if (sel) {
     let el = null; const most = when === '?' ? 12 : 70; for (let n = 0; n < most && on() && !(el = look(sel)); n++) await nap(100); if (!on()) return;
-    if (!el && when === '?' && list.length > 1) { list.splice(i, 1); return go(Math.max(0, Math.min(list.length - 1, back ? i - 1 : i))); } // not on the page at the moment: it is no step then
+    if (!el && when === '?' && list.length > 1) return out();
     T.miss = !el;
     if (el) { bring(el);
       let was = ''; for (let n = 0, still = 0; n < 90 && still < 6 && on(); n++) { await frame(); if (!el.isConnected) el = look(sel) || el; const r = el.getBoundingClientRect(); const now = `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.height / 8)}`; still = now === was ? still + 1 : 0; was = now; } }

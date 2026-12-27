@@ -55,6 +55,7 @@ export const AGENTS = [
     },
     // one more turn in a conversation that exists: with everything it had, and
     // nobody there to be asked, so whatever would ask is refused
+    copies: true,
     carry({ resume, fork, can, turns, session, model }) {
       const a = ['-p', '--output-format', 'stream-json', '--verbose', '--max-turns', String(turns), ...(resume ? ['--resume', resume, ...(fork ? ['--fork-session'] : [])] : ['--session-id', session])]; if (model) a.push('--model', model);
       a.push('--permission-mode', can === 'look' ? 'dontAsk' : can === 'auto' ? 'auto' : 'acceptEdits'); if (can !== 'look') a.push('--allowedTools', ...TESTS.flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`]));
@@ -81,7 +82,9 @@ export const AGENTS = [
       if (e.type === 'turn.completed') return [{ type: 'final', text: '' }];
       return [];
     },
-    carry({ resume, can, cwd, model }) { return { args: ['exec', '--json', '--skip-git-repo-check', '--sandbox', can === 'look' ? 'read-only' : 'workspace-write', '-C', cwd, ...(model ? ['-m', model] : []), ...(resume ? ['resume', resume] : []), '-'], stdin: 'text' }; },
+    // a copy of a conversation: `codex exec fork`, since August 2026
+    copies: true,
+    carry({ resume, fork, can, cwd, model }) { return { args: ['exec', '--json', '--skip-git-repo-check', '--sandbox', can === 'look' ? 'read-only' : 'workspace-write', '-C', cwd, ...(model ? ['-m', model] : []), ...(fork ? ['--ephemeral'] : []), ...(resume ? [fork ? 'fork' : 'resume', resume] : []), '-'], stdin: 'text' }; },
     resume: (id) => `codex resume ${id}`,
   },
   {
@@ -104,7 +107,7 @@ export const AGENTS = [
       if (e.type === 'end') return [{ type: 'session', id: e.sessionId }, { type: 'final', text: '', cut: e.stopReason === 'max_turn_requests' }];
       return [];
     },
-    again: (id) => ['--resume', id], resume: (id) => `grok --resume ${id}`,
+    copies: true, again: (id, fork) => ['--resume', id, ...(fork ? ['--fork-session'] : [])], resume: (id) => `grok --resume ${id}`,
   },
   {
     // Google moved personal accounts from Gemini CLI to this one in June 2026
@@ -138,7 +141,7 @@ export const AGENTS = [
   },
 ];
 // flags for carrying a conversation on (or, without one, for starting it)
-export const carryArgs = (agent, o) => { if (agent.carry) return agent.carry(o); const p = agent.args({ ...o, mode: o.can === 'look' ? 'look' : 'change', tests: agent.tests }); return { ...p, args: [...p.args, ...(o.resume ? agent.again(o.resume) : [])] }; };
+export const carryArgs = (agent, o) => { if (agent.carry) return agent.carry(o); const p = agent.args({ ...o, mode: o.can === 'look' ? 'look' : 'change', tests: agent.tests }); return { ...p, args: [...p.args, ...(o.resume ? agent.again(o.resume, o.fork) : [])] }; };
 export const agentOf = (id) => AGENTS.find((a) => a.id === id) || null;
 // LocalDeck's own read-only tools (src/mcp/server.js)
 export const LOOKUPS = ['localdeck_status', 'localdeck_gpu', 'localdeck_service_log', 'localdeck_projects', 'localdeck_maintenance', 'localdeck_computer', 'localdeck_todos'];

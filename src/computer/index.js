@@ -17,6 +17,7 @@ import { openPorts, track } from './network.js';
 import { atRisk, compare, runCopy } from './copies.js';
 import { Automation } from './automation.js';
 import { UsageLog, usageReport } from '../gpu/usage.js';
+import { HardwareMonitor, NetRate, VitalsLog, vitalsReport } from './vitals.js';
 import { realSys } from './sys.js';
 import { refreshOf } from '../config.js';
 
@@ -36,6 +37,7 @@ export class Computer {
     this.jobs = []; this.lists = {}; this.scans = {}; this.apps = []; this.ports = []; this.portBook = hub.loadJson('ports.json', {});
     const h = hub.loadJson('health.json', null); this.health = h; this.updates = hub.loadJson('updates.json', null); this.copyLog = hub.loadJson('copies.json', {});
     this.usage = new UsageLog({ stateDir: hub.config.stateDir, keepDays: hub.config.history?.keepDays || 30, name: 'ram' }); this.memHistory = [];
+    this.vitals = new VitalsLog({ stateDir: hub.config.stateDir, keepDays: hub.config.history?.keepDays || 30 }); this.rate = new NetRate(); this.monitor = new HardwareMonitor();
     this.auto = new Automation({ run: (r) => this.runRule(r), now }); this.lowMem = 0; this.pendingPower = null; this.awake = null; this.sleptOn = null; this.slow = null;
   }
   get cfg() { return this.hub.config.computer || {}; }
@@ -62,6 +64,12 @@ export class Computer {
     const running = new Set(procs.map((p) => baseName(p.name).toLowerCase()));
     this.auto.tick(this.cfg.automations, { running, disks: disks || [], memFreeMB: m?.freeMB, gpu, statuses, now }).catch((e) => this.hub.logger.warn(`automation: ${e.message}`));
   }
+  // Processor, temperatures and network for the long record; and what they are right now.
+  async record({ now, cpuPct, snap, gpus }) {
+    if (!this.on) return; const net = snap.ok ? this.rate.add(snap.net, now.getTime()) : null; const cpuC = snap.cpuC ?? (this.sys.platform === 'win32' ? await this.monitor.read() : null);
+    this.vitals.add({ t: now.getTime(), cpu: cpuPct, by: this.busy || [], net, gpus, cpuC }); this.nowVitals = { cpu: cpuPct, cpuC, down: net ? Math.round(net.downPs) : null, up: net ? Math.round(net.upPs) : null, gpus: gpus.filter((g) => g.tempC != null).map((g) => ({ i: g.index, name: g.name, c: g.tempC })) };
+  }
+  vitalsReport(days) { const to = this.now().getTime(); const from = to - days * 86400000; return { ...vitalsReport(this.vitals.read(from, to), { from, to }), now: this.nowVitals || null, os: this.sys.platform, keepDays: this.vitals.keepDays }; }
   // Processor share per app since the last look, from each process's CPU time.
   cpuBy(procs, owner, at) {
     const prev = this.cpuSeen; const cur = new Map(procs.filter((p) => Number.isFinite(p.cpu)).map((p) => [p.pid, p.cpu])); if (!cur.size) return this.busy || [];
@@ -89,7 +97,10 @@ export class Computer {
     const sc = this.hub.scheduler; const out = (sc?.last?.demands || []).map((d) => this.hub.service(d.owner)?.name || d.reason);
     if (this.hub.mode?.running) out.push(this.hub.mode.name); for (const j of this.jobs) if (j.status === 'running') out.push(j.kind); return [...new Set(out)];
   }
-  setAwake(want) { if (want && !this.awake) this.awake = this.sys.stayAwake(); else if (!want && this.awake) { this.awake(); this.awake = null; } }
+  setAwake(want) {
+    if (!want) { this.awakeNo = null; if (this.awake) { this.awake(); this.awake = null; } return; } const t = this.now().getTime(); if (this.awake || (this.awakeNo && t - this.awakeNo.at < 600000)) return; // it did not work a moment ago
+    this.awakeNo = null; const stop = this.sys.stayAwake((why) => { if (this.awake !== stop) return; this.awake = null; this.awakeNo = { at: this.now().getTime(), why }; }); this.awake = stop;
+  }
   sleepOnTime(now, busy) {
     const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`; const key = `${now.toDateString()} ${hm}`;
     const s = (this.cfg.power?.sleepAt || []).find((x) => x.enabled !== false && x.at === hm && (!x.days?.length || x.days.includes(DAYS[now.getDay()])));
@@ -116,7 +127,7 @@ export class Computer {
     else out = await h.act(r.do.target, r.do.type, { actor: 'automation' });
     h.audit({ actor: 'automation', action: r.do.type, service: r.do.target || r.id, ok: out.ok, message: out.message }); return out;
   }
-  stop() { this.setAwake(false); clearTimeout(this.pendingPower?.timer); this.usage.flush(); for (const j of this.jobs) j.abort?.abort(); }
+  stop() { this.setAwake(false); clearTimeout(this.pendingPower?.timer); this.usage.flush(); this.vitals.flush(); for (const j of this.jobs) j.abort?.abort(); }
 
   // ---- background work ----
   job(kind, title, fn) {
@@ -214,7 +225,7 @@ export class Computer {
   sameDisk(a, b) { const l = this.health?.raw?.letters || []; const id = (p) => l.find((x) => x.letter.toUpperCase() === String(p)[0].toUpperCase())?.disk; return id(a) != null && id(a) === id(b); }
   copies() { return (this.cfg.backups || []).map((b) => { const l = this.copyLog[b.id]; const due = (b.everyDays || 7) * 86400000; return { ...b, name: b.name || b.id, last: l?.at || null, lastResult: l || null, sameDisk: this.sameDisk(b.from, b.to), overdue: Boolean(b.everyDays) && (!l?.okAt || this.now() - Date.parse(l.okAt) > due * 1.5) }; }); }
   backupInfo() { return { copies: this.copies(), atRisk: atRisk(this.hub.projects) }; }
-  powerInfo() { const p = this.pendingPower; return { pending: p ? { action: p.action, at: p.at } : null, awake: Boolean(this.awake), busy: this.busyWith(), keepAwake: this.cfg.power?.keepAwake || 'off', sleepAt: this.cfg.power?.sleepAt || [], wake: (this.hub.config.peers || []).filter((x) => x.mac).map((x) => ({ name: x.name })) }; }
+  powerInfo() { const p = this.pendingPower; return { pending: p ? { action: p.action, at: p.at } : null, awake: Boolean(this.awake), awakeNo: this.awakeNo?.why ?? null, busy: this.busyWith(), keepAwake: this.cfg.power?.keepAwake || 'off', sleepAt: this.cfg.power?.sleepAt || [], wake: (this.hub.config.peers || []).filter((x) => x.mac).map((x) => ({ name: x.name })) }; }
   schedulePower(action, sec, actor = 'ui') {
     this.cancelPower(null); const at = new Date(this.now().getTime() + sec * 1000).toISOString();
     const timer = setTimeout(async () => { this.pendingPower = null; const r = await this.sys.power(action, 5); this.hub.audit({ actor, action: `power-${action}`, ok: r.ok, message: r.message }); }, sec * 1000); timer.unref?.();

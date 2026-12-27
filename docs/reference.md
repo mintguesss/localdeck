@@ -55,6 +55,7 @@
   It supports Task Scheduler, the Startup folder, pm2, Docker, systemd `--user`, launchd, or a plain command.
 - **Discover and add.** It finds programs that are listening but not listed yet: pm2 apps, Docker containers, scheduled tasks, shortcuts and `.project.yml` files. One click opens them in a prefilled form.
 - **Dependencies.** "The web app needs the database": starting one starts the other first and waits until it answers; stopping one that others need asks you first.
+- **Suggests what to set up.** It watches for two weeks and proposes: restart this one after a crash (it stopped three times), start that one first (they talk to each other), check these for an answer, keep this group as a mode. Each comes with what it saw. Nothing changes until you agree, and a "no" is final.
 - **Restart on crash and one-click deploy.** Each service can opt in to restart on crash, capped per hour. A deploy runs `git pull`, your build steps and a restart.
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
 - **Daily digest.** One message a morning: what was down, crashes, VRAM peak, AI calls, disk space.
@@ -65,6 +66,7 @@
 
 - **The whole computer, not just the GPU.** Why is it slow right now, what takes up the disk (named in plain words, both drives in seconds), caches that are safe to clean, who uses the memory, what starts with the computer, software updates, open ports, folder backups, sleep and shutdown from your phone, and simple "when this, do that" rules. See [Computer](#computer).
 - **Who uses what.** The overview names the programs behind the processor, the graphics card (on Windows, counted the way Task Manager does), memory and each drive. The Models page groups weight files into models, says what each one does, and shows which project uses it and in which file.
+- **A month of processor, temperature and network.** One line a minute on one time axis: the busiest hour and who it was, the hottest moment, how much went through the network each day. CSV export.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
 - **Alerts** to ntfy, Telegram, Discord or any webhook.
 
@@ -237,6 +239,7 @@ Usage is sampled, not traced: it knows what each update saw (every 8 s), so a sp
 
 - **Health & speed.** "Check now" measures for a few seconds and names the cause: memory, processor, disk, heat, a full system drive. Below it: disk health, failed updates, crashes, blue screens, antivirus and firewall.
 - **Space.** The things that hold the space rather than the folders on the way to them, each with what it is and what to do about it, plus what grew since the last scan, duplicates, and folder-by-folder browsing.
+- **Record.** Processor, temperature and network for the last hour, day, week or month. The graphics card's temperature is always there. The processor's comes from the system on Linux; Windows and macOS keep it from ordinary programs. On Windows it appears once [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) runs with *Options → Remote Web Server* on.
 - **Memory, Startup, Updates, Network, Backup, Power, Automation.** Each is one page with the few things you would want to change.
 
 **Nothing destructive happens without you.** Deleting, cleaning, ending a program, updating and powering off all take two steps: LocalDeck first shows exactly what would be affected, and only that plan can be confirmed, once, within five minutes. There is no API call that skips the first step.
@@ -373,7 +376,7 @@ A computer that is off stays on the page with what it said last. Each one still 
 
 **Taking work along.**
 - *Uncommitted changes*: `Take to …` shows the difference first, then puts the changes into the same project on the other computer, still uncommitted. Changes on both sides are merged when they do not touch; otherwise nothing is written. `Take back out` removes them again. Files that look like keys are left behind, and the first computer keeps its changes.
-- *Conversations*: `Hand over` lets Claude write down where a conversation stands (in a read-only copy of it). You read and change that text, and it starts a new conversation on the other computer.
+- *Conversations*: `Hand over` lets the AI write down where a conversation stands. You read and change that text, and it starts a new conversation on the other computer, with the AI you pick there. Claude Code, Codex and Grok write it in a read-only copy of the conversation. Antigravity and Gemini CLI can't copy one, so a new read-only run summarises the file the tool keeps; that needs the tool connected to LocalDeck. Tried for real with Claude Code; the other four follow their documentation.
 - *One waiting list*: write work down for any computer, or for whichever is idle. Two computers on the same Claude subscription take turns, the oldest first.
 - *AI setup compared*: which computer lacks which skill, plugin or MCP tool, and whether `CLAUDE.md` differs. Instructions and skills can be taken over after you have seen them; settings that can hold keys are compared by name only.
 
@@ -510,7 +513,7 @@ There is a fuller example in [`examples/plugins`](../examples/plugins/slack-and-
 | | processes & ports | per-process VRAM | GPU totals | autostart |
 |---|---|---|---|---|
 | Windows 10/11 | PowerShell (CIM, netstat) | performance counters | `nvidia-smi`; AMD, Intel and others through performance counters | Task Scheduler, Startup folder, pm2, Docker |
-| Linux | `ps`, `ss` | `nvidia-smi` | `nvidia-smi`, `rocm-smi` | systemd `--user`, pm2, Docker |
+| Linux | `ps`, `ss` | `nvidia-smi` | `nvidia-smi`, `rocm-smi`, or the amdgpu driver itself | systemd `--user`, pm2, Docker |
 | macOS | `ps`, `lsof` | – | `ioreg` (Apple silicon, unified memory) | launchd, pm2, Docker |
 
-Windows with NVIDIA is the primary, daily-tested target. The Linux, macOS, AMD and Apple parsers are tested against sample output written from the tools' documentation, not yet on real hardware; reports and fixes are welcome. Scheduling across several GPUs is covered by tests and by `localdeck demo --gpus 2`, but has not run on a real multi-GPU machine yet. Service discovery can be taught extra process names with `discover.runtimes` and `discover.ignoreProcesses` (names or `/regex/`).
+Windows with NVIDIA is the primary, daily-tested target. Every push also runs on real Linux and macOS machines (GitHub's), which check programs, ports, connections, disks, network counters, systemd and launchd services, the trash, ending a program and keep-awake (`test/os-unix.mjs`), and on a Linux machine whose two NVIDIA and two AMD cards are played by stand-ins for `nvidia-smi` and `rocm-smi` (`test/os-gpus.mjs`). Not yet tried: a real AMD card, a real computer with several cards, and a Mac or Linux desktop in daily use. Reports and fixes are welcome. Service discovery can be taught extra process names with `discover.runtimes` and `discover.ignoreProcesses` (names or `/regex/`).

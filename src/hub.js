@@ -5,7 +5,8 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { isWindows } from './util/exec.js';
 import { readGpus, UtilSampler, gpusFromWindowsCounters, assignDevices, luidMap, EngineShare } from './collectors/gpu.js';
-import { probe } from './collectors/health.js';
+import { answers, probe } from './collectors/health.js';
+import { Advisor } from './advice.js';
 import { readServe, readSelf, readOnline, findTailscale } from './collectors/tailscale.js';
 import { discoverProjects, gitInfo, measure, normRoot, scanRoot } from './collectors/projects.js';
 import { editorRecents, suggestRoots } from './collectors/sources.js';
@@ -115,7 +116,7 @@ export class Hub extends EventEmitter {
     this.outbox = new Outbox({ stateDir: config.stateDir, workDir: this.workDir, toolbox: this.toolbox, book: this.aiSessions, quota: this.aiQuota, limits: () => limitsOf(this.config.agents), hide: lent, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: said, logger: this.logger, turn: (q) => this.askTurn(q), elsewhere: (x) => this.crew.handOn(x) });
     this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), logger: this.logger });
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
-    this.userStopped = new Set();
+    this.userStopped = new Set(); this.advisor = new Advisor({ load: () => this.loadJson('advice.json', null), save: (d) => this.saveJson('advice.json', d) });
     this.links = new Links({ config, name: () => this.config.ui?.name || (config.demo ? 'demo-box' : os.hostname()), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
     this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.repos = new Repos({ linked: () => this.fleet.linked, call: (p, q) => this.via.call(p, q, { ms: 9000 }) }); this.updater = new Updater(); this.restart = null; // set by the command line: end, and be started again
     this.autoUp = new AutoUpdate({ demo: Boolean(config.demo), updater: this.updater, on: () => config.update?.auto === true, busy: () => atWork(this), again: () => Boolean(this.restart) && supervised({ processes: this.snap?.processes }), restart: () => this.restart?.(), audit: (e) => this.audit(e), version: this.fleet.version, logger: this.logger }); this.state.version = this.fleet.version; this.state.build = buildOf(this.updater.root, this.fleet.version);
@@ -210,7 +211,7 @@ export class Hub extends EventEmitter {
     this.stopped = true; this.previews.stopAll().catch(() => {}); this.aiJobs.stopAll().catch(() => {}); this.outbox.stopAll().catch(() => {}); clearInterval(this.aiTimer);
     clearTimeout(this.timer); for (const t of ['saveTimer', 'digestTimer']) clearInterval(this[t]); for (const t of Object.values(this.jobTimers || {})) clearInterval(t);
     this.sampler?.stop();
-    try { this.calls.save(); this.saveJson('uptime.json', this.uptime); this.usage.flush(); this.computer.stop(); } catch { /* best effort */ }
+    try { this.calls.save(); this.saveJson('uptime.json', this.uptime); this.advisor.keep(true); this.usage.flush(); this.computer.stop(); } catch { /* best effort */ }
     this.worker?.stop();
   }
 
@@ -244,9 +245,9 @@ export class Hub extends EventEmitter {
     const units = this.services.filter((s) => s.startup?.type === 'systemd-user').map((s) => s.startup.unit);
     const labels = this.services.filter((s) => s.startup?.type === 'launchd').map((s) => s.startup.label);
     const win = isWindows ? await import('./platform/windows.js') : null;
-    const [snap, listen, gpuRaw] = await Promise.all([
+    const [snap, net, gpuRaw] = await Promise.all([
       this.worker ? this.worker.snapshot({ taskNames, units, labels, gpuGeneric: this.hasNvidia === false }) : Promise.resolve({ ok: false }),
-      win ? win.listeningPorts() : Promise.resolve(null),
+      win ? (this.sockets ||= new win.Sockets()).read() : Promise.resolve(null),
       readGpus(),
     ]);
     let gpu = gpuRaw;
@@ -262,7 +263,7 @@ export class Hub extends EventEmitter {
       }
     }
     // no listening port at all means the reading failed, not that every service stopped
-    const ports = listen?.length ? listen : snap.listen?.length ? snap.listen : this.snap?.listen || [];
+    const ports = net?.listen.length ? net.listen : snap.listen?.length ? snap.listen : this.snap?.listen || [];
     if (snap.ok) this.snap = { ...snap, listen: ports };
     else this.snap = { ...this.snap, listen: ports };
     if (!isWindows && gpu.apps?.length) this.snap.gpuProcesses = gpu.apps;
@@ -278,7 +279,7 @@ export class Hub extends EventEmitter {
     const ollamaSvc = this.services.find((s) => s.gpu?.preempt === 'ollama-unload');
     const ollamaModels = ollamaSvc ? await ollama.loaded(ollamaSvc.ollamaUrl || this.config.ai.ollama.baseUrl) : null;
 
-    const resolved = resolveStatus(this.services, this.snap, probes, gpu.gpus);
+    const resolved = resolveStatus(this.services, this.snap, probes, gpu.gpus); await this.standsAfterAll(resolved.services);
     const dev = Number(this.config.gpu.device) || 0;
     const g0 = gpu.gpus?.find((g) => g.index === dev) || gpu.gpus?.[0] || null;
     const gpuInfo = g0 ? { ...g0 } : null;
@@ -296,20 +297,23 @@ export class Hub extends EventEmitter {
     const expected = new Set([...(this.mode?.stopped || []), ...this.scheduler.preempted.keys()]);
     const mem = { totalMB: Math.round(os.totalmem() / 1048576), freeMB: await freeMB() };
     this.computer.setMem(mem); this.computer.observe({ statuses: resolved.services, disks: this.snap.disks, gpu: gpuInfo, now });
+    const cpuPct = this.cpuPct(); await this.computer.record({ now, cpuPct, snap, gpus: gpu.gpus || [] });
     if (snap.ok && snap.gpuEngines?.length) { const s = this.engines.add(snap.gpuEngines, Number(snap.gpuEnginesAt)); if (s) { const at = new Map([...luidMap(snap.gpuProcesses || [], gpu.gpus || [], gpu.apps || [])].map(([l, i]) => [l.toLowerCase(), i])); this.computer.setGpuBy([...s].filter(([l]) => at.has(l)).map(([l, by]) => [at.get(l), by])); } }
     const found = evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services.map((x) => (expected.has(x.id) ? { ...x, optional: true } : x)), disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark });
     this.alerts.update([...found, ...this.autoUp.alerts(), ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.peerLog.alerts(this.config.peers || [], (n) => this.fleet.kept.get(`${n} /api/brief`)?.data?.battery ?? this.peers[n]?.battery), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
     this.trackUptime(resolved.services, now);
     this.watchdog(resolved.services, now);
+    if (!this.config.demo) { this.advisor.heard([...(net?.talks || []), ...(snap.talks || [])], resolved.services, this.services); if (n % 15 === 5) this.advisor.look(this.services, resolved.services).catch((e) => this.logger.warn(`advice: ${e.message}`)); }
+    if (n % 10 === 1) this.advise();
     this.state = {
       ...this.state, starting: undefined, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
-      gpu: gpuInfo, gpus: gpu.gpus || [], cpuPct: this.cpuPct(), mem, disks: this.snap.disks, ...this.computer.brief(),
+      gpu: gpuInfo, gpus: gpu.gpus || [], cpuPct, mem, disks: this.snap.disks, ...this.computer.brief(),
       statuses: resolved.services, otherGpuProcesses: resolved.otherGpuProcesses, unclaimedVramMB: resolved.unclaimedVramMB, unclaimedByGpu: resolved.unclaimedByGpu,
       mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length,
       ollama: ollamaModels, scheduler: sched, activeWindows: windows,
       tailscale: { ok: this.serve.ok, serve: this.serve.entries, self: this.tsSelf },
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
-      alerts: this.alerts.list(), updated: this.autoUp.last,
+      alerts: this.alerts.list(), updated: this.autoUp.last, tips: this.advisor.list,
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
       peers: this.peerList(), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };
@@ -514,7 +518,7 @@ export class Hub extends EventEmitter {
     else if (action === 'autostart-off') r = await setAutostart(s, false);
     else if (action === 'unload-ollama') r = await this.scheduler.exec.unloadOllama(s);
     else return { ok: false, message: `unknown action ${action}` };
-    this.audit({ actor, service: id, action, force, ok: r.ok, message: r.message });
+    this.audit({ actor, service: id, action, force, ok: r.ok, message: r.message }); if (r.ok && actor === 'ui') this.advisor.acted(id, action);
     setTimeout(() => this.tick().catch(() => {}), 2500);
     return r;
   }
@@ -655,13 +659,23 @@ export class Hub extends EventEmitter {
     return out;
   }
 
+  // The list of ports says a service is gone that was there a moment ago. Before
+  // anybody is told: knock. If it opens, the list was wrong, not the service.
+  async standsAfterAll(statuses, knock = answers) {
+    await Promise.all(Object.values(statuses).map(async (st) => {
+      const was = this.prevStatuses?.[st.id]; if (st.up || !was?.up || this.userStopped.has(st.id) || !st.ports.length) return;
+      const shut = st.ports.filter((p) => !p.up); if (!(await Promise.all(shut.map((p) => knock(p.port)))).every(Boolean)) return;
+      Object.assign(st, { up: true, partial: false, ports: was.ports, ...(st.pids.length ? {} : { pids: was.pids, memMB: was.memMB, vramMB: was.vramMB }) });
+    }));
+  }
+
   // A service that was up and dropped without anyone stopping it counts as a
   // crash; with restart.onCrash it is started again (at most restart.maxPerHour times).
   watchdog(statuses, now) {
     if (!this.prevStatuses) return;
     for (const s of this.services) {
       const was = this.prevStatuses[s.id]?.up; const is = statuses[s.id]?.up;
-      if (is || this.userStopped.has(s.id) || this.scheduler.preempted.has(s.id) || s.self) { this.fell.delete(s.id); continue; }
+      if (is || this.userStopped.has(s.id) || this.scheduler.preempted.has(s.id) || s.self) { this.fell.delete(s.id); const last = this.crashes[s.id]?.[0]; if (is && was === false && last && !last.back) { last.back = now.toISOString(); this.saveJson('crashes.json', this.crashes); } continue; }
       if (was) { this.fell.add(s.id); continue; } // look once more: one bad reading is not a crash
       if (!this.fell.delete(s.id)) continue;
       const list = this.crashes[s.id] || (this.crashes[s.id] = []);
@@ -674,6 +688,20 @@ export class Hub extends EventEmitter {
       if (want) setTimeout(async () => { const r = await startService(s); entry.message = r.message; this.audit({ actor: 'watchdog', service: s.id, action: 'restart', ok: r.ok, message: r.message }); }, (s.restart.delaySec ?? 5) * 1000);
     }
   }
+
+  // ---- settings proposed from what was seen (advice.js) ----
+  advise() { return this.advisor.refresh({ services: this.services, crashes: this.crashes, modes: this.config.modes || [] }); }
+  takeTip(key, { other = false, name = '', actor = 'ui' } = {}) {
+    const x = this.advisor.get(key); if (!x) return { ok: false, code: 'gone', message: 'no longer proposed' }; let r;
+    if (x.mode) {
+      const id = `mode-${Date.now().toString(36)}`; const modes = [...(this.config.modes || []), { id, name: String(name || '').trim().slice(0, 40) || x.start.map((i) => this.service(i)?.name || i).join(' + ').slice(0, 40), unload: [], ...x.mode }];
+      const errors = validate({ ...this.config, modes }); if (errors.length) return { ok: false, message: errors.join('; ') }; saveConfig(this.config, { modes }); this.audit({ actor, action: 'config', what: `mode ${id}` }); r = { ok: true };
+    } else {
+      const put = new Map((other && x.or ? x.or : x.set).map((s) => [s.id, s])); r = this.saveServices(this.services.map((s) => (put.has(s.id) ? { ...s, ...put.get(s.id) } : s)), actor, `tip ${key}`.slice(0, 120));
+    }
+    if (r.ok) { this.advise(); this.state.tips = this.advisor.list; this.emit('state', this.state); } return r;
+  }
+  dropTip(key) { const ok = this.advisor.no(key); if (ok) { this.state.tips = this.advisor.list; this.emit('state', this.state); } return { ok }; }
 
   // ---- deploy: git pull, optional build steps, restart ----
   async deploy(s) {
@@ -775,7 +803,7 @@ export class Hub extends EventEmitter {
   askQuota() { if (!this.config.demo) for (const t of this.toolbox.list) if (canRead(t.id) && this.toolbox.usable(t.id)) this.aiQuota.check(t.id, { maxAge: 180000 }).catch(() => {}); }
   // where a piece of work goes: an open or closed conversation, or a new one in a project
   aiTarget({ key, project }) {
-    if (key) { const s = this.aiSessions.raw(key); const l = s ? null : this.aiRecent().find((x) => x.key === key); if (!s && !l) return null; const row = s ? this.aiSessionList().find((x) => x.key === key) || {} : l; const o = s || l; return { ai: o.ai, key, title: row.title || '', cwd: o.cwd, where: o.where, host: o.host || null, project: row.project || null }; }
+    if (key) { const s = this.aiSessions.raw(key); const l = s ? null : this.aiRecent().find((x) => x.key === key); if (!s && !l) return null; const row = s ? this.aiSessionList().find((x) => x.key === key) || {} : l; const o = s || l; return { ai: o.ai, key, title: row.title || '', cwd: o.cwd, where: o.where, host: o.host || null, file: o.file || null, project: row.project || null }; }
     const p = this.projects.find((x) => x.id === project); return p ? { key: null, title: p.name, cwd: p.path, where: this.aiSessions.appIndex().size ? 'desktop' : null, project: p.id } : null;
   }
   async openAi({ key, item }) {

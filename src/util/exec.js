@@ -8,7 +8,7 @@ export function run(file, args = [], { timeout = 20000, cwd, input, env, envOnly
       timeout, cwd, env: env ? (envOnly ? env : { ...process.env, ...env }) : process.env,
       windowsHide: true, maxBuffer: 32 * 1024 * 1024, encoding: 'utf8',
     }, (err, stdout, stderr) => {
-      resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '', error: err ? String(err.message || err) : null });
+      resolve({ ok: !err, code: err ? (err.code ?? 1) : 0, stdout: stdout || '', stderr: stderr || '', killed: Boolean(err?.killed), error: err ? String(err.message || err) : null });
     });
     if (input != null) { child.stdin.end(input); }
   });

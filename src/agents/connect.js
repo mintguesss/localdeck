@@ -92,7 +92,7 @@ export async function unlink(id, { home = os.homedir(), exec = null, found = nul
 export async function runHook(config, id, { input = process.stdin, out = process.stdout, fetchImpl = fetch } = {}) {
   let t = ''; try { for await (const d of input) { t += d; if (t.length > 2e6) break; } } catch { /* nothing to read */ }
   try {
-    const b = JSON.parse(t); const keep = {}; for (const k of ['session_id', 'sessionId', 'conversationId', 'cwd', 'workspaceRoot', 'workspacePaths', 'hook_event_name', 'hookEventName', 'notification_type', 'notificationType']) if (b[k] !== undefined) keep[k] = b[k]; // where and what state, not what was said
+    const b = JSON.parse(t); const keep = {}; for (const k of ['session_id', 'sessionId', 'conversationId', 'cwd', 'workspaceRoot', 'workspacePaths', 'hook_event_name', 'hookEventName', 'notification_type', 'notificationType', 'transcript_path', 'transcriptPath']) if (b[k] !== undefined) keep[k] = b[k]; // where, what state and which file; not what was said
     const host = ['0.0.0.0', '::'].includes(config.server.host) ? '127.0.0.1' : config.server.host;
     await fetchImpl(`http://${host.includes(':') ? `[${host}]` : host}:${config.server.port}/api/agents/hook/${encodeURIComponent(id)}`, { method: 'POST', headers: { authorization: `Bearer ${config.auth.token}`, 'x-localdeck': '1', 'x-localdeck-client': 'hook', 'content-type': 'application/json' }, body: JSON.stringify(keep), signal: AbortSignal.timeout(1500) });
   } catch { /* LocalDeck is off: the tool carries on */ }
