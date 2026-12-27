@@ -12,6 +12,7 @@ import path from 'node:path';
 import { ask } from '../agents/run.js';
 import { agentOf } from '../agents/tools.js';
 import { Trouble, estimateMB, localModels, pickModel, troubleOf } from './local.js';
+import { loaded } from '../gpu/ollama.js';
 
 const ACTIONS = ['start', 'stop', 'restart', 'autostart-on', 'autostart-off', 'unload-ollama'];
 
@@ -263,14 +264,27 @@ function trackOpenai(track, res, model) {
   track({ model: res.model || model });
 }
 
+// What a local model takes, and which one answers: without one that was asked for,
+// the best of those there is room for right now.
+const ollamaBase = (cfg) => String(cfg.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+function roomFor(cfg, hub, m) {
+  const mb = m.loaded ? 0 : cfg.vramMB && m.name === cfg.model ? cfg.vramMB : estimateMB(m.bytes); // a loaded one has its room already
+  return [{ client: 'localdeck-assistant', mb, owner: hub.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id }, { gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} }];
+}
+async function localModel(cfg, hub) {
+  const now = hub.state.gpu?.totalMB && hub.scheduler?.look ? (m) => ['grant', 'grant-after-preempt'].includes(hub.scheduler.look(...roomFor(cfg, hub, m)).d?.decision) : null;
+  const base = ollamaBase(cfg); const [list, here] = await Promise.all([localModels(base), loaded(base)]); for (const m of list) m.loaded = here.models.some((x) => x.name === m.name);
+  return pickModel(list, { want: cfg.model, totalMB: hub.state.gpu?.totalMB, now });
+}
+
 function ollamaProvider(cfg, hub, track = () => {}) {
-  const base = String(cfg.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, ''); let last = null;
+  const base = ollamaBase(cfg); let last = null;
   // looked up every time: models come and go
-  const find = async () => { last = pickModel(await localModels(base), { want: cfg.model, totalMB: hub.state.gpu?.totalMB }); if (!last) throw new Trouble('no_model'); return last; };
+  const find = async () => { last = await localModel(cfg, hub); if (!last) throw new Trouble('no_model'); return last; };
   // It needs VRAM: ask the scheduler like any other client would.
   const withRoom = async (m, work) => {
-    const owner = hub.services.find((s) => s.gpu?.preempt === 'ollama-unload')?.id; const mb = cfg.vramMB && m.name === cfg.model ? cfg.vramMB : estimateMB(m.bytes);
-    const lease = await hub.scheduler.requestLease({ client: 'localdeck-assistant', mb, owner }, { gpu: hub.state.gpu, services: hub.services, statuses: hub.state.statuses || {} }); if (lease.decision !== 'grant') throw new Trouble('gpu', lease.reason || '');
+    const [want, ctx] = roomFor(cfg, hub, m); const lease = await hub.scheduler.requestLease(want, ctx);
+    if (lease.decision !== 'grant') throw lease.shortMB > 0 ? new Trouble('gpu_short', lease.reason, { more: { model: m.name, needMB: want.mb, freeMB: Math.max(0, want.mb - lease.shortMB) } }) : new Trouble('gpu', lease.reason || '');
     try { return await work(); } finally { hub.scheduler.releaseLease(lease.lease.id); }
   };
   const say = async (m, messages, tools) => {
@@ -301,7 +315,7 @@ function ollamaProvider(cfg, hub, track = () => {}) {
 }
 
 // The local model that would answer here, or '' when there is none.
-export async function localAnswerer(config, hub) { try { const o = config.ai?.ollama || {}; return pickModel(await localModels(String(o.baseUrl || 'http://127.0.0.1:11434').replace(/\/+$/, '')), { want: o.model, totalMB: hub.state.gpu?.totalMB })?.name || ''; } catch { return ''; } }
+export async function localAnswerer(config, hub) { try { return (await localModel(config.ai?.ollama || {}, hub))?.name || ''; } catch { return ''; } }
 
 // ---------------------------------------------------------------- factory
 
@@ -350,7 +364,7 @@ export async function createAssistant({ config, hub, sdk = null, askImpl }) {
         return { ...r, proposals: runner.proposals };
       } catch (e) {
         hub.audit?.({ actor: 'assistant', action: 'chat', provider: provider.name, ok: false, message: String(e.message).slice(0, 200) });
-        return { reply: '', error: e.message, code: troubleOf(e), steps: [], proposals: runner.proposals };
+        return { reply: '', error: e.message, code: troubleOf(e), ...(e.more ? { more: e.more } : {}), steps: [], proposals: runner.proposals };
       }
     },
   };

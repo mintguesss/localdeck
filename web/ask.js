@@ -2,7 +2,7 @@
 // whichever page you are, knows what you are looking at, and stays while you go
 // on to other pages. Closed, it leaves nothing behind but the icon at the top.
 // Ctrl+J opens and closes it; the search box (Ctrl+K) hands questions over to it.
-import { $, S, html, raw, set, api, act, svcName, toast } from './app.js';
+import { $, S, html, raw, set, api, act, gb, svcName, toast } from './app.js';
 import { getLang, t } from './i18n.js';
 import { icon } from './icons.js';
 import { md, patchFiles } from './md.js';
@@ -97,7 +97,7 @@ export const toggleAsk = () => (isOpen() ? closeAsk() : openAsk());
 async function send(q) {
   const where = whereNow(); A.who = false; A.chat = A.chat.filter((m) => !m.bad); if (q) A.chat.push({ role: 'user', content: q }); A.busy = true; draw(); dot();
   const r = await api('/api/assistant', { method: 'POST', body: { messages: A.chat.map(({ role, content }) => ({ role, content })), where: where === A.skip ? '' : where, project: where === A.skip ? '' : openProject() } }).catch((e) => ({ ok: false, data: { error: e.message } })); A.busy = false;
-  const bad = !r.ok || r.data.error; const why = r.data.code || (r.status === 503 ? 'none' : ''); const said = has(`ak_e_${why}`) ? t(`ak_e_${why}`, { x: A.info?.provider === 'ollama' ? 'Ollama' : A.info?.provider || '' }) : ''; A.chat.push(bad ? { role: 'assistant', bad: true, content: said || t('ak_e_failed'), more: String(r.data.error || r.status || '').slice(0, 260) } : { role: 'assistant', content: r.data.reply || t('ak_empty'), proposals: r.data.proposals || [] }); keep(); if (!isOpen()) A.news = true; draw(); dot();
+  const bad = !r.ok || r.data.error; const why = r.data.code || (r.status === 503 ? 'none' : ''); const f = r.data.more || {}; const said = has(`ak_e_${why}`) ? t(`ak_e_${why}`, { x: A.info?.provider === 'ollama' ? 'Ollama' : A.info?.provider || '', m: f.model || '', a: gb(f.needMB), b: gb(f.freeMB) }) : ''; A.chat.push(bad ? { role: 'assistant', bad: true, content: said || t('ak_e_failed'), more: why === 'gpu_short' ? '' : String(r.data.error || r.status || '').slice(0, 260) } : { role: 'assistant', content: r.data.reply || t('ak_empty'), proposals: r.data.proposals || [] }); keep(); if (!isOpen()) A.news = true; draw(); dot();
 }
 async function choices() { if (!A.tools) { const a = await api('/api/agents').catch(() => null); A.tools = a?.ok ? a.data.tools.filter(isReady) : []; } draw(); }
 // another one answers from now on; only ever on this click, because it may count towards a plan
