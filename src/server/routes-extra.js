@@ -355,7 +355,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/settings' && req.method === 'GET') {
     return send(res, 200, {
       notify: { minLevel: config.notify.minLevel, channels: maskedChannels(config.notify.channels), types: channelTypes(), fields: channelFields() },
-      digest: config.digest,
+      digest: config.digest, portAlerts: config.computer?.portAlerts === true,
       ai: { provider: config.ai.provider, anthropic: { model: config.ai.anthropic?.model, effort: config.ai.anthropic?.effort }, openai: { model: config.ai.openai?.model, baseUrl: config.ai.openai?.baseUrl }, google: { model: config.ai.google?.model }, xai: { model: config.ai.xai?.model }, toolModel: config.ai.toolModel || '', ollama: { model: config.ai.ollama?.model, vramMB: config.ai.ollama?.vramMB } },
       peers: (config.peers || []).map((x) => { const p = hub.peers?.[x.name]; return { name: x.name, url: x.url, token: x.token ? mask(x.token) : '', tokenEnv: x.tokenEnv || '', linked: Boolean(x.linkKey), back: Boolean(x.linkKey) && Boolean(hub.links?.back(x, hub.config.refresh?.peersSec)), state: p ? { ok: p.ok, code: p.code || '', error: p.error || '', full: Boolean(p.full) } : null }; }),
       proxy: config.proxy, demo: Boolean(config.demo),

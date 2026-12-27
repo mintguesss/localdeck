@@ -11,6 +11,7 @@ function cleanSettings(b) {
   const out = {};
   if (typeof b.enabled === 'boolean') out.enabled = b.enabled;
   if (Array.isArray(b.backups)) out.backups = b.backups.slice(0, 30).map((x) => ({ id: str(x.id, 40), name: str(x.name, 60), from: str(x.from, 400).replace(/^"|"$/g, ''), to: str(x.to, 400).replace(/^"|"$/g, ''), ...(Number(x.everyDays) ? { everyDays: Math.round(Number(x.everyDays)) } : {}) }));
+  if ('portAlerts' in b) out.portAlerts = b.portAlerts === true;
   if (b.power && typeof b.power === 'object') {
     out.power = {};
     if (b.power.keepAwake) out.power.keepAwake = str(b.power.keepAwake, 10);

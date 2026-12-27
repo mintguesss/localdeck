@@ -860,13 +860,14 @@ function settingsView() {
   $('#fAi').onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); await saveSettings({ ai: { provider: f.provider, anthropic: { model: f.amodel, effort: f.effort }, ollama: { model: f.omodel, vramMB: s.ai.ollama.vramMB }, openai: { model: f.xmodel, baseUrl: f.xbase }, google: { model: f.gmodel }, xai: { model: f.kmodel }, toolModel: f.tmodel } }); };
 
   const chs = s.notify.channels;
-  set($('#setNotify'), html`<div class="form"><label class="fld"><span>${t('min_level')}</span><select id="nLevel">${['info', 'warn', 'error'].map((v) => opt(v, s.notify.minLevel, t(`lvl_${v}`)))}</select></label>
+  set($('#setNotify'), html`<div class="form"><label class="row"><span class="switch"><input type="checkbox" id="nPort" ${s.portAlerts ? raw('checked') : ''}><i></i></span><b>${t('np_on')}</b></label><div class="faint small">${t('np_note')}</div><label class="fld"><span>${t('min_level')}</span><select id="nLevel">${['info', 'warn', 'error'].map((v) => opt(v, s.notify.minLevel, t(`lvl_${v}`)))}</select></label>
     <div id="chList">${chs.map((c, i) => html`<div class="chrow"><span class="switch"><input type="checkbox" data-ch="${i}" data-f="enabled" ${c.enabled !== false ? raw('checked') : ''}><i></i></span><b>${c.type}</b>${(CH_FIELDS[c.type] || s.notify.fields?.[c.type] || ['url']).map((f) => html`<input data-ch="${i}" data-f="${f}" value="${c[f] || ''}" placeholder="${f}" aria-label="${f}">`)}<button class="btn sm" data-chdel="${i}">✕</button></div>`)}</div>
     <div class="row mt"><select id="chType">${s.notify.types.map((x) => opt(x, ''))}</select><button class="btn sm" id="chAdd">＋ ${t('add')}</button><span class="grow"></span><button class="btn sm" id="nTest">${t('send_test')}</button><button class="btn primary sm" id="nSave">${t('save')}</button></div>
     <div class="faint small">${t('notify_note')}</div></div>`);
   $('#setNotify').querySelectorAll('[data-ch]').forEach((inp) => { inp.onchange = () => { const c = chs[+inp.dataset.ch]; c[inp.dataset.f] = inp.type === 'checkbox' ? inp.checked : inp.value; }; });
   $('#setNotify').querySelectorAll('[data-chdel]').forEach((b) => { b.onclick = () => { chs.splice(+b.dataset.chdel, 1); settingsView(); }; });
   $('#chAdd').onclick = () => { chs.push({ type: $('#chType').value, enabled: true }); settingsView(); };
+  $('#nPort').onchange = async (e) => { const r = await api('/api/computer/settings', { method: 'PUT', body: { portAlerts: e.target.checked } }); if (r.ok) s.portAlerts = e.target.checked; else e.target.checked = !e.target.checked; toast(r.ok ? t('saved') : `✕ ${r.data.error}`, 5000); };
   $('#nSave').onclick = () => saveSettings({ notify: { minLevel: $('#nLevel').value, channels: chs } });
   $('#nTest').onclick = async () => { const r = await api('/api/notify/test', { method: 'POST' }); toast(r.ok ? t('sent') : '✕'); };
 

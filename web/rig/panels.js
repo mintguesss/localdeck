@@ -4,7 +4,7 @@
 import { $, S, html, raw, act, api, areaChart, big, bytes, curGpu, gb, gpuList, one, seriesColor, showLogExplain, svcState, toast } from '../app.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
-import { FOLDER, cpuTempSteps, fold, laneOf } from '../pages.js';
+import { FOLDER, cpuTempSteps, fold, laneOf, usersOf } from '../pages.js';
 import { partAt } from '../base.js';
 import { AI_NAME, lasted } from '../agents.js';
 import { stateWord, talkAt, titleOf, writeTo } from '../talk.js';
@@ -50,7 +50,7 @@ const PANEL = {
     const b = (what, cls = '') => html`<button type="button" class="btn sm ${cls}" data-pn-act="${what}" data-id="${id}">${t(what)}</button>`;
     return {
       title: s.name || id, sub: aboutSvc(s) || (ports ? `${t('ports')} ${ports}` : ''), head: html`<p class="cl-v pn-w ${k.kind}">${k.label}</p>${wrong ? html`<p class="cl-s">${wrong}</p>` : ''}`,
-      body: html`${st.vramMB || st.memMB ? html`<ul class="pn-l">${st.vramMB && g?.totalMB ? row(t('vram'), gb(st.vramMB), st.vramMB / g.totalMB, { ink: seriesColor(id) }) : ''}${st.memMB && m ? row(t('ram'), gb(st.memMB), st.memMB / m.totalMB) : ''}</ul>` : ''}${lane ? html`<div class="two">${bits(lane, s.optional)}</div>` : ''}`,
+      body: html`${st.vramMB || st.memMB ? html`<ul class="pn-l">${st.vramMB && g?.totalMB ? row(t('vram'), gb(st.vramMB), st.vramMB / g.totalMB, { ink: seriesColor(id) }) : ''}${st.memMB && m ? row(t('ram'), gb(st.memMB), st.memMB / m.totalMB) : ''}</ul>` : ''}${lane ? html`<div class="two">${bits(lane, s.optional)}</div>` : ''}${st.up ? usersOf(s) : ''}`,
       foot: html`${s.url && st.up ? html`<a class="btn sm primary" href="${s.url}" target="_blank" rel="noopener">${t('open')} ↗</a>` : ''}${s.self ? '' : st.up ? html`${b('restart')}${b('stop', 'danger')}` : b('start', 'primary')}<span class="grow"></span>${s.log ? html`<button type="button" class="btn sm" data-pn-log="${id}">${t('log')}</button>` : ''}${ask('svc', s.name || id)}`,
     };
   },

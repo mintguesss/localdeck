@@ -193,7 +193,8 @@ function rig(over = {}) {
 }
 
 test('a new open port is an alert only while it stays open', () => {
-  const { c, hub } = rig(); const look = (...ports) => { hub.snap = { ...hub.snap, listen: ports.map((port) => ({ addr: '0.0.0.0', port, pid: PROCS[0].pid })) }; c.observe({ statuses: {}, disks: [], gpu: null, now: new Date() }); return c.alerts(new Date()).filter((a) => a.tk === 'al_port').map((a) => a.v.n); };
+  const { c, hub, config } = rig(); const look = (...ports) => { hub.snap = { ...hub.snap, listen: ports.map((port) => ({ addr: '0.0.0.0', port, pid: PROCS[0].pid })) }; c.observe({ statuses: {}, disks: [], gpu: null, now: new Date() }); return c.alerts(new Date()).filter((a) => a.tk === 'al_port').map((a) => a.v.n); };
+  look(4000); assert.deepEqual(look(4000, 4001), [], 'nobody is told unless they asked for it'); c.knowPort(c.ports.find((p) => p.port === 4001).key); config.computer = { ...config.computer, portAlerts: true }; c.portBook = {};
   assert.deepEqual(look(4000), [], 'the first look is the baseline'); assert.deepEqual(look(4000, 4001), [4001]); assert.deepEqual(look(4000), [], 'closed again'); assert.deepEqual(look(4000, 4001), [4001]);
   c.knowPort(c.ports.find((p) => p.port === 4001).key); assert.deepEqual(look(4000, 4001), []);
 });
@@ -244,7 +245,7 @@ test('memory warnings, keep awake, sleeping on time, new ports, slow check', asy
   const { c, did, hub, config } = rig({ computer: { power: { keepAwake: 'busy', sleepAt: [{ at: '02:00' }] }, automations: [] } }); const go = (now = new Date()) => c.observe({ statuses: {}, disks: [], gpu: null, now });
   c.setMem({ totalMB: 1000, freeMB: 20 }); go(); go(); assert.ok(!c.alerts().some((a) => a.key === 'ram-low')); go(); assert.ok(c.alerts().some((a) => a.key === 'ram-low')); assert.ok(c.memHistory.length >= 3);
   hub.scheduler.last = { demands: [{ owner: 'web', reason: 'x' }] }; go(); assert.deepEqual(did.at(-1), ['awake']); const night = new Date(2026, 0, 5, 2, 0, 10); go(night); assert.equal(c.pendingPower, null, 'busy: does not go to sleep'); hub.scheduler.last = null; go(new Date(2026, 0, 6, 2, 0, 10)); assert.deepEqual(did.at(-1), ['asleep-ok']); assert.equal(c.pendingPower.action, 'sleep'); c.cancelPower(); go(new Date(2026, 0, 6, 2, 0, 20)); assert.equal(c.pendingPower, null, 'once a night');
-  hub.snap.listen = [{ addr: '0.0.0.0', port: 445, pid: 4 }]; go(); hub.snap.listen.push({ addr: '0.0.0.0', port: 5000, pid: 200 }); go(); const a = c.alerts().filter((x) => x.key.startsWith('port-')); assert.equal(a.length, 1); assert.match(a[0].title, /5000/); c.knowPort('5000|python'); assert.equal(c.alerts().filter((x) => x.key.startsWith('port-')).length, 0);
+  hub.snap.listen = [{ addr: '0.0.0.0', port: 445, pid: 4 }]; go(); hub.snap.listen.push({ addr: '0.0.0.0', port: 5000, pid: 200 }); go(); hub.config.computer = { ...hub.config.computer, portAlerts: true }; const a = c.alerts().filter((x) => x.key.startsWith('port-')); assert.equal(a.length, 1); assert.match(a[0].title, /5000/); c.knowPort('5000|python'); assert.equal(c.alerts().filter((x) => x.key.startsWith('port-')).length, 0);
   const s = await c.checkSlow(); assert.equal(s.causes[0].code, 'memory-tight'); assert.equal(s.facts.cpuTop[0].name, 'Google Chrome'); config.computer.enabled = false; go(); assert.deepEqual(c.alerts(), []); assert.match((await c.prepare('trash', { paths: ['x'] })).error, /off/); c.stop();
 });
 
@@ -260,6 +261,7 @@ test('API: login, header, two steps, settings', async () => {
     assert.equal((await call('PUT', '/settings', { backups: [{ id: 'b', name: 'B', from, to: path.join(home, 'copy'), everyDays: 7 }], automations: [{ id: 'r', when: { type: 'service-down', value: 'web' }, do: { type: 'start', target: 'web' } }] }))[0], 200); assert.equal(c.copies()[0].overdue, true); const [, cp] = await call('POST', '/prepare', { kind: 'copy', id: 'b' }); assert.equal((await call('POST', '/run', { id: cp.id }))[0], 202); await done(); assert.equal(c.copies()[0].overdue, false);
     // renaming and removing a service follows through to the rules
     hub.updateService('web', { id: 'site', name: 'S' }); assert.deepEqual([config.computer.automations[0].when.value, config.computer.automations[0].do.target], ['site', 'site']); hub.removeService('site'); assert.deepEqual(config.computer.automations, []); assert.equal(config.computer.backups.length, 1);
+    assert.equal(config.computer.portAlerts, false); assert.equal((await call('PUT', '/settings', { portAlerts: true }))[1].computer.portAlerts, true); assert.equal(config.computer.backups.length, 1, 'the rest stays');
     assert.equal((await call('PUT', '/settings', { enabled: false }))[0], 200); assert.deepEqual((await call('GET', ''))[1], { enabled: false }); assert.equal((await call('POST', '/prepare', { kind: 'power', action: 'shutdown' }))[0], 409);
   } finally { server.close(); c.stop(); }
 });

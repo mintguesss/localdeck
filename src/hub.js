@@ -7,6 +7,7 @@ import { isWindows } from './util/exec.js';
 import { readGpus, UtilSampler, gpusFromWindowsCounters, assignDevices, luidMap, EngineShare } from './collectors/gpu.js';
 import { answers, probe } from './collectors/health.js';
 import { Advisor } from './advice.js';
+import { Users } from './users.js';
 import { readServe, readSelf, readOnline, findTailscale } from './collectors/tailscale.js';
 import { discoverProjects, gitInfo, measure, normRoot, scanRoot } from './collectors/projects.js';
 import { editorRecents, suggestRoots } from './collectors/sources.js';
@@ -117,6 +118,7 @@ export class Hub extends EventEmitter {
     this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), onPut: () => this.refreshProjects?.().catch(() => {}), logger: this.logger }); this.askPids = new Set();
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.acting = new Map(); this.userStopped = new Set(); this.advisor = new Advisor({ load: () => this.loadJson('advice.json', null), save: (d) => this.saveJson('advice.json', d) });
+    this.users = new Users({ load: () => this.loadJson('users.json', null), save: (d) => this.saveJson('users.json', d) });
     this.links = new Links({ config, name: () => this.config.ui?.name || (config.demo ? 'demo-box' : os.hostname()), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
     this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.repos = new Repos({ linked: () => this.fleet.linked, call: (p, q) => this.via.call(p, q, { ms: 9000 }) }); this.updater = new Updater(); this.restart = null; // set by the command line: end, and be started again
     this.autoUp = new AutoUpdate({ demo: Boolean(config.demo), updater: this.updater, on: () => config.update?.auto === true, busy: () => atWork(this), again: () => Boolean(this.restart) && supervised({ processes: this.snap?.processes }), restart: () => this.restart?.(), audit: (e) => this.audit(e), version: this.fleet.version, logger: this.logger }); this.state.version = this.fleet.version; this.state.build = buildOf(this.updater.root, this.fleet.version);
@@ -224,6 +226,8 @@ export class Hub extends EventEmitter {
     this.timer = setTimeout(() => this.loop(), wait);
   }
 
+  usersNow() { return this.users.brief({ services: this.services, projects: this.projects, scan: this.aiScan, calls: this.calls?.calls }); }
+
   // The few numbers that change all the time, for the live rings (every 1.5 s
   // while a page is open). Costs next to nothing: no program is started for it.
   pulse() {
@@ -303,7 +307,7 @@ export class Hub extends EventEmitter {
     this.alerts.update([...found, ...this.autoUp.alerts(), ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.peerLog.alerts(this.config.peers || [], (n) => this.fleet.kept.get(`${n} /api/brief`)?.data?.battery ?? this.peers[n]?.battery), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
     this.trackUptime(resolved.services, now);
     this.watchdog(resolved.services, now);
-    if (!this.config.demo) { this.advisor.heard([...(net?.talks || []), ...(snap.talks || [])], resolved.services, this.services); if (n % 15 === 5) this.advisor.look(this.services, resolved.services).catch((e) => this.logger.warn(`advice: ${e.message}`)); }
+    if (!this.config.demo) { const talks = [...(net?.talks || []), ...(snap.talks || [])]; this.users.heard(talks, { services: this.services, statuses: resolved.services, processes: this.snap.processes }); this.advisor.heard(talks, resolved.services, this.services); if (n % 15 === 5) this.advisor.look(this.services, resolved.services).catch((e) => this.logger.warn(`advice: ${e.message}`)); }
     if (n % 10 === 1) this.advise();
     this.state = {
       ...this.state, starting: undefined, at: now.toISOString(), snapshotOk: snap.ok, snapshotError: snap.ok ? null : snap.error,
@@ -313,7 +317,7 @@ export class Hub extends EventEmitter {
       ollama: ollamaModels, scheduler: sched, activeWindows: windows,
       tailscale: { ok: this.serve.ok, serve: this.serve.entries, self: this.tsSelf },
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
-      alerts: this.alerts.list(), updated: this.autoUp.last, tips: this.advisor.list,
+      alerts: this.alerts.list(), updated: this.autoUp.last, tips: this.advisor.list, users: this.usersNow(),
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
       peers: this.peerList(), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };

@@ -218,7 +218,7 @@ export class DemoHub extends Hub {
     this.recordUsage({ gpus, primary: gpu, statuses, unclaimedVramMB: other, unclaimedByGpu, now });
     this.trackUptime(statuses, now); if (n === 1) this.advise();
     this.state = {
-      ...this.state, tips: this.advisor.list, at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus, mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length, unclaimedByGpu, cpuPct: 18 + Math.round(r() * 20),
+      ...this.state, tips: this.advisor.list, users: demoUsers(now.getTime(), s.up), at: now.toISOString(), host: 'demo-box', platform: 'win32', snapshotOk: true, gpu, gpus, mode: this.mode, oom24h: this.ooms.filter((o) => now - Date.parse(o.at) < 86400000).length, unclaimedByGpu, cpuPct: 18 + Math.round(r() * 20),
       mem, ...this.computer.brief(), computer: { on: true, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending }, disks: [{ name: 'C', usedGB: 812, freeGB: 118 }, { name: 'D', usedGB: 1410, freeGB: 452 }],
       statuses, otherGpuProcesses: [{ pid: 4120, name: 'dwm.exe', dedicatedMB: 410 }, { pid: 9900, name: 'chrome.exe', dedicatedMB: other - 410 }], unclaimedVramMB: other,
       ollama: { ok: true, models: s.up.ollama && s.ollamaModel ? [{ name: s.ollamaModel, vramMB: 5200, sizeMB: 5200 }] : [] }, scheduler: sched, activeWindows: windows,
@@ -338,4 +338,10 @@ export async function runDemo({ port = 8899, host = '127.0.0.1', gpus = 1 } = {}
   const bye = () => { hub.stop(); server.close(); process.exit(0); };
   process.on('SIGINT', bye); process.on('SIGTERM', bye);
   return { hub, server };
+}
+
+// who was seen connected to the services of the demo
+function demoUsers(t, up) {
+  const since = t - 9 * 86400000; const x = (list, code = []) => ({ since, list: list.map(([name, min, more]) => ({ name, at: t - min * 60000, now: min < 1, ...more })), code });
+  return { ollama: x([['Lecture transcriber', up.transcriber ? 0 : 12, { service: 'transcriber' }], ['', 48, { kind: 'assistant' }], ['summary.py (python)', 1560]], ['old-experiment']), comfyui: x([['Google Chrome', 3]]), transcriber: x([['Google Chrome', 0], ['', 95, { kind: 'away' }]]), webapp: x([['', 26, { kind: 'away' }], ['Google Chrome', 190]]), 'notes-api': x([['Side-project web app', 0, { service: 'webapp' }]]) };
 }

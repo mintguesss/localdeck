@@ -168,7 +168,7 @@ export class Sockets {
   async half(proto) {
     for (let i = 0; i < 2; i++) {
       const r = await this.exec('netstat.exe', ['-ano', '-p', proto], { timeout: 10000 }); const listen = r.ok ? parseNetstat(r.stdout) : [];
-      if (listen.length) return (this.last[proto] = { listen, talks: parseTalks(r.stdout) });
+      if (listen.length) return (this.last[proto] = { listen, talks: [...parseTalks(r.stdout), ...parseAway(r.stdout, new Set(listen.map((x) => x.port)))] });
       if (!this.last[proto] && proto !== 'TCP') break; // no IPv6 on this computer
     }
     return { listen: this.last[proto]?.listen || [], talks: [] };
@@ -176,6 +176,12 @@ export class Sockets {
   async read() { const [a, b] = await Promise.all([this.half('TCP'), this.half('TCPv6')]); return { listen: [...a.listen, ...b.listen], talks: [...a.talks, ...b.talks] }; }
 }
 
+// Another device connected to a port that is listened on here: { port, away }.
+export function parseAway(text, ports) {
+  const out = new Set(); const cut = (a) => [a.slice(0, a.lastIndexOf(':')), Number(a.slice(a.lastIndexOf(':') + 1))];
+  for (const line of text.split(/\r?\n/)) { const m = line.trim().split(/\s+/); if (m.length < 5 || !/^TCP/i.test(m[0]) || m[3] !== 'ESTABLISHED') continue; const [here, port] = cut(m[1]); const [there] = cut(m[2]); if (here !== there && ports.has(port)) out.add(port); }
+  return [...out].map((port) => ({ port, away: true }));
+}
 // Connections from one program here to a port here: { pid, port }.
 export function parseTalks(text) {
   const out = [];

@@ -56,7 +56,7 @@ export function makeToolRunner(hub, { by = '' } = {}) {
   const proposals = [];
   const svcView = (s) => {
     const st = hub.state.statuses?.[s.id] || {};
-    return { id: s.id, name: s.name || s.id, up: st.up, ports: s.ports, healthOk: st.health?.ok, vramMB: st.vramMB, memMB: st.memMB, autostart: st.autostart, gpuPriority: s.gpu?.priority, optional: Boolean(s.optional) };
+    return { id: s.id, name: s.name || s.id, up: st.up, ports: s.ports, healthOk: st.health?.ok, vramMB: st.vramMB, memMB: st.memMB, autostart: st.autostart, gpuPriority: s.gpu?.priority, optional: Boolean(s.optional), usedBy: hub.state.users?.[s.id] };
   };
   const run = async (name, input = {}) => {
     switch (name) {

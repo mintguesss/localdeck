@@ -55,6 +55,7 @@
   It supports Task Scheduler, the Startup folder, pm2, Docker, systemd `--user`, launchd, or a plain command.
 - **Discover and add.** It finds programs that are listening but not listed yet: pm2 apps, Docker containers, scheduled tasks, shortcuts and `.project.yml` files. One click opens them in a prefilled form.
 - **Dependencies.** "The web app needs the database": starting one starts the other first and waits until it answers; stopping one that others need asks you first.
+- **Shows who uses a service.** Each card lists the programs on this computer that connected to it and when they last did, and says so when another device did. For Ollama it also names the projects that have it in their code. It looks every few seconds, so a connection that is over within seconds can be missed; LocalDeck's own checks are left out.
 - **Suggests what to set up.** It watches for two weeks and proposes: restart this one after a crash (it stopped three times), start that one first (they talk to each other), check these for an answer, keep this group as a mode. Each comes with what it saw. Nothing changes until you agree, and a "no" is final.
 - **Restart on crash and one-click deploy.** Each service can opt in to restart on crash, capped per hour. A deploy runs `git pull`, your build steps and a restart.
 - **Explain this error.** The log viewer has an AI button that reads the last lines and tells you what broke and what to try.
@@ -68,7 +69,7 @@
 - **Who uses what.** The overview names the programs behind the processor, the graphics card (on Windows, counted the way Task Manager does), memory and each drive. The Models page groups weight files into models, says what each one does, and shows which project uses it and in which file.
 - **A month of processor, temperature and network.** One line a minute on one time axis: the busiest hour and who it was, the hottest moment, how much went through the network each day. CSV export.
 - **House rules.** Checks your port registry and Tailscale `serve`/`funnel` setup against what is actually listening, and warns when something is public that shouldn't be.
-- **Alerts** to ntfy, Telegram, Discord or any webhook.
+- **Alerts** to ntfy, Telegram, Discord or any webhook. Whether a program opening a new port is worth one is up to you: **Settings → Notifications**, off by default.
 
 ### Several computers
 

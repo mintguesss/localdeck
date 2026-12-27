@@ -29,7 +29,7 @@ export const DEFAULTS = {
   history: { keepDays: 30 },      // per-minute VRAM history on disk
   setupDone: false,
   // the whole machine: backups [{ id, name, from, to, everyDays }], automations [{ id, when, do }]
-  computer: { enabled: true, backups: [], power: { keepAwake: 'off', sleepAt: [] }, automations: [] },
+  computer: { enabled: true, portAlerts: false, backups: [], power: { keepAwake: 'off', sleepAt: [] }, automations: [] },
   gpu: {
     enforce: true,
     safetyMB: 600,

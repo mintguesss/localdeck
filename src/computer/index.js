@@ -113,9 +113,9 @@ export class Computer {
   alerts(now = this.now()) {
     if (!this.on) return []; const out = [];
     if (this.lowMem >= 3) out.push({ key: 'ram-low', level: 'warn', title: 'Memory almost full', body: `${Math.round(this.mem.freeMB / 102.4) / 10} GB free; ${this.apps.slice(0, 3).map((a) => `${a.name} ${(a.mb / 1024).toFixed(1)} GB`).join(', ')}`, tk: 'al_ram' });
-    // new, not marked as known, and still open: one that closed again is no longer worth a look
-    const fresh = this.ports.filter((p) => { const b = this.portBook[p.key]; return b && !b.ok && now - Date.parse(b.at) < 24 * 3600000; });
-    for (const p of fresh.slice(0, 5)) out.push({ key: `port-${p.key}`, once: true, after: 2, level: p.risky ? 'error' : 'warn', title: `${p.name} opened port ${p.port}`, body: p.scope === 'all' ? 'Reachable from every network this computer is on.' : 'Reachable from your local network.', tk: 'al_port', bk: p.scope === 'all' ? 'al_port_all' : 'al_port_lan', v: { x: p.name, n: p.port } });
+    // new, not marked as known, and still open: one that closed again is no longer worth a look. Only for who asked for it in Settings
+    const fresh = !this.cfg.portAlerts ? [] : this.ports.filter((p) => { const b = this.portBook[p.key]; return b && !b.ok && now - Date.parse(b.at) < 24 * 3600000; });
+    for (const p of fresh.slice(0, 5)) out.push({ key: `port-${p.key}`, once: true, after: 2, level: p.risky ? 'error' : 'warn', title: `${p.name} opened port ${p.port}`, body: p.scope === 'all' ? 'Open to every network; other devices reach it unless the firewall blocks it.' : 'Open to your local network; devices there reach it unless the firewall blocks it.', tk: 'al_port', bk: p.scope === 'all' ? 'al_port_all' : 'al_port_lan', v: { x: p.name, n: p.port } });
     for (const f of assess(this.health?.raw)) if (f.level === 'error') out.push({ key: `health-${f.code}`, level: 'error', title: `Computer: ${f.code.replace(/-/g, ' ')}`, body: f.x || (f.list || []).join(', ') || (f.n != null ? String(f.n) : ''), tk: `hl_${f.code.replace(/-/g, '_')}`, bk: `hf_${f.code.replace(/-/g, '_')}`, v: { x: f.x, n: f.n, v: f.v } });
     for (const b of this.copies()) if (b.overdue) out.push({ key: `copy-${b.id}`, level: 'warn', title: `Backup overdue: ${b.name}`, body: b.last ? `last on ${b.last.slice(0, 10)}` : 'never run', tk: 'al_copy', bk: b.last ? 'al_copy_last' : 'al_copy_never', v: { x: b.name, d: b.last?.slice(0, 10) } });
     return out;

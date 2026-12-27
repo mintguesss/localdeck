@@ -114,6 +114,12 @@ export function svcTiles() {
   }));
 }
 
+// Who uses it: programs seen connected to its port, and for Ollama the projects that have it in their code.
+const USER = { away: 'us_away', assistant: 'us_assist' };
+export function usersOf(s) {
+  const u = S.st.users?.[s.id]; if (!u) return ''; const l = u.list.slice(0, 4); const none = s.gpu?.preempt === 'ollama-unload' && S.st.ollama?.ok && !S.st.ollama.models.length && !l.some((x) => x.now);
+  return html`<div class="us" title="${t('us_hint')}"><span class="tw-l">${t('us_who')}</span>${l.length ? l.map((x) => html`<span class="us-i ${x.now ? 'us-on' : ''}"><b>${USER[x.kind] ? t(USER[x.kind]) : x.name}</b> <small>${x.now ? t('us_now') : ago(x.at)}</small></span>`) : html`<span class="muted">${t('us_none', { x: new Date(u.since).toLocaleDateString(getLang(), { month: 'numeric', day: 'numeric' }) })}</span>`}${u.list.length > 4 ? html`<span class="muted">${t('us_more', { n: u.list.length - 4 })}</span>` : ''}${u.code.length ? html`<p>${t('us_code', { x: u.code.join(getLang() === 'en' ? ', ' : '、') })}</p>` : ''}${none ? html`<p>${t('us_idle')}</p>` : ''}</div>`;
+}
 // two days of every service; read again every five minutes
 const line = { at: 0, d: new Map() };
 export const linesAhead = () => { if (Date.now() - line.at > 300000) return readLines(); };
@@ -140,6 +146,7 @@ function svcCard(s) {
     ${st.health && !st.health.ok ? html`<div>${pill('warning', st.health.error || `HTTP ${st.health.status}`)}</div>` : crash ? html`<div>${pill('serious', t('crashes_n', { n: crash }))}</div>` : ''}
     ${facts.length ? html`<dl class="facts">${facts.map(([x, y]) => html`<div><dt>${x}</dt><dd class="num">${y}</dd></div>`)}</dl>` : ''}
     <div class="two" id="two-${s.id}">${laneOf(s.id) ? bits(line.d.get(s.id), s.optional) : ''}</div>
+    ${st.up ? usersOf(s) : ''}
     <div class="actions">${s.url && st.up ? html`<a class="btn primary" href="${s.url}" target="_blank" rel="noopener">${t('open')} ↗</a>` : ''}
       ${s.self ? '' : doing(s.id) ? html`<button class="btn" disabled><i class="spin"></i> ${doing(s.id)}</button>` : st.up ? html`<button class="btn" data-act="restart" data-id="${s.id}">${t('restart')}</button><button class="btn danger" data-act="stop" data-id="${s.id}">${t('stop')}</button>` : html`<button class="btn primary" data-act="start" data-id="${s.id}">${t('start')}</button>`}</div>
     ${fold(`svc-${s.id}`, t('more'), more)}</article>`;
