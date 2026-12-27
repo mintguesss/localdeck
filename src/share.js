@@ -67,7 +67,7 @@ export class Share {
   }
   // The next piece, from exactly where the file ends so far.
   async add(id, at, bytes) {
-    const e = this.open.get(id); if (!e) return no('gone'); if (e.busy) return no('busy'); e.busy = true;
+    const e = this.open.get(id); if (!e) return no('gone'); if (e.busy) return no('busy'); e.busy = true; e.seen = this.now();
     try {
       const have = this.has(e); if (have < 0) { this.open.delete(id); this.save(); return no('gone'); } if (at !== have) return no('place', { at: have }); if (!bytes.length || have + bytes.length > e.size) return no('bad');
       try { await fs.promises.appendFile(this.part(e), bytes); } catch (err) { await fs.promises.truncate(this.part(e), have).catch(() => {}); return no(err.code === 'ENOSPC' ? 'full' : 'folder', { dir: e.dir }); }
@@ -79,6 +79,7 @@ export class Share {
     this.open.delete(e.id); const f = { id: e.id, name, dir: e.dir, size: e.size, from: e.from, at: this.now() }; this.got = [f, ...this.got].slice(0, KEEP); this.save(); const spot = this.spot(e.dir); this.onCome({ id: f.id, name, from: f.from, size: f.size, spot, runs: runs(name) }); return { ok: true, id: e.id, at: e.size, done: true, name, spot };
   }
   drop(id) { const e = this.open.get(id); if (!e) return no('gone'); fs.rmSync(this.part(e), { force: true }); this.open.delete(id); this.save(); return { ok: true }; }
+  moving() { return [...this.open.values()].some((e) => e.busy || this.now() - (e.seen || e.at) < 60000); } // is one coming in right now
   // halves nobody came back for
   tidy() { for (const e of [...this.open.values()]) if (this.now() - e.at > 7 * DAY && !e.busy) this.drop(e.id); }
 

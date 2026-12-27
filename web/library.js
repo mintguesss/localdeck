@@ -139,12 +139,12 @@ export function maint() {
   paint($('#upChecks'), html`<div class="ck-h"><div class="ck-n num">${C.length - bad}<small>/ ${C.length}</small></div><div><b>${bad ? t('ck_some', { n: bad }) : t('ck_all')}</b><div class="ck-d">${C.map((c) => html`<i class="${c.ok ? 'ok' : 'no'}"></i>`)}</div></div></div>${C.map((c) => html`<div class="ck ${c.ok ? 'ok' : 'no'}"><span class="ck-i">${icon(c.ic)}</span><div class="grow"><b>${c.t}</b><p>${c.s}</p></div>${!c.a ? '' : c.a[0][0] === '#' ? html`<a class="btn sm" href="${c.a[0]}">${c.a[1]}</a>` : html`<button type="button" class="btn sm" data-to="${c.a[0]}">${c.a[1]}</button>`}</div>`)}`);
   timeline();
 }
-const HI = { lease: 'chip', chat: 'chat', login: 'key', pair: 'key', settings: 'gear', config: 'gear', 'gpu-settings': 'gear', start: 'up', stop: 'down', restart: 'refresh', deploy: 'up', oom: 'alert', 'git-push': 'up', 'git-pull': 'down', 'model-delete': 'trash', mode: 'list', 'mode-end': 'list', preview: 'play', 'preview-stop': 'stop', 'preview-share': 'phone', 'ai-look': 'spark', 'ai-change': 'spark', 'ai-take': 'down', 'ai-undo': 'back', 'ai-drop': 'stop', 'ai-link': 'spark', 'ai-unlink': 'spark', 'ai-queue': 'clock', 'ai-send': 'up', 'ai-sent': 'check' };
+const HI = { lease: 'chip', chat: 'chat', login: 'key', pair: 'key', settings: 'gear', config: 'gear', 'gpu-settings': 'gear', start: 'up', stop: 'down', restart: 'refresh', deploy: 'up', oom: 'alert', 'git-push': 'up', 'git-pull': 'down', 'model-delete': 'trash', mode: 'list', 'mode-end': 'list', preview: 'play', 'preview-stop': 'stop', 'preview-share': 'phone', 'ai-look': 'spark', 'ai-change': 'spark', 'ai-take': 'down', 'ai-undo': 'back', 'ai-drop': 'stop', 'ai-link': 'spark', 'ai-unlink': 'spark', 'ai-queue': 'clock', 'ai-send': 'up', 'ai-sent': 'check', update: 'up', 'update-back': 'back' };
 function sentence(x) {
   if (x.type === 'lease') return t(x.got ? 'hs_lease' : 'hs_lease_no', { x: x.who, mb: gb(x.mb) }); const a = x.a; const who = a.service ? svcName(a.service) : ''; const key = `hs_${x.type.replace(/-/g, '_')}`;
   if (x.type === 'login') return t(a.ok ? 'hs_login' : 'hs_login_no', { x: String(a.message || '').replace(/, from .*$/, '') });
   if (x.type === 'settings') return t('hs_settings', { x: listText([...new Set((a.keys || []).map((k) => tx(`hk_${k}`, {}, k)))]) });
-  if (has(key)) return t(key, { x: who || a.what || a.model || '', y: a.what || '' }); if (x.type.startsWith('computer-')) return t('hs_computer', { x: tx(`job_${x.type.slice(9)}`, {}, x.type.slice(9)) });
+  if (x.type === 'update' && a.actor === 'auto') return t('hs_update_auto'); if (has(key)) return t(key, { x: who || a.what || a.model || '', y: a.what || '' }); if (x.type.startsWith('computer-')) return t('hs_computer', { x: tx(`job_${x.type.slice(9)}`, {}, x.type.slice(9)) });
   return `${x.type} ${who}`.trim();
 }
 function timeline() {

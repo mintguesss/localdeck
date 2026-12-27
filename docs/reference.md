@@ -73,6 +73,7 @@
 - **Several computers, one place.** Link two LocalDecks with one code, then click the computer name at the top left to switch the whole dashboard to the other one, on the same page, at the same address and already signed in. See [Other machines](#other-machines).
 - **Send files to another computer.** Drag them into the window, on any page, and drop them on the computer they should go to. They land on its desktop (or its downloads, or a folder you choose), and that computer says so with a button to open them. Large files travel in pieces and continue where a lost connection stopped them. A file never replaces another one with the same name. Nothing goes through a cloud, and it works from a phone.
 - **Update them together.** `Check for updates` on any computer looks at all of them. Tick the ones to update and press once: the others go first and this one last. Phones only need a reload.
+- **Or let them update themselves.** A switch for each computer, off by default. It looks on GitHub every few hours, installs only versions that passed all their tests, and waits while an AI is working. A new version that does not start is taken back.
 - **Hand over a whole list of work.** Together, Hand out: write a list, and LocalDeck gives each piece to a computer that has the project, is idle and still has quota. If a computer drops off, what it was still reading moves to another one. The results come together on one page, and no file changes until you agree.
 
 ![Files: drop them on a computer, choose where they land, and see what was sent](screenshots/files.jpg)
@@ -80,6 +81,12 @@
 ![A list of work, and where each piece stands](screenshots/batch.jpg)
 
 ### Projects
+
+- **This computer, GitHub and the portfolio, kept apart.** Three tabs at the top of the projects. *This computer*: the projects in its folders. *GitHub*: all repos of your account, private ones too. *Portfolio*: a website for others, public work only. The GitHub page has three columns, only on this computer, in both, and only on GitHub, so what has no second copy stands out. Below the title of each project it says where that one lives.
+  - The list is read with the sign-in of `gh`, GitHub's own tool: LocalDeck asks for no token and keeps none. One of your linked computers being signed in is enough.
+  - The names of private repos stay in memory. They never go to the portfolio or into `localdeck.json`.
+
+![The GitHub page: only on this computer, in both, only on GitHub](screenshots/github.jpg)
 
 - **Finds your projects wherever you keep them.** Folders you choose (any depth: `~/code/github.com/org/repo` works), the folders you recently opened in VS Code, Cursor, Windsurf, JetBrains IDEs, Claude Code or Codex, and your services' folders. It knows 19 stacks (Node, Python, Rust, Go, Java, .NET, Godot, Unreal, Docker…) and monorepos. Suggested folders, hand-added and hidden projects are all in Settings.
 - **Projects you can work from.** A to-do list per project, its latest commits, unfinished files and GitHub checks, with buttons to push, update, or open the folder, a terminal or VS Code. The first page collects every open to-do and everything that needs a hand. Pushing shows the commits first; updating only fast-forwards; nothing is ever committed, merged or reset for you.
@@ -356,6 +363,7 @@ That sets up both sides. Each computer's name can be changed in the same place. 
 - *Shared projects*: a project that sits on more than one computer is drawn as a line with one stop per computer, so you see which copy is behind and which has work that is not committed. Open one for every copy side by side, its to-dos and conversations, a button to update the older one, and one that gives the next piece of work to the idlest computer.
 - *Files*: drop them on a computer, on any page. They arrive on its desktop; press *Change* below a computer for its downloads or another folder, or set `"share": { "dir": "" }` in its config (`""` is the desktop, `"downloads"`, or a path). The computer that gets them shows a notice with *Open* and *Show in folder*. The record below lists what was sent, and the download button there copies a file to the computer you are sitting at. `share.maxGB` (50) limits one file; `share.enabled: false` turns it off.
 - *Updates*: `Check for updates` looks on GitHub for this and every linked computer and shows the changes. Tick which ones to update; the others go first and the one you are on last. It works for a git clone without changes of its own that was started by the installer, and the list says why when a computer cannot be updated from here.
+- *Automatic updates*: the switch is below each computer, or at the top of the settings if you have only one. It installs only commits for which every check on GitHub has passed; if the newest failed, the one before it that did pass. It waits while an AI is working, files are on their way, a project is being tried out, a job holds VRAM, or somebody pressed a button in the last 10 minutes, and says next to the switch what it is waiting for. The restart takes about half a minute, and open pages offer to reload. A version that fails to start three times is taken back, with an alert, and is not installed again. In the configuration it is `update.auto`.
 - *When one was gone*: a computer that drops off cannot say so, so the others write down from when to when, and whether the computer or only LocalDeck was gone. Computers without a battery also raise an alert; you can choose per computer.
 - *Search*: `Ctrl+K` or `/` finds pages, projects, services, conversations, to-dos and models on all of them.
 

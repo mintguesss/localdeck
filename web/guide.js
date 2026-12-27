@@ -49,11 +49,17 @@ export async function startTour(id, here = false) {
   mark(); const x = topicOf(id); if (AT && x.linked) { try { sessionStorage.setItem(NEXT, id); } catch { /* it only opens the page */ } location.href = `/#${x.tour.find((s) => s[0])[0]}`; return; }
   (await guideKit()).tour(x, here);
 }
-// the page that is open: a small ? beside its name in the menu, and a row at its foot (a phone has only that)
-export const howTab = (k) => { const x = topicOn(k === 'home' ? 'overview' : k); return x ? html`<button type="button" class="nv-q" data-how="${x.id}" title="${t('gd_page')}" aria-label="${t('gd_page')}">?</button>` : ''; };
-export function howMark() { const seen = done(); document.querySelectorAll('.nv-q').forEach((b) => b.classList.toggle('new', !seen.has(b.dataset.how))); }
+// How the page that is open works: a quiet button on the page itself, never in the
+// menu, and a row at its foot. In the rig style it is one of the model's own
+// buttons (stage.js); without a model it is at the right end of the page's first line.
+export const pageHow = (cls) => { const x = topicOn(S.view); return x ? html`<button type="button" class="pg-q ${cls} ${done().has(x.id) ? '' : 'new'}" data-how="${x.id}" title="${t('gd_page')}"><i aria-hidden="true">?</i>${t('gd_how')}</button>` : ''; };
+function howPut() {
+  const view = $('#view'); if (!view || view.querySelector('.pg-q.own')) return; const at = view.querySelector(':scope > .subtabs') ? view : view.querySelector('.hero-card, #svcTools'); if (!at) return;
+  const b = document.createElement('div'); b.className = 'pg-qa'; set(b, pageHow('own')); if (b.childElementCount) at.prepend(b);
+}
+export function howMark() { const seen = done(); document.querySelectorAll('.pg-q').forEach((b) => b.classList.toggle('new', !seen.has(b.dataset.how))); }
 export function howRow() {
-  const el = $('#pgHow'); if (!el) return; const x = topicOn(S.view); el.hidden = !x; if (x) set(el, html`<span>${t('gd_page')}</span><button type="button" class="btn sm" data-how="${x.id}">${raw(PLAY)}${t('gd_lead')}</button><button type="button" class="linkbtn" data-guide="all">${t('gd_all')}</button>`); howMark();
+  const el = $('#pgHow'); if (!el) return; const x = topicOn(S.view); el.hidden = !x; if (x) set(el, html`<span>${t('gd_page')}</span><button type="button" class="btn sm" data-how="${x.id}">${raw(PLAY)}${t('gd_lead')}</button><button type="button" class="linkbtn" data-guide="all">${t('gd_all')}</button>`); howPut(); howMark();
 }
 // once per browser, small and out of the way; or a tour that was begun at another address
 export function guideHi() {

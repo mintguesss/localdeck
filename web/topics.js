@@ -15,11 +15,11 @@ export const TOPICS = [
   { id: 'p_services', g: 1, ic: 'server', page: 'services', tour: [['services', '.cl-stage .cl-pic', '', 'rig'], ['services', '#svcCards article'], ['services', '#svcCards .actions'], ['services', '#svcCards article .fold'], ['services', '#svcTools'], ['services', '.card:has(#modeBox)']] },
   { id: 'p_gpu', g: 1, ic: 'chip', page: 'gpu', tour: [['gpu', '.cl-stage .cl-pic', '', 'rig'], ['gpu', '.hero-card'], ['gpu', '.card:has(#schedBox)'], ['gpu', 'label:has(#enforceSw)'], ['gpu', '.card:has(#repBox)'], ['gpu', '.card:has(#oomBox)'], ['gpu', '.card:has(#weekBox)']] },
   { id: 'p_ai', g: 1, ic: 'chat', page: 'ai', tour: [['ai', '#view > .subtabs'], ['ai', '#tkQuota'], ['ai', '.card:has(#tkList)'], ['ai', '#wtNew'], ['ai/jobs', '#agAsk'], ['ai/jobs', '.card:has(#agJobs)'], ['ai/jobs', '.card:has(#agSch)'], ['ai/use', '.card:has(#aiNews)'], ['ai/keys', '.card:has(#agTools)']] },
-  { id: 'p_projects', g: 1, ic: 'folder', page: 'projects', tour: [['projects', '.cl-stage .cl-pic', '', 'rig'], ['projects', '#pjSplit .side'], ['projects', '#pjMain .fo-strip', '', 'repo'], ['projects/*', '#pjMain .d-a', '', 'project'], ['projects/*', '#pjMain .d-c .d-s', '', 'project'], ['projects/*', '#pjMain aside .d-s', '', 'project'], ['folio', '#foHero', '', 'repo'], ['folio', '#foBar', '', 'repo'], ['models', '#moMain']], more: 2 },
+  { id: 'p_projects', g: 1, ic: 'folder', page: 'projects', tour: [['projects', '.cl-stage .cl-pic', '', 'rig'], ['projects', '#pjSplit .side'], ['projects', '#pjMain .wh'], ['projects', '#pjMain .fo-strip', '', 'repo'], ['projects/*', '#pjMain .d-a', '', 'project'], ['projects/*', '#pjMain .d-c .d-s', '', 'project'], ['projects/*', '#pjMain aside .d-s', '', 'project'], ['github', '#ghBoard'], ['folio', '#foHero', '', 'repo'], ['folio', '#foBar', '', 'repo'], ['models', '#moMain']], more: 2 },
   { id: 'p_all', g: 1, ic: 'link', page: 'all', tour: [['all', '#alCards'], ['all', '.card:has(#alNeed)'], ['all/projects', '#shMap'], ['all/projects', '#shOne'], ['all/batch', '#bqForm'], ['all/files', '.fbx-d'], ['all/work', '.card:has(#alTalk)'], ['all/setup', '.card:has(#alSetupB)']], linked: true },
   { id: 'link', g: 2, ic: 'link', tour: [[], ['settings', '#pairing'], ['settings', '#lkUrl'], ['settings', '#lkCode'], ['settings', '#linkForm [type=submit]'], ['', '#hostBtn']], more: 2 },
   { id: 'files', g: 2, ic: 'file', tour: [[], ['all/files', '.fbx-d'], ['all/files', '.fbx-t .fbx-p'], ['all/files', '.fbx-l']], more: 2, linked: true },
-  { id: 'update', g: 2, ic: 'up', tour: [['all', '#alCards [data-up]'], [], []], more: 2, linked: true },
+  { id: 'update', g: 2, ic: 'up', tour: [['all', '#alCards [data-up]'], [], ['all', '#alCards [data-au] | #alCards .au'], []], more: 2, linked: true },
   { id: 'batch', g: 2, ic: 'list', tour: [['all/batch', '#bqForm textarea'], ['all/batch', '#bqForm [data-bqp]'], ['all/batch', '#bqForm .btn.primary'], ['all/batch', '#bqList .bq-i | #bqList'], ['overview', '#leadBox | .top .tabs']], more: 3, linked: true },
   { id: 'ai', g: 3, ic: 'chat', tour: [['ai', '#tkQuota'], ['ai', '#tkList'], ['ai', '#wtNew'], ['ai', '#wtList']], more: 1 },
   { id: 'assist', g: 3, ic: 'spark', tour: [['', '#askBtn'], ['', '#askPanel .ak-f', 'ask'], ['', '#askPanel [data-ak="who"]', 'ask']], more: 1 },
@@ -28,5 +28,5 @@ export const TOPICS = [
 ];
 export const topicOf = (id) => TOPICS.find((x) => x.id === id) || TOPICS[0];
 // the tour of the page that is open, if it has one
-export const topicOn = (view) => TOPICS.find((x) => x.page === ({ folio: 'projects', models: 'projects' }[view] || view)) || null;
+export const topicOn = (view) => TOPICS.find((x) => x.page === ({ github: 'projects', folio: 'projects', models: 'projects' }[view] || view)) || null;
 export const shows = (x) => x.tour.some((s) => s.length); // something of it can be lit up here

@@ -15,7 +15,8 @@ import { groupModels } from './ai/model-use.js';
 import { demoJobs, demoOutbox, demoQuota, demoRecentList, demoSessionList, demoToolList } from './demo-agents.js';
 import { command, plan } from './agents/connect.js';
 
-import { demoPicture, demoWorks } from './demo-folio.js';
+import { demoPicture, demoRepos, demoWorks } from './demo-folio.js';
+import { Repos } from './repos.js';
 const WIN = process.platform === 'win32'; const DEMO_ROOT = WIN ? 'D:\\projects' : '/home/demo/projects';
 const COPY = WIN ? { from: 'C:\\Users\\demo\\Pictures', to: 'D:\\backup\\photos' } : { from: '/home/demo/Pictures', to: '/mnt/backup/photos' };
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -55,7 +56,7 @@ function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 10139
 export class DemoHub extends Hub {
   constructor(config, { gpus = 1 } = {}) {
     super(config, { logger: { warn: () => {}, error: console.error, log: () => {} } });
-    this.fleet = new DemoFleet(this); this.demoOutages = demoOutages; this.demoSetup = demoSetup; this.demoShare = demoShare; this.batches = demoBatches(this);
+    this.repos = new Repos({ read: demoRepos }); this.fleet = new DemoFleet(this); this.demoOutages = demoOutages; this.demoSetup = demoSetup; this.demoShare = demoShare; this.batches = demoBatches(this);
     // never read the real machine's keys
     this.keys = new KeyStore({ stateDir: config.stateDir, env: {} });
     this.nGpus = gpus; this.pollMs = 400; this.computer = new DemoComputer(this); this.aiJobs = demoJobs({ stateDir: config.stateDir, hub: this, onChange: () => this.emit('ai', null) });
@@ -131,11 +132,11 @@ export class DemoHub extends Hub {
     const GB = 1e9;
     this.projects = [
       P('lecture-transcriber', null, 14.2 * GB, { models: 9.8 * GB, venv: 3.9 * GB, data: 0.4 * GB, git: 0.05 * GB, other: 0.05 * GB }, G('Speaker labels in the export', 1, { repo: 'lecture-transcriber', changed: 2 }), [{ id: 'local', kinds: ['sdk'], models: [] }, { id: 'anthropic', kinds: ['sdk', 'env', 'model'], models: ['claude-haiku-5-5'] }]),
-      P('ComfyUI', 'ai-tools', 38.5 * GB, { models: 31 * GB, venv: 6.1 * GB, cache: 0.9 * GB, other: 0.5 * GB }, G('Merge upstream', 12, { repo: 'ComfyUI', behind: 14 }), [{ id: 'local', kinds: ['sdk'], models: [] }]),
+      P('ComfyUI', 'ai-tools', 38.5 * GB, { models: 31 * GB, venv: 6.1 * GB, cache: 0.9 * GB, other: 0.5 * GB }, G('Merge upstream', 12, { remote: 'https://github.com/comfy-org/ComfyUI', behind: 14 }), [{ id: 'local', kinds: ['sdk'], models: [] }]),
       P('side-webapp', null, 1.3 * GB, { node_modules: 0.9 * GB, build: 0.2 * GB, git: 0.1 * GB, other: 0.1 * GB }, G('Pricing page', 0, { repo: 'side-webapp', ahead: 1 }), [{ id: 'openai', kinds: ['sdk', 'env', 'model'], models: ['gpt-5-mini'] }, { id: 'anthropic', kinds: ['import', 'env'], models: ['claude-sonnet-4-5'] }]),
       P('notes-api', null, 0.4 * GB, { venv: 0.3 * GB, git: 0.02 * GB, other: 0.08 * GB }, G('Tags endpoint', 4, { repo: 'notes-api' }), [{ id: 'ollama', kinds: ['sdk', 'endpoint'], models: [] }]),
       P('old-experiment', 'archive', 6.8 * GB, { venv: 4.2 * GB, data: 2.4 * GB, other: 0.2 * GB }, G('wip', 140, { repo: 'old-experiment' }), [{ id: 'google', kinds: ['sdk', 'model'], models: ['gemini-2.5-flash'] }]),
-      P('dotfiles', null, 0.01 * GB, { git: 0.005 * GB, other: 0.005 * GB }, G('zsh prompt', 30, { repo: 'dotfiles' }), []),
+      P('dotfiles', null, 0.01 * GB, { git: 0.005 * GB, other: 0.005 * GB }, G('zsh prompt', 30, { remote: '' }), []),
     ];
     const META = { 'lecture-transcriber': ['folder', ['python', 'docker']], ComfyUI: ['service', ['python']], 'side-webapp': ['folder', ['node'], true], 'notes-api': ['editor:VS Code', ['go', 'docker']], 'old-experiment': ['folder', ['python', 'notebook']], dotfiles: ['manual', ['nix']] };
     for (const p of this.projects) { const [source, stack, monorepo] = META[p.name] || ['folder', []]; Object.assign(p, { source, stack, monorepo: Boolean(monorepo) }); }

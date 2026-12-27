@@ -131,6 +131,11 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
 
   // ---- repofolio, peers, export ----
   if (p === '/api/repofolio') { const r = hub.repofolio; const own = String(config.repofolio?.site || ''); return send(res, 200, r ? { source: r.source, generatedAt: r.generatedAt, own, from: hub.siteFrom || '', site: r.site || '', siteAt: r.siteAt || null, byProject: hub.repofolioByProject, works: hub.works() } : { source: null, own, byProject: {}, works: [] }), true; }
+  // the owner's repositories, private ones too; "on": the linked computers that have a copy
+  if (p === '/api/repos') {
+    const alone = url.searchParams.get('own') === '1'; const r = await hub.repos.list({ force: url.searchParams.get('fresh') === '1', alone }); if (!r.ok || alone) return send(res, 200, r), true;
+    const on = {}; for (const x of hub.fleet?.known?.() || []) for (const k of x.keys) (on[k] ||= []).push(x.name); return send(res, 200, { ...r, repos: r.repos.map((x) => ({ ...x, on: on[`github.com/${x.fullName}`.toLowerCase()] || [] })) }), true;
+  }
   if (p === '/api/repofolio/picture') {
     const x = await hub.workPicture(String(url.searchParams.get('id') || '')); if (!x) return send(res, 404, { error: 'no picture' }), true;
     const b = x.body || fs.readFileSync(x.file); res.writeHead(200, { 'content-type': x.type, 'content-length': b.length, 'cache-control': 'private, max-age=86400', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }); return res.end(b), true;

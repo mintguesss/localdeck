@@ -26,6 +26,9 @@ src/link.js              two LocalDecks that trust each other: keys and one-time
 src/server/via.js        shows a linked computer under /at/<name>/
 src/fleet.js             all linked computers as one: brief, index, outage log
 src/update.js            LocalDeck updating itself from git
+src/auto-update.js       doing that unasked, where it was switched on: which commit, and when it would disturb nobody
+src/update-guard.js      runs first at every start: takes back a new version that does not start
+src/repos.js             the owner's repositories on GitHub, private ones too, read with the sign-in of `gh`
 src/carry.js             uncommitted work taken to the same project elsewhere, and back out
 src/crew.js              the idle computer, modes and rules elsewhere, borrowed models
 src/share.js             files between linked computers: pieces, going on after a break, where they arrive (the desktop, unless changed)
@@ -65,6 +68,8 @@ src/mcp/server.js        stdio MCP server that proxies the HTTP API
 web/                     no-build UI (ES modules, one stylesheet)
 web/ask.js               the assistant's panel, on every page
 web/opening.js           what is shown until the first true picture is there (drawn in index.html, before any script)
+web/github.js            where a project lives: the GitHub page, the map of the three places, the line on each project
+web/selfup.js            the switch for automatic updates, and the word that a new version is there
 web/folio.js             the portfolio: its page, the strip on the projects page, the picture in a project
 web/guide.js             the guide: topics.js (what there is and what each step points at), movies.js (the films, drawn in SVG), tour.js (dims the page and lights one element after the other)
 ```

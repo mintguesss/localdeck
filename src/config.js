@@ -74,6 +74,7 @@ export const DEFAULTS = {
   models: { dirs: [], hfCache: '', scanHours: 12 },   // model library: extra folders to scan for model files
 
   digest: { enabled: false, at: '08:30', useAi: false },
+  update: { auto: false },         // LocalDeck brings itself up to date (src/auto-update.js)
   repofolio: { inventory: '', site: '' },
   tailscale: { exe: '' },
 };

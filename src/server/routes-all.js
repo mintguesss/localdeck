@@ -18,7 +18,12 @@ export async function allRoutes({ req, res, p, url, hub, config, send, body, raw
     const b = await body(req); const peers = (config.peers || []).map((x) => (x.name === b.name ? { ...x, watch: b.on === true } : x)); if (!peers.some((x) => x.name === b.name)) return send(res, 404, { error: 'unknown computer' }), true;
     saveConfig(config, { peers }); hub.audit({ actor, action: 'settings', keys: ['peers'] }); return send(res, 200, { ok: true }), true;
   }
-  if (p === '/api/update' && req.method === 'GET') return send(res, 200, { ...(await hub.updater.check({ force: url.searchParams.get('fresh') === '1' })), version: hub.fleet.version, auto: supervised({ processes: hub.snap?.processes }) }), true;
+  if (p === '/api/update' && req.method === 'GET' && config.demo) return send(res, 200, { can: url.searchParams.get('fresh') === '1', behind: 2, commits: ['Demo: a faster overview', 'Demo: fixes'], version: hub.fleet.version, auto: true, self: hub.autoUp.info() }), true;
+  if (p === '/api/update' && req.method === 'GET') return send(res, 200, { ...(await hub.updater.check({ force: url.searchParams.get('fresh') === '1' })), version: hub.fleet.version, auto: supervised({ processes: hub.snap?.processes }), self: hub.autoUp.info() }), true;
+  if (p === '/api/update/self' && post) {
+    const b = await body(req); if (typeof b.on !== 'boolean') return send(res, 400, { error: 'on: true or false' }), true; saveConfig(config, { update: { auto: b.on } }); hub.audit({ actor, action: 'settings', keys: ['update'] });
+    if (b.on && !config.demo) setTimeout(() => hub.autoUp.step({ now: true }), 300).unref?.(); return send(res, 200, hub.autoUp.info()), true;
+  }
   if (p === '/api/update' && post) {
     if (config.demo) return send(res, 409, { error: 'not in demo mode', code: 'demo' }), true; const b = await body(req);
     const work = [...hub.aiJobs.list().filter((j) => ['looking', 'changing'].includes(j.state)), ...hub.outbox.list().filter((x) => ['sending', 'running'].includes(x.state))].length; if (work && b.force !== true) return send(res, 409, { error: 'an AI is at work', code: 'working', n: work }), true;

@@ -51,7 +51,9 @@ import { pollPeer } from './peers.js';
 import { Links } from './link.js';
 import { Via } from './server/via.js';
 import { Fleet, PeerLog } from './fleet.js';
-import { Updater } from './update.js';
+import { Updater, supervised } from './update.js';
+import { AutoUpdate, atWork, buildOf } from './auto-update.js';
+import { Repos } from './repos.js';
 import { Crew } from './crew.js';
 import { Batches, ownJobs } from './batch.js';
 import { Share } from './share.js';
@@ -115,7 +117,9 @@ export class Hub extends EventEmitter {
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.userStopped = new Set();
     this.links = new Links({ config, name: () => this.config.ui?.name || (config.demo ? 'demo-box' : os.hostname()), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
-    this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.updater = new Updater(); this.crew = new Crew(this); this.battery = null;
+    this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.repos = new Repos({ linked: () => this.fleet.linked, call: (p, q) => this.via.call(p, q, { ms: 9000 }) }); this.updater = new Updater(); this.restart = null; // set by the command line: end, and be started again
+    this.autoUp = new AutoUpdate({ demo: Boolean(config.demo), updater: this.updater, on: () => config.update?.auto === true, busy: () => atWork(this), again: () => Boolean(this.restart) && supervised({ processes: this.snap?.processes }), restart: () => this.restart?.(), audit: (e) => this.audit(e), version: this.fleet.version, logger: this.logger }); this.state.version = this.fleet.version; this.state.build = buildOf(this.updater.root, this.fleet.version);
+    this.crew = new Crew(this); this.battery = null;
     this.peerLog = new PeerLog({ load: () => this.loadJson('peer-log.json', null), save: (d) => this.saveJson('peer-log.json', d), look: (u) => (config.demo ? {} : readOnline(this.tsExe, new URL(u).hostname)) });
     this.carried = new Carried({ dir: config.stateDir || '.', load: () => this.loadJson('carried.json', []), save: (l) => this.saveJson('carried.json', l) }); this.aiSetup = new AiSetup();
     this.handoffs = new Handoffs({ target: (q) => this.aiTarget(q), find: (id) => this.toolbox.find(id), quota: this.aiQuota, hide: () => this.keys?.lent?.() || [], dir: this.workDir, audit: (e) => this.audit({ actor: 'ai', ...e }) });
@@ -156,7 +160,7 @@ export class Hub extends EventEmitter {
     this.runJob('projects');
     this.loop();
     setTimeout(() => this.toolbox.look({}).catch(() => {}), 9000).unref?.();
-    const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000, health: 20000, updatesDue: 90000, copiesDue: 150000, diskDue: 240000, listsDue: 75000 };
+    const first = { sizes: 30000, infer: 5000, aiScan: 60000, repofolio: 15000, peers: 3000, models: 45000, health: 20000, updatesDue: 90000, copiesDue: 150000, diskDue: 240000, listsDue: 75000, selfUpdate: 120000 };
     for (const [name, ms] of Object.entries(first)) setTimeout(() => this.runJob(name), ms);
     this.saveTimer = setInterval(() => { this.calls.save(); this.saveJson('uptime.json', this.uptime); }, 60000);
     this.aiTimer = setInterval(() => this.watchAi().catch((e) => this.logger.warn(`ai: ${e.message}`)), 4000); this.aiTimer.unref?.();
@@ -181,6 +185,7 @@ export class Hub extends EventEmitter {
       diskDue: { every: 3600000, run: () => this.computer.dueScan() },
       copiesDue: { every: 3600000, run: () => this.computer.dueCopies() },
       listsDue: { every: 3600000, run: () => this.computer.readyLists() },
+      selfUpdate: { every: 5 * 60000, run: async () => { if (!this.config.demo) await this.autoUp.step(); } }, // it decides itself how often GitHub is asked
     };
   }
   startTimers() {
@@ -293,7 +298,7 @@ export class Hub extends EventEmitter {
     this.computer.setMem(mem); this.computer.observe({ statuses: resolved.services, disks: this.snap.disks, gpu: gpuInfo, now });
     if (snap.ok && snap.gpuEngines?.length) { const s = this.engines.add(snap.gpuEngines, Number(snap.gpuEnginesAt)); if (s) { const at = new Map([...luidMap(snap.gpuProcesses || [], gpu.gpus || [], gpu.apps || [])].map(([l, i]) => [l.toLowerCase(), i])); this.computer.setGpuBy([...s].filter(([l]) => at.has(l)).map(([l, by]) => [at.get(l), by])); } }
     const found = evaluate({ gpu: gpuInfo, statuses: resolved.services, services: this.services.map((x) => (expected.has(x.id) ? { ...x, optional: true } : x)), disks: this.snap.disks, exposure, highWatermark: this.config.gpu.highWatermark });
-    this.alerts.update([...found, ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.peerLog.alerts(this.config.peers || [], (n) => this.fleet.kept.get(`${n} /api/brief`)?.data?.battery ?? this.peers[n]?.battery), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
+    this.alerts.update([...found, ...this.autoUp.alerts(), ...this.oomAlerts(now), ...this.computer.alerts(now), ...this.peerLog.alerts(this.config.peers || [], (n) => this.fleet.kept.get(`${n} /api/brief`)?.data?.battery ?? this.peers[n]?.battery), ...this.plugins.alerts({ ...this.state, gpu: gpuInfo, gpus: gpu.gpus || [], statuses: resolved.services })], now);
     this.trackUptime(resolved.services, now);
     this.watchdog(resolved.services, now);
     this.state = {
@@ -304,7 +309,7 @@ export class Hub extends EventEmitter {
       ollama: ollamaModels, scheduler: sched, activeWindows: windows,
       tailscale: { ok: this.serve.ok, serve: this.serve.entries, self: this.tsSelf },
       exposure, drift, freePorts: suggestPort({ from: this.config.rules.portSearchFrom, services: this.services, listen: ports, serve: this.serve.entries, registry }),
-      alerts: this.alerts.list(),
+      alerts: this.alerts.list(), updated: this.autoUp.last,
       uptime: Object.fromEntries(this.services.map((sv) => [sv.id, { h24: this.uptimePct(sv.id, 24), d7: this.uptimePct(sv.id, 168), crashes24h: (this.crashes[sv.id] || []).filter((c) => now - new Date(c.at) < 86400000).length }])),
       peers: this.peerList(), previews: this.previews.list(), ai: this.aiBrief(), computer: { on: this.computer.on, jobs: this.computer.jobList().slice(0, 4), pending: this.computer.powerInfo().pending },
     };

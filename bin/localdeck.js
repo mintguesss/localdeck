@@ -13,9 +13,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, validate, newToken, resolveConfigPath, saveConfig, DEFAULTS } from '../src/config.js';
+import { guard } from '../src/update-guard.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+if ((process.argv[2] || 'serve') === 'serve') guard(ROOT); // before anything of a new version is read: it may be broken
+const { loadConfig, validate, newToken, resolveConfigPath, saveConfig, DEFAULTS } = await import('../src/config.js');
 
 const args = process.argv.slice(2);
 const cmd = args[0] || 'serve';
@@ -51,7 +53,7 @@ async function serve(config, Hub) {
   const rebuildAssistant = async () => { hub.assistant = await createAssistant({ config, hub }); };
   // after an update: end, and let the scheduled task, systemd or launchd start the new files
   const restart = () => setTimeout(() => { hub.stop(); server.close(); process.exit(0); }, 800);
-  const server = createServer({ hub, config, rebuildAssistant, restart });
+  const server = createServer({ hub, config, rebuildAssistant, restart }); hub.restart = restart;
   await hub.start();
   for (const kind of ['ollama', 'llamaswap']) {
     const px = config.proxy?.[kind]; if (!px?.enabled) continue;
@@ -59,6 +61,7 @@ async function serve(config, Hub) {
     createModelProxy({ hub, config, kind }).listen(px.port, px.host || '127.0.0.1', () => console.log(`${kind} VRAM proxy on http://${px.host || '127.0.0.1'}:${px.port} -> ${px.upstream}`));
   }
   server.listen(config.server.port, config.server.host, () => console.log(`LocalDeck on http://${config.server.host}:${config.server.port}  (config ${config.__file})`));
+  setTimeout(() => hub.autoUp.started(), 20000); // still here: this version starts
   const bye = () => { hub.stop(); server.close(); process.exit(0); };
   process.on('SIGINT', bye); process.on('SIGTERM', bye);
 }

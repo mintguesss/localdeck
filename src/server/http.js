@@ -264,6 +264,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         return send(res, 200, { ok: true, gpu: config.gpu });
       }
       const actor = req.headers.authorization ? String(req.headers['x-localdeck-client'] || 'api').replace(/[^\w.-]/g, '').slice(0, 30) : 'ui';
+      if (req.method !== 'GET' && actor === 'ui' && p !== '/api/update/self') hub.touchedAt = Date.now(); // somebody is using it: not the moment to restart by itself
       if (hub.fleet && await allRoutes({ req, res, p, url, hub, config, send, body, rawBody, actor, restart })) return;
       if (await shareRoutes({ req, res, p, url, hub, config, send, body, rawBody, actor })) return;
       if (await agentRoutes({ req, res, p, url, hub, config, send, body, actor })) return;

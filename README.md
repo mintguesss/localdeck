@@ -63,6 +63,8 @@ What is next, what is not pushed yet, whether the website works. Push, update, o
 
 Your [repofolio](https://github.com/mintguesss/repofolio) portfolio is a page of its own: a big picture of each work, whether its website answers, and the way back to its folder on this computer.
 
+This computer, GitHub and the portfolio are three tabs. Private repos are listed too, and what has no second copy stands out.
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/projects.jpg" alt="A project with its to-dos, commits and sync state"></td>
@@ -72,7 +74,7 @@ Your [repofolio](https://github.com/mintguesss/repofolio) portfolio is a page of
 
 ### It shows you how
 
-Nineteen short films, and a tour on the real screen: one thing lights up, a card says what it is for. Next to every feature there is a *How does this work?*
+Nineteen short films, and a tour on the real screen: one thing lights up, a card says what it is for. Every page has a *How does this work?*
 
 <table>
   <tr>

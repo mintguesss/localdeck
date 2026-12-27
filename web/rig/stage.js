@@ -11,6 +11,7 @@ import { ROUNDS, Renderer, linear } from './gl.js';
 import { SCENES } from './scenes.js';
 import { panelClick, shut } from './panels.js';
 import { partAt } from '../base.js';
+import { pageHow } from '../guide.js';
 
 const A = { el: null, R: null, scene: null, key: '', model: null, tags: [], raf: 0, last: 0, goal: 0, drag: null, vyaw: 0, back: -1, fade: 0, stale: false, hot: '', seen: true, slow: 0, ease: 0, hist: [], dead: false, since: 0, shown: 0 };
 // nobody has moved a mouse or pressed a key for two minutes: lights and fans stand still, and the graphics chip rests
@@ -60,7 +61,7 @@ export function relook() { if (!A.el) return; colours(); if (A.scene && A.R) { A
 const tools = { ink: (v) => ink(v), get tone() { return A.tone; } };
 const sceneOf = (view) => (view === 'computer' && ['', 'home'].includes(location.hash.split('/')[1] || '') ? 'maint' : view);
 export function place(view, page) {
-  const name = sceneOf(page); const sc = SCENES[name]; if (!sc) return leave(); if (!A.el) make(); A.scene = sc; A.name = name; A.key = ''; A.hot = ''; A.focus = ''; A.pan.hidden = true; A.chart = ''; A.el.dataset.scene = name; A.el.setAttribute('aria-label', t(sc.title)); A.el.style.setProperty('--slim', sc.slim || 0.6); A.el.className = `cl-stage ${A.dead ? 'flat' : ''}`; for (const k of ['.cl-tags', '.cl-caps', '.cl-screens', '.cl-mid', '.cl-lines']) A.el.querySelector(k).replaceChildren(); A.tagEl = new Map(); A.capEl = new Map(); A.tags = []; A.caps = []; const tabs = view.querySelector(':scope > .subtabs'); if (tabs) tabs.after(A.el); else view.prepend(A.el); update();
+  const name = sceneOf(page); const sc = SCENES[name]; if (!sc) return leave(); if (!A.el) make(); A.came ||= !A.scene || A.name !== name; A.scene = sc; A.name = name; A.key = ''; A.hot = ''; A.focus = ''; A.pan.hidden = true; A.chart = ''; A.el.dataset.scene = name; A.el.setAttribute('aria-label', t(sc.title)); A.el.style.setProperty('--slim', sc.slim || 0.6); A.el.className = `cl-stage ${A.dead ? 'flat' : ''}`; for (const k of ['.cl-tags', '.cl-caps', '.cl-screens', '.cl-mid', '.cl-lines']) A.el.querySelector(k).replaceChildren(); A.tagEl = new Map(); A.capEl = new Map(); A.tags = []; A.caps = []; const tabs = view.querySelector(':scope > .subtabs'); if (tabs) tabs.after(A.el); else view.prepend(A.el); update();
 }
 export const drawn = () => !A.scene || !A.el || A.el.hidden || A.dead || Boolean(A.model && A.R && A.R.build > 0.02);
 export function leave() { cancelAnimationFrame(A.raf); A.raf = 0; A.scene = null; A.el?.remove(); }
@@ -68,11 +69,11 @@ export function update() {
   const sc = A.scene; if (!sc || !A.el.isConnected) return; const off = sc.when ? !sc.when() : false; if (off !== A.el.hidden) { A.el.hidden = off; A.w = 0; } if (off) return; clearTimeout(A.ask); const key = sc.key(); A.mood = key == null ? '' : sc.mood?.() || ''; A.el.dataset.mood = A.tone?.neon ? A.mood : ''; if (key == null) A.ask = setTimeout(update, 500); A.el.classList.toggle('wait', key == null); if (key == null) return;
   if (key !== A.key) build(sc, key); else { const was = marks(); sc.data?.(A.model, tools); if (marks() !== was) later(); } near(); if (A.focus) for (const p of A.model.parts) p.want = p.pick === A.focus ? 0 : 1; text(); if (A.fresh) { A.fresh = false; layout(true); wake(); } else if (A.resized()) layout(); lines();
 }
-const met = new Set(); // a model is put together in front of you once, the first time its page is opened
+// A model is put together in front of you whenever its page is opened, but not when only its numbers changed (A.came)
 const marks = () => (A.model ? A.model.parts.map((p) => `${Math.round((p.size ? p.size[1] : p.level) * 60)}${p.fill ? p.fill.map((v) => v.toFixed(2)) : ''}${p.glow}${p.tint.toFixed(1)}${p.lift.toFixed(2)}`).join() : '');
 function build(sc, key) {
-  const first = !met.has(A.name); met.add(A.name); A.key = key; const m = new Model(); m.screens = []; m.spots = {}; m.floor = 0; m.sheen = sc.caps ? 1.5 : 0.42; sc.build(m); A.model = m; sc.data?.(m, tools); A.apart = want.closed ? 0 : 1; A.goal = sc.apart === false ? 0 : A.apart; A.mesh = Boolean(want.mesh); A.fresh = true; if (!A.R) return;
-  A.R.load(m); A.R.goal = A.goal; Object.assign(A.R.cam, { yaw: -0.55, pitch: 0.36, fov: 0.34, blur: 0 }, sc.cam || {}); A.home = A.base = [A.R.cam.yaw, A.R.cam.pitch]; A.focus = ''; A.R.mesh = A.mesh ? 1 : 0; const show = first && !still(); A.R.build = show ? 0 : 1; A.R.apart = show ? 0 : A.goal; A.back = -1; A.vyaw = 0;
+  const came = A.came; A.came = false; A.key = key; const m = new Model(); m.screens = []; m.spots = {}; m.floor = 0; m.sheen = sc.caps ? 1.5 : 0.42; sc.build(m); A.model = m; sc.data?.(m, tools); A.apart = want.closed ? 0 : 1; A.goal = sc.apart === false ? 0 : A.apart; A.mesh = Boolean(want.mesh); A.fresh = true; if (!A.R) return;
+  A.R.load(m); A.R.goal = A.goal; Object.assign(A.R.cam, { yaw: -0.55, pitch: 0.36, fov: 0.34, blur: 0 }, sc.cam || {}); A.home = A.base = [A.R.cam.yaw, A.R.cam.pitch]; A.focus = ''; A.R.mesh = A.mesh ? 1 : 0; const show = came && !still(); A.R.build = show ? 0 : 1; A.R.apart = show ? 0 : A.goal; A.back = -1; A.vyaw = 0;
 }
 
 // ---------- going up to one part ----------
@@ -97,7 +98,7 @@ function text() {
   const caps = (sc.caps?.() || []).filter(Boolean); const cb = el.querySelector('.cl-caps'); const cids = new Set(caps.map((x) => x.id)); for (const [id, e] of A.capEl) if (!cids.has(id)) { e.remove(); A.capEl.delete(id); } for (const x of caps) { let e = A.capEl.get(x.id); if (!e) { e = document.createElement(x.href ? 'a' : 'div'); e.dataset.cap = x.id; A.capEl.set(x.id, e); cb.append(e); } if (x.href) e.href = x.href; e.className = `cl-cap ${x.kind || ''}`; if (paint(e, x.html) || !e.wide) { e.style.maxWidth = '220px'; e.wide = e.offsetWidth; } } A.caps = caps;
   const mid = A.focus ? '' : sc.mid?.(); const me = el.querySelector('.cl-mid'); me.hidden = !mid; if (mid) paint(me, mid); const sb = el.querySelector('.cl-screens'); const scr = sc.screens?.() || {}; for (const e of [...sb.children]) if (!scr[e.dataset.s]) e.remove();
   for (const s of A.model.screens) { let e = sb.querySelector(`[data-s="${CSS.escape(s.id)}"]`); const c = scr[s.id]; if (!c) { e?.remove(); continue; } if (!e) { e = document.createElement('div'); e.dataset.s = s.id; e.className = 'cl-screen'; sb.append(e); } paint(e, c); }
-  const both = sc.apart !== false && !sc.plain && !A.focus; paint(el.querySelector('.cl-ctl'), html`<div class="seg" role="group" aria-label="${t('cl_view')}">${both ? html`<button type="button" class="${A.goal ? 'on' : ''}" data-cl="apart">${t('cl_apart')}</button><button type="button" class="${A.goal ? '' : 'on'}" data-cl="whole">${t('cl_whole')}</button>` : ''}</div><div class="seg"><button type="button" class="${A.mesh ? 'on' : ''}" aria-pressed="${A.mesh ? 'true' : 'false'}" data-cl="mesh">${t('cl_mesh')}</button></div>${A.mesh ? html`<span class="cl-count num">${t('cl_count', { p: A.model.parts.length, n: Math.round(A.model.points / 3).toLocaleString() })}</span>` : sc.focus && !A.focus ? html`<span class="cl-hint">${t('pn_hint')}</span>` : ''}`); if (sc.after) sc.after(el); panel();
+  const both = sc.apart !== false && !sc.plain && !A.focus; paint(el.querySelector('.cl-ctl'), html`<div class="seg" role="group" aria-label="${t('cl_view')}">${both ? html`<button type="button" class="${A.goal ? 'on' : ''}" data-cl="apart">${t('cl_apart')}</button><button type="button" class="${A.goal ? '' : 'on'}" data-cl="whole">${t('cl_whole')}</button>` : ''}</div><div class="seg"><button type="button" class="${A.mesh ? 'on' : ''}" aria-pressed="${A.mesh ? 'true' : 'false'}" data-cl="mesh">${t('cl_mesh')}</button></div>${A.mesh ? html`<span class="cl-count num">${t('cl_count', { p: A.model.parts.length, n: Math.round(A.model.points / 3).toLocaleString() })}</span>` : sc.focus && !A.focus ? html`<span class="cl-hint">${t('pn_hint')}</span>` : ''}${A.focus ? '' : pageHow('cl-how')}`); if (sc.after) sc.after(el); panel();
 }
 
 // ---------- where everything goes ----------

@@ -63,6 +63,8 @@ npx github:mintguesss/localdeck demo
 
 [repofolio](https://github.com/mintguesss/repofolio) 作品集自己有一頁：每件作品一張大圖，看得到網站通不通，也能直接回到這台電腦上的那個資料夾。
 
+這台電腦、GitHub 和作品集是三個分頁，私有的 repo 也列得出來，哪些還沒有第二份一看就知道。
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/projects.zh-TW.jpg" alt="專案：待辦、commit 與同步狀態"></td>
@@ -72,7 +74,7 @@ npx github:mintguesss/localdeck demo
 
 ### 教學直接帶著你做
 
-十九支小影片，也能在真的畫面上帶路：只有一個地方亮著，旁邊說明它是做什麼的。每個功能旁邊都有「怎麼用？」。
+十九支小影片，也能在真的畫面上帶路：只有一個地方亮著，旁邊說明它是做什麼的。每一頁都有「怎麼用？」。
 
 <table>
   <tr>

@@ -31,3 +31,6 @@ export const demoWorks = () => [
   W('bird-notes', 'ai', 'maintenance', 22, 21, 'Listens at the window and draws which birds sing at which hour.', ['Runs on a small board', 'Works without a network'], ['Python', 'TensorFlow Lite'], []),
   W('old-experiment', 'ai', 'paused', 3, 140, 'Trying retrieval on old notes.', [], ['Python'], live('https://old.example.com', false, 404), { local: 'old-experiment' }),
 ];
+// the made-up account on GitHub: what is on the portfolio, and what only its owner sees
+export const demoRepos = () => ({ ok: true, login: 'example', repos: [...demoWorks().map((w) => ({ fullName: w.fullName, name: w.name, private: false, fork: false, archived: false, about: w.summary, pushedAt: w.updated, lang: w.stack[0] || '' })),
+  ...[['notes-api', 4, 'Go', 'Where the notes are kept, for the website and the phone.'], ['thesis-draft', 2, 'TeX', 'Chapters, figures and the data behind them.'], ['home-automation', 11, 'Python', 'Lights, heating and the door bell.'], ['invoice-templates', 70, 'HTML', '']].map(([name, d, lang, about]) => ({ fullName: `example/${name}`, name, private: true, fork: false, archived: false, about, pushedAt: ago(d), lang }))].sort((a, b) => String(b.pushedAt).localeCompare(String(a.pushedAt))) });

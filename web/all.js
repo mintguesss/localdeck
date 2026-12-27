@@ -13,6 +13,7 @@ import { rig, sceneUpdate } from './scene.js';
 import { ACROSS, acrossClick, handBtn, setupBind, waitBind, waitList } from './across.js';
 import { BATCH, batchBind, batchClick, batchSkeleton, batchView } from './batch.js';
 import { SHARE, filesBind, filesLoad, filesSkeleton, filesView, shareClick } from './share.js';
+import { selfRow, selfTurn } from './selfup.js';
 import { PC_ICON, map, sharedBind, sharedSkeleton, sharedStay, sharedView } from './shared.js';
 
 const W = { rows: null, open: [], log: [], up: {}, busy: new Set(), pull: '', t: null };
@@ -62,7 +63,7 @@ function node(r, shared) {
   return html`<section class="ln-n ${kind} ${r.ok ? '' : 'off'}"><div class="ln-w"><span class="ln-d">${icon(PC_ICON[kindOf(r)])}<i></i></span></div><h3>${r.name}</h3><p class="ln-s">${r.here ? t('al_here') : r.ok ? t('ln_on') : t(`peer_${r.code}`, { x: '' })}${!r.ok && r.at ? html`<br>${t('al_old', { x: ago(r.at) })}` : ''}</p>
     ${known ? html`<div class="lts">${g ? lights(t('vram'), g.usedMB / g.totalMB, `${gb(g.usedMB)} / ${gb(g.totalMB)}`, 0.92, 0.97) : ''}${m ? lights(t('ram'), 1 - m.freeMB / m.totalMB, `${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}`) : ''}${r.cpuPct != null ? lights('CPU', r.cpuPct / 100, `${r.cpuPct}%`) : ''}${(r.disks || []).slice(0, 3).map((d) => lights(`${t('disk')} ${d.name}`, d.usedGB / (d.usedGB + d.freeGB || 1), `${t('free')} ${Math.round(d.freeGB)} GB`))}</div>
       <ul class="ln-l">${low.map((d) => html`<li class="warn">${t('ln_low', { d: d.name, n: Math.round(d.freeGB) })}</li>`)}${r.services?.total ? html`<li class="${r.services.up < r.services.total ? 'warn' : ''}">${t('ln_sv', { n: r.services.up, m: r.services.total })}</li>` : ''}${talk ? html`<li class="${wait ? 'warn' : ''}">${t('al_talks', { n: talk })}${wait ? ` · ${t('rg_wait', { n: wait })}` : ''}</li>` : ''}${n ? html`<li>${t('ln_sh', { n })}</li>` : ''}</ul>` : ''}
-    <footer class="row">${r.here ? '' : html`<button class="btn sm primary" data-go="${r.name}">${t('sw_go')}</button>`}${upd(r, u)}</footer></section>`;
+    <footer class="row">${r.here ? '' : html`<button class="btn sm primary" data-go="${r.name}">${t('sw_go')}</button>`}${upd(r, u)}</footer>${auto(r)}</section>`;
 }
 
 // the same as a plate of gauges, for the rig style: what its model does not show already
@@ -73,7 +74,7 @@ function plate(r) {
     ${r.ok ? '' : html`<p class="small muted">${t(`peer_${r.code}`, { x: '' })}${r.at ? html` ${t('al_old', { x: ago(r.at) })}` : ''}</p>`}
     <div class="rg-g">${m ? html`<div class="rg-c rg-n"><span>${t('ram')}</span><b class="num">${Math.round((m.totalMB - m.freeMB) / 1024)}<small>/ ${Math.round(m.totalMB / 1024)} GB</small></b></div>` : ''}${(r.disks || []).map((d) => { const v = d.usedGB / (d.usedGB + d.freeGB || 1); return html`<div class="rg-c ${v > 0.96 ? 'bad' : v > 0.9 ? 'warn' : ''}"><span>${t('disk')} ${d.name}</span><b class="num">${Math.round(d.usedGB)}<small>/ ${Math.round(d.usedGB + d.freeGB)} GB</small></b><div class="rg-m" role="img" aria-label="${Math.round(v * 100)}%"><i style="width:${(v * 100).toFixed(1)}%"></i></div></div>`; })}
       ${sv?.total ? html`<div class="rg-c"><span>${t('services')}</span><b class="num">${sv.up}<small>/ ${sv.total}</small></b>${cells(sv.total, sv.up, sv.total - sv.up)}</div>` : ''}${ai.length ? html`<div class="rg-c"><span>${t('cl_talks')}</span><b class="num">${ai.length}<small>${wait ? t('rg_wait', { n: wait }) : busy ? t('rg_busy', { n: busy }) : t('rg_idle')}</small></b><div class="rg-dots" aria-hidden="true">${ai.slice(0, 24).map((x) => html`<i class="${x.state === 'waiting' ? 'ask' : x.state === 'busy' ? 'on' : ''}"></i>`)}</div></div>` : ''}</div>
-    <footer class="row al-v"><span class="faint small">LocalDeck ${r.version || '–'}</span><span class="grow"></span>${upd(r, u)}</footer></section>`;
+    <footer class="row al-v"><span class="faint small">LocalDeck ${r.version || '–'}</span><span class="grow"></span>${upd(r, u)}</footer>${auto(r)}</section>`;
 }
 
 // ---------- keeping them up to date ----------
@@ -84,7 +85,9 @@ function upd(r, u) {
   if (!u) return older(r.version, top) ? html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_to', { v: top })}</button>` : html`<button class="btn sm" data-up="look" data-c="${r.name}">${t('up_look')}</button>`; if (u.wait) return html`<span class="small muted"><span class="spin"></span> ${t('up_looking')}</span>`;
   if (u.can) return html`<button class="btn sm primary" data-up="do" data-c="${r.name}">${t('up_do', { n: u.behind })}</button>`; return html`<span class="small muted">${why(u)}</span>`;
 }
-const why = (u) => (u.why ? t(`up_${u.why.replace('-', '_')}`) : t('up_ok'));
+// by itself: a switch for each computer; one that is too old for it says so
+const auto = (r) => (!r.ok || r.code === 'old' || !r.version ? '' : r.self ? selfRow(r.self, r.name) : html`<p class="au small muted">${t('au_old')}</p>`);
+export const why = (u) => (u.why ? t(`up_${u.why.replace(/-/g, '_')}`) : t('up_ok'));
 const upRows = () => (W.rows || []).filter((r) => (r.ok || r.here) && r.code !== 'old');
 async function look() {
   if (S.demo) { for (const r of upRows()) W.up[r.name] = r.name === 'nas' ? {} : { can: true, behind: 2, commits: ['Demo: a faster overview', 'Demo: fixes'], auto: r.here }; return allView(); }
@@ -97,7 +100,7 @@ async function update(first) {
   $('#upPick').onchange = (e) => { if (e.target.checked) on.add(e.target.value); else on.delete(e.target.value); }; if (!await yes) return; const pick = can.filter((r) => on.has(r.name)); if (S.demo) return toast(t('up_demo'));
   for (const r of pick) W.busy.add(r.name); allView(); await Promise.all(pick.filter((r) => !r.here).map(updateOne)); const me = pick.find((r) => r.here); if (me) await updateOne(me); else load(true, true);
 }
-async function updateOne(r) {
+export async function updateOne(r) {
   const over = () => { W.busy.delete(r.name); delete W.up[r.name]; allView(); }; let x = await post(at(r), '/api/update', {}); if (x.data.code === 'working') { if (!await dialog(html`<h3>${t('up_working', { x: r.name })}</h3><p class="muted">${t('up_working_s')}</p>`, [{ label: t('cancel'), value: false }, { label: t('up_go'), value: true, cls: 'danger' }])) return over(); x = await post(at(r), '/api/update', { force: true }); }
   if (!x.ok) { over(); return toast(`✕ ${r.name}：${x.data.message || t(`up_${String(x.data.code || 'failed').replace('-', '_')}`)}`, 7000); }
   if (!x.data.restarts) { over(); return dialog(html`<h3>${t('up_done', { x: r.name })}</h3><p class="muted">${t('up_by_hand')}</p>`, [{ label: t('ok'), value: true }]); }
@@ -136,7 +139,8 @@ function outages() {
 
 // ---------- clicks ----------
 async function click(e) {
-  const a = e.target.closest(ACROSS); if (a) return acrossClick(a, allView); const sf = e.target.closest(SHARE); if (sf) return shareClick(sf, e); const bq = e.target.closest(BATCH); if (bq) return batchClick(bq); const b = e.target.closest('[data-go],[data-up],[data-start],[data-pull],[data-watch],[data-tick]'); if (!b) return; const d = b.dataset; const r = W.rows.find((x) => x.name === d.c);
+  const a = e.target.closest(ACROSS); if (a) return acrossClick(a, allView); const sf = e.target.closest(SHARE); if (sf) return shareClick(sf, e); const bq = e.target.closest(BATCH); if (bq) return batchClick(bq); const b = e.target.closest('[data-go],[data-up],[data-au],[data-start],[data-pull],[data-watch],[data-tick]'); if (!b) return; const d = b.dataset; const r = W.rows.find((x) => x.name === d.c);
+  if (d.au) { e.preventDefault(); const y = W.rows.find((x) => x.name === d.au); const x = await selfTurn(d.au, !y.self.on, at(y)); if (x) { y.self = x; allView(); } return; }
   if (d.go) return goTo(d.go); if (d.up === 'look') return look(r); if (d.up === 'do') return update(r);
   if (d.watch) { const x = await post('', '/api/all/watch', { name: d.watch, on: b.checked }); const p = (S.st?.peers || []).find((y) => y.name === d.watch); if (p) p.watch = b.checked; return toast(x.ok ? t('saved') : `✕ ${x.data.error}`); }
   if (d.tick) { await post(at(r), '/api/projects/todo', { id: d.pid, item: d.tick, op: 'done' }); return load(true, true); }
