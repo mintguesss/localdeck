@@ -39,7 +39,7 @@ test('services: one that still answers at its port has not stopped, whatever the
 
 test('tips: starting again is proposed for what stays down, not for what comes back by itself', () => {
   const now = Date.parse('2026-12-28T12:00:00Z'); const at = (d, back) => ({ at: new Date(now - d * DAY).toISOString(), ...(back ? { back: new Date(now - d * DAY + back * 60000).toISOString() } : {}) });
-  const S = (id, x = {}) => ({ id, startup: { type: 'scheduled-task', task: id }, ...x }); const crashes = { a: [at(1), at(3)], b: [at(1, 1), at(2, 1), at(3, 2)], c: [at(1), at(2)], d: [at(1), at(2)], e: [at(20), at(30)], f: [at(1), at(2)] };
+  const S = (id, x = {}) => ({ id, startup: { type: 'scheduled-task', task: id }, ...x }); const crashes = { a: [at(1), at(3)], b: [at(1, 1), at(2, 1), at(3, 2)], c: [at(1.2), at(2.2)], d: [at(1.4), at(2.4)], e: [at(20), at(30)], f: [at(1.6), at(2.6)] };
   const l = restartTips({ services: [S('a'), S('b'), S('c', { restart: { onCrash: true } }), S('d', { startup: { type: 'none' } }), S('e'), S('f', { optional: true })], crashes, now });
   assert.deepEqual(l.map((x) => [x.x, x.n, x.days]), [['a', 2, [1, 3]]]); assert.deepEqual(l[0].set, [{ id: 'a', restart: { onCrash: true, maxPerHour: 3, delaySec: 5 } }]);
 });
@@ -57,6 +57,11 @@ test('tips: a mode for what is started together on three days', () => {
   const now = new Date(2026, 11, 28, 20).getTime(); const day = (d, ...l) => l.map(([op, id], i) => ({ t: now - d * DAY + i * 60000, id, op })); const services = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
   const acts = [...day(9, ['stop', 'c'], ['start', 'a'], ['start', 'b']), ...day(6, ['start', 'b'], ['start', 'a'], ['stop', 'c']), ...day(5, ['start', 'a']), ...day(2, ['start', 'a'], ['start', 'b'], ['stop', 'c'])];
   const l = modeTips({ services, acts, now }); assert.deepEqual(l.map((x) => [x.start, x.stop, x.n]), [[['a', 'b'], ['c'], 3]]); assert.deepEqual(modeTips({ services, acts, now, modes: [{ start: ['b', 'a'], stop: ['c'] }] }), []); assert.deepEqual(modeTips({ services, acts: acts.slice(0, 6), now }), []);
+});
+
+test('tips: when everything stopped at once, no single service is to blame', () => {
+  const now = Date.parse('2026-12-28T00:00:00Z'); const all = (at) => ['a', 'b', 'c', 'd'].map((id) => [id, [{ at }]]); const crashes = Object.fromEntries(all('2026-12-26T07:52:00Z')); crashes.a.push({ at: '2026-12-24T21:28:00Z' }); const services = ['a', 'b', 'c', 'd'].map((id) => ({ id, startup: { type: 'command' } }));
+  assert.deepEqual(restartTips({ services, crashes, now }), []); crashes.a.push({ at: '2026-12-23T21:28:00Z' }); assert.deepEqual(restartTips({ services, crashes, now }).map((x) => [x.x, x.n]), [['a', 2]]);
 });
 
 test('tips: an address to check is only taken when it answers for itself', async () => {

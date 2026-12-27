@@ -10,7 +10,9 @@ const linked = (a, b, services) => pathTo(a, b, services) || pathTo(b, a, servic
 // ---------- what the history says (pure) ----------
 // Stops of the last two weeks that stayed: one that is back within minutes has
 // something else looking after it.
-const falls = (crashes, id, now, days = 14) => (crashes[id] || []).filter((c) => now - Date.parse(c.at) < days * DAY);
+const falls = (crashes, id, now, days = 14) => (crashes[id] || []).filter((c) => now - Date.parse(c.at) < days * DAY && !everyone(crashes, Date.parse(c.at)));
+// Four or more at the same moment: that was the computer (or a wrong reading), not this service.
+const everyone = (crashes, t) => Object.values(crashes).filter((l) => l.some((c) => Math.abs(Date.parse(c.at) - t) <= 15000)).length >= 4;
 const stayed = (l) => l.filter((c) => !(c.back && Date.parse(c.back) - Date.parse(c.at) < 3 * 60000));
 
 export function restartTips({ services, crashes, now }) {
