@@ -38,7 +38,7 @@ test('chores: an AI tool that answers in text gets the ids along and says what i
   const hub = await make(); let asked = ''; hub.toolbox = { find: () => ({ path: 'x' }), list: [{ id: 'claude', found: true, signedIn: true }] }; hub.workDir = dirs.at(-1);
   const askImpl = ({ prompt }) => { asked = prompt; return { promise: Promise.resolve({ state: 'done', ms: 1, answer: '19 GB can go.\nCHORE {"do":"clean","targets":["pip","temp"],"minutes":0,"why":"Rebuilt when needed"}\nCHORE {"do":"wipe","targets":["C"]}' }) }; };
   const a = await createAssistant({ config: { ai: { provider: 'tool:claude' } }, hub, askImpl }); const r = await a.chat([{ role: 'user', content: 'tidy up' }]);
-  assert.equal(r.reply, '19 GB can go.'); assert.deepEqual(r.proposals.map((p) => [p.chore, p.params.ids]), [['clean', ['pip', 'temp']]]); assert.match(asked, /<computer>/); assert.match(asked, /"id":"pip"/); for (const c of CHORES) assert.ok(asked.includes(c), c); assert.ok(!/propose_|get_computer/.test(asked), 'no names of tools it does not have');
+  assert.equal(r.reply, '19 GB can go.'); assert.deepEqual(r.proposals.map((p) => [p.chore, p.params.ids]), [['clean', ['pip', 'temp']]]); assert.match(asked, /<computer>/); assert.match(asked, /"id":"pip"/); assert.match(asked, /PM2, Docker/, 'what starts the services is not to be switched off'); for (const c of CHORES) assert.ok(asked.includes(c), c); assert.ok(!/propose_|get_computer/.test(asked), 'no names of tools it does not have');
 });
 
 test('chores: the demo tidies up with proposals that work', async () => {
