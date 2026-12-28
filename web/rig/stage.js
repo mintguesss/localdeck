@@ -11,6 +11,7 @@ import { ROUNDS, Renderer, linear } from './gl.js';
 import { SCENES } from './scenes.js';
 import { panelClick, shut } from './panels.js';
 import { partAt } from '../base.js';
+import { row, settle, slots } from './pins.js';
 import { pageHow } from '../guide.js';
 
 const A = { el: null, R: null, scene: null, key: '', model: null, tags: [], raf: 0, last: 0, goal: 0, drag: null, vyaw: 0, back: -1, fade: 0, stale: false, hot: '', seen: true, slow: 0, ease: 0, hist: [], dead: false, since: 0, shown: 0 };
@@ -23,7 +24,7 @@ const keep = () => { try { localStorage.setItem('ld-rig', JSON.stringify(want));
 const css = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
 
 function make() {
-  const el = document.createElement('section'); el.className = 'cl-stage'; el.innerHTML = '<div class="cl-pic"><canvas aria-hidden="true"></canvas><svg class="cl-lines" aria-hidden="true"></svg><div class="cl-screens"></div><div class="cl-caps"></div></div><div class="cl-mid"></div><div class="cl-tags"></div><aside class="cl-panel" hidden><header><h2></h2><span></span><a class="btn sm" href="#overview">✕</a></header><div class="pn-h"></div><div class="pn-b"></div><div class="pn-c"></div><footer></footer></aside><div class="cl-ctl"></div>'; A.el = el; A.pan = el.querySelector('.cl-panel'); A.canvas = el.querySelector('canvas'); A.pic = el.querySelector('.cl-pic');
+  const el = document.createElement('section'); el.className = 'cl-stage'; el.innerHTML = '<div class="cl-pic"><canvas aria-hidden="true"></canvas><svg class="cl-lines" aria-hidden="true"></svg><div class="cl-screens"></div><div class="cl-pins" aria-hidden="true"></div><div class="cl-caps"></div></div><div class="cl-mid"></div><div class="cl-tags"></div><aside class="cl-panel" hidden><header><h2></h2><span></span><a class="btn sm" href="#overview">✕</a></header><div class="pn-h"></div><div class="pn-b"></div><div class="pn-c"></div><footer></footer></aside><div class="cl-ctl"></div>'; A.el = el; A.pan = el.querySelector('.cl-panel'); A.canvas = el.querySelector('canvas'); A.pic = el.querySelector('.cl-pic');
   A.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); cancelAnimationFrame(A.raf); A.raf = 0; A.R = null; }); A.canvas.addEventListener('webglcontextrestored', () => { A.key = ''; start(); });
   new ResizeObserver(() => { if (A.el.isConnected) { layout(); wake(); } }).observe(A.pic); new IntersectionObserver((l) => { A.seen = l.at(-1).isIntersecting; if (A.seen) wake(); }).observe(A.pic); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); }); input(); start();
 }
@@ -61,7 +62,7 @@ export function relook() { if (!A.el) return; colours(); if (A.scene && A.R) { A
 const tools = { ink: (v) => ink(v), get tone() { return A.tone; } };
 const sceneOf = (view) => (view === 'computer' ? { '': 'maint', home: 'maint', startup: 'boot' }[location.hash.split('/')[1] || ''] || view : view);
 export function place(view, page) {
-  const name = sceneOf(page); const sc = SCENES[name]; if (!sc) return leave(); if (!A.el) make(); A.came ||= !A.scene || A.name !== name; A.scene = sc; A.name = name; A.key = ''; A.hot = ''; A.focus = ''; A.pan.hidden = true; A.chart = ''; A.el.dataset.scene = name; A.el.setAttribute('aria-label', t(sc.title)); A.el.style.setProperty('--slim', sc.slim || 0.6); A.el.className = `cl-stage ${A.dead ? 'flat' : ''}`; for (const k of ['.cl-tags', '.cl-caps', '.cl-screens', '.cl-mid', '.cl-lines']) A.el.querySelector(k).replaceChildren(); A.tagEl = new Map(); A.capEl = new Map(); A.tags = []; A.caps = []; const tabs = view.querySelector(':scope > .subtabs'); if (tabs) tabs.after(A.el); else view.prepend(A.el); update();
+  const name = sceneOf(page); const sc = SCENES[name]; if (!sc) return leave(); if (!A.el) make(); A.came ||= !A.scene || A.name !== name; A.scene = sc; A.name = name; A.key = ''; A.hot = ''; A.focus = ''; A.pan.hidden = true; A.chart = ''; A.el.dataset.scene = name; A.el.setAttribute('aria-label', t(sc.title)); A.el.style.setProperty('--slim', sc.slim || 0.6); A.el.className = `cl-stage ${A.dead ? 'flat' : ''}`; for (const k of ['.cl-tags', '.cl-caps', '.cl-pins', '.cl-screens', '.cl-mid', '.cl-lines']) A.el.querySelector(k).replaceChildren(); A.tagEl = new Map(); A.capEl = new Map(); A.tags = []; A.caps = []; const tabs = view.querySelector(':scope > .subtabs'); if (tabs) tabs.after(A.el); else view.prepend(A.el); update();
 }
 export const drawn = () => !A.scene || !A.el || A.el.hidden || A.dead || Boolean(A.model && A.R && A.R.build > 0.02);
 export function leave() { cancelAnimationFrame(A.raf); A.raf = 0; A.scene = null; A.el?.remove(); }
@@ -72,7 +73,7 @@ export function update() {
 // A model is put together in front of you whenever its page is opened, but not when only its numbers changed (A.came)
 const marks = () => (A.model ? A.model.parts.map((p) => `${Math.round((p.size ? p.size[1] : p.level) * 60)}${p.fill ? p.fill.map((v) => v.toFixed(2)) : ''}${p.glow}${p.tint.toFixed(1)}${p.lift.toFixed(2)}`).join() : '');
 function build(sc, key) {
-  const came = A.came; A.came = false; A.key = key; const m = new Model(); m.screens = []; m.spots = {}; m.floor = 0; m.sheen = sc.caps ? 1.5 : 0.42; sc.build(m); A.model = m; sc.data?.(m, tools); A.apart = want.closed ? 0 : 1; A.goal = sc.apart === false ? 0 : A.apart; A.mesh = Boolean(want.mesh); A.fresh = true; if (!A.R) return;
+  const came = A.came; A.came = false; A.key = key; const m = new Model(); m.screens = []; m.spots = {}; m.floor = 0; m.sheen = sc.sheen ?? (sc.caps ? 1.5 : 0.42); sc.build(m); A.model = m; sc.data?.(m, tools); A.apart = want.closed ? 0 : 1; A.goal = sc.apart === false ? 0 : A.apart; A.mesh = Boolean(want.mesh); A.fresh = true; if (!A.R) return;
   A.R.load(m); A.R.goal = A.goal; Object.assign(A.R.cam, { yaw: -0.55, pitch: 0.36, fov: 0.34, blur: 0 }, sc.cam || {}); A.home = A.base = [A.R.cam.yaw, A.R.cam.pitch]; A.focus = ''; A.R.mesh = A.mesh ? 1 : 0; const show = came && !still(); A.R.build = show ? 0 : 1; A.R.apart = show ? 0 : A.goal; A.back = -1; A.vyaw = 0;
 }
 
@@ -95,10 +96,30 @@ function panel() {
 function text() {
   const sc = A.scene; const el = A.el; const tags = (sc.tags?.() || []).filter(Boolean); const box = el.querySelector('.cl-tags'); const ids = new Set(tags.map((x) => x.id)); for (const [id, e] of A.tagEl) if (!ids.has(id)) { e.remove(); A.tagEl.delete(id); A.fresh = true; }
   for (const x of tags) { let e = A.tagEl.get(x.id); if (!e || (e.tagName === 'A') !== Boolean(x.href)) { e?.remove(); e = document.createElement(x.href ? 'a' : 'div'); e.dataset.tag = x.id; A.tagEl.set(x.id, e); A.fresh = true; } if (x.href) e.href = x.href; e.className = `cl-tag ${x.kind || ''}`; paint(e, x.html); if (box.children[tags.indexOf(x)] !== e) box.insertBefore(e, box.children[tags.indexOf(x)] || null); } A.tags = tags;
-  const caps = (sc.caps?.() || []).filter(Boolean); const cb = el.querySelector('.cl-caps'); const cids = new Set(caps.map((x) => x.id)); for (const [id, e] of A.capEl) if (!cids.has(id)) { e.remove(); A.capEl.delete(id); } for (const x of caps) { let e = A.capEl.get(x.id); if (!e) { e = document.createElement(x.href ? 'a' : 'div'); e.dataset.cap = x.id; A.capEl.set(x.id, e); cb.append(e); } if (x.href) e.href = x.href; e.className = `cl-cap ${x.kind || ''}`; if (paint(e, x.html) || !e.wide) { e.style.cssText = 'display: block; position: absolute; width: max-content; max-width: 220px'; e.wide = e.offsetWidth; e.style.cssText = ''; } } A.caps = caps;
+  const caps = (sc.caps?.() || []).filter(Boolean); const cb = el.querySelector('.cl-caps'); const cids = new Set(caps.map((x) => x.id)); for (const [id, e] of A.capEl) if (!cids.has(id)) { e.remove(); A.capEl.delete(id); } for (const x of caps) { let e = A.capEl.get(x.id); if (!e) { e = document.createElement(x.href ? 'a' : 'div'); e.dataset.cap = x.id; A.capEl.set(x.id, e); cb.append(e); } if (x.href) e.href = x.href; e.className = `cl-cap ${x.kind || ''}`; if (paint(e, x.html) || !e.wide) { e.style.cssText = 'display: block; position: absolute; width: max-content; max-width: 220px'; e.wide = e.offsetWidth; e.style.cssText = ''; } } A.caps = caps; pinText(el);
   const mid = A.focus ? '' : sc.mid?.(); const me = el.querySelector('.cl-mid'); me.hidden = !mid; if (mid) paint(me, mid); const sb = el.querySelector('.cl-screens'); const scr = sc.screens?.() || {}; for (const e of [...sb.children]) if (!scr[e.dataset.s]) e.remove();
   for (const s of A.model.screens) { let e = sb.querySelector(`[data-s="${CSS.escape(s.id)}"]`); const c = scr[s.id]; if (!c) { e?.remove(); continue; } if (!e) { e = document.createElement('div'); e.dataset.s = s.id; e.className = 'cl-screen'; sb.append(e); } paint(e, c); }
   const both = sc.apart !== false && !sc.plain && !A.focus; paint(el.querySelector('.cl-ctl'), html`<div class="seg" role="group" aria-label="${t('cl_view')}">${both ? html`<button type="button" class="${A.goal ? 'on' : ''}" data-cl="apart">${t('cl_apart')}</button><button type="button" class="${A.goal ? '' : 'on'}" data-cl="whole">${t('cl_whole')}</button>` : ''}</div><div class="seg"><button type="button" class="${A.mesh ? 'on' : ''}" aria-pressed="${A.mesh ? 'true' : 'false'}" data-cl="mesh">${t('cl_mesh')}</button></div>${A.mesh ? html`<span class="cl-count num">${t('cl_count', { p: A.model.parts.length, n: Math.round(A.model.points / 3).toLocaleString() })}</span>` : sc.focus && !A.focus ? html`<span class="cl-hint">${t('pn_hint')}</span>` : ''}${A.focus ? '' : pageHow('cl-how')}`); if (sc.after) sc.after(el); panel();
+}
+
+// On a phone the labels stand below the picture, so each part also carries its name
+// and its number (`pin` text of a tag). Below stands the same in full, so a screen reader skips these.
+function pinText(el) {
+  const box = el.querySelector('.cl-pins'); const l = A.wide ? [] : A.tags.filter((x) => x.tiny); const ids = new Set(l.map((x) => x.id)); for (const e of [...box.children]) if (!ids.has(e.dataset.pin)) e.remove();
+  for (const x of l) { let e = box.querySelector(`[data-pin="${CSS.escape(x.id)}"]`); if (!e) { e = document.createElement('div'); e.dataset.pin = x.id; box.append(e); } e.className = `cl-pin ${x.kind || ''}`; paint(e, x.tiny); }
+  const more = l.length ? 34 : A.tight && A.caps.length ? A.tall + 6 : 0; if (more !== A.more2) { A.more2 = more; A.pic.style.setProperty('--more', `${more}px`); }
+}
+// the part of the picture that everything with this pick covers
+function areaOf(x) {
+  let [l, tp, r, b] = [1e9, 1e9, -1e9, -1e9]; const parts = x.on ? A.model.parts.filter((p) => x.on.test(p.id)) : A.model.all(x.pick); for (const p of parts) for (let i = 0; i < 8; i++) { const [u, v] = A.R.screen(A.R.spot(p, [p.box[i & 1][0], p.box[(i >> 1) & 1][1], p.box[i >> 2][2]]), A.vp); l = Math.min(l, u * A.w); r = Math.max(r, u * A.w); tp = Math.min(tp, v * A.h); b = Math.max(b, v * A.h); } return parts.length ? [l, tp, r, b] : null;
+}
+function pins() {
+  const box = A.el.querySelector('.cl-pins'); if (!box.children.length || A.wide || A.focus) return ''; const whole = !A.goal && A.scene.apart !== false; let out = '';
+  const l = [...box.children].map((e) => { const x = A.tags.find((q) => q.id === e.dataset.pin); const a = x && areaOf(x); e.hidden = !a; if (!a) return null; // a laptop shows one drive, however many it has
+    const [w, h] = [e.offsetWidth, e.offsetHeight]; const c = [(a[0] + a[2]) / 2, (a[1] + a[3]) / 2];
+    return { e, w, h, c, x: whole ? (x.side === 'l' ? 0 : A.w - w) : c[0] - w / 2, y: whole ? c[1] - h / 2 : x.at === 'down' ? a[3] + 3 : a[1] - h - 3, whole, side: x.side }; }).filter(Boolean); for (const q of l) { q.x0 = Math.max(0, Math.min(A.w - q.w, q.x)); q.y0 = Math.max(0, Math.min(A.h - q.h, q.y)); }
+  settle(l, A.w, A.h).forEach((q) => { const tr = `translate(${Math.round(q.x)}px, ${Math.round(q.y)}px)`; if (q.e.style.transform !== tr) q.e.style.transform = tr; const off = !q.whole && Math.hypot(q.x - q.x0, q.y - q.y0) > 12; if (q.whole || off) { const x1 = off ? Math.max(q.x, Math.min(q.x + q.w, q.c[0])) : q.side === 'l' ? q.w + 3 : A.w - q.w - 3; out += `<g><path d="M${x1} ${(off ? (q.c[1] > q.y ? q.y + q.h : q.y) : q.y + q.h / 2).toFixed(1)}L${q.c[0].toFixed(1)} ${q.c[1].toFixed(1)}"/><circle cx="${q.c[0].toFixed(1)}" cy="${q.c[1].toFixed(1)}" r="2.5"/></g>`; } });
+  return A.R.build < 1 ? '' : out;
 }
 
 // ---------- where everything goes ----------
@@ -107,10 +128,10 @@ A.resized = () => { const b = A.pic.getBoundingClientRect(); return b.width !== 
 const best = () => Math.min(devicePixelRatio || 1, 2);
 function pixels(want) { const { R } = A; if (A.w < 8 || A.h < 8) return; const k = Math.min(want, Math.sqrt(2.4e6 / (A.w * A.h))); const [W, H] = [Math.round(A.w * k), Math.round(A.h * k)]; if (W === R.w && H === R.h) return; R.ratio = k; R.size(W, H); R.reset(); A.back = -1; }
 function layout(fit = false) {
-  if (!A.model || !A.el.isConnected) return; const b = A.pic.getBoundingClientRect(); if (!b.width) return; const grew = b.width !== A.w || b.height !== A.h; A.w = b.width; A.h = b.height; A.u = Math.max(0, -parseFloat(getComputedStyle(A.pic).marginBottom) || 0); A.wide = b.width >= 860; A.el.classList.toggle('wide', A.wide); const sc = A.scene; if (!A.R) return;
+  if (!A.model || !A.el.isConnected) return; const b = A.pic.getBoundingClientRect(); if (!b.width) return; const grew = b.width !== A.w || b.height !== A.h; A.w = b.width; A.h = b.height; A.u = Math.max(0, -parseFloat(getComputedStyle(A.pic).marginBottom) || 0); const was = A.wide; A.wide = b.width >= 860; A.el.classList.toggle('wide', A.wide); if (was !== A.wide) pinText(A.el); const sc = A.scene; if (!A.R) return;
   pixels(best()); if (grew || fit) { A.move = null; frame(); } lines();
 }
-function frame() { const sc = A.scene; const col = A.wide && A.tags.length ? Math.min(0.3, 300 / A.w) : 0.02; const k = (A.h - A.u) / A.h; const [l, tp, r, b] = A.focus ? sc.close(A.focus, A.wide) : A.wide ? sc.room?.(A.w, A.h, col) || [col, 0.05, 1 - col, 0.95] : A.listed && A.caps.length ? [0.03, 0.06, 0.97, 0.92] : sc.narrow || [0.03, 0.05, 0.97, 0.95]; A.R.fit([l, tp * k, r, b * k], A.focus ? (p) => p.pick === A.focus : null); A.R.cam.blur = A.focus ? (sc.soft || 0) * A.R.cam.dist : 0; }
+function frame() { const sc = A.scene; const col = A.wide && A.tags.length ? Math.min(0.3, 300 / A.w) : 0.02; const k = (A.h - A.u) / A.h; const [l, tp, r, b] = A.focus ? sc.close(A.focus, A.wide) : A.wide ? sc.room?.(A.w, A.h, col) || [col, 0.05, 1 - col, 0.95] : A.listed && A.caps.length ? [0.03, 0.06, 0.97, 0.92] : A.tight && A.caps.length ? [0.03, 0.05, 0.97, (A.h - A.tall - 8) / A.h] : A.more2 ? [0.03, 26 / A.h, 0.97, 1 - 24 / A.h] : sc.narrow || [0.03, 0.05, 0.97, 0.95]; A.R.fit([l, tp * k, r, b * k], A.focus ? (p) => p.pick === A.focus : null); A.R.cam.blur = A.focus ? (sc.soft || 0) * A.R.cam.dist : 0; }
 // taken apart it needs more room than in one piece: the camera goes along
 const pose = (c) => ({ at: c.at, dist: c.dist, shift: c.shift, yaw: c.yaw, pitch: c.pitch, blur: c.blur });
 function reframe() { const c = A.R.cam; const from = pose(c); aim(); frame(); A.move = { from, to: pose(c), t: 0 }; Object.assign(c, from); }
@@ -128,19 +149,26 @@ function lines() {
       l.forEach((q, i) => { const h = hs[i]; const like = Math.max(y, Math.min(q.p[1] - 26, top + hs.slice(0, i).reduce((a, v) => a + v + gap, 0) + spare)); q.e.dataset.side = side; const tr = `translate(${side === 'l' ? 0 : A.w - q.e.offsetWidth}px, ${Math.round(like)}px)`; if (q.e.style.transform !== tr) q.e.style.transform = tr; y = like + h + gap;
         const x1 = side === 'l' ? q.e.offsetWidth + 6 : A.w - q.e.offsetWidth - 6; const y1 = Math.round(like) + 20.5; const x2 = side === 'l' ? Math.min(x1 + 34, q.p[0]) : Math.max(x1 - 34, q.p[0]); out += `<g class="${A.hot && A.hot === q.x.pick ? 'on' : ''}"><path d="M${x1} ${y1}H${x2.toFixed(1)}L${q.p[0].toFixed(1)} ${q.p[1].toFixed(1)}"/><circle cx="${q.p[0].toFixed(1)}" cy="${q.p[1].toFixed(1)}" r="3.5"/></g>`; });
     }
-  } else for (const e of A.tagEl.values()) if (e.style.transform) e.style.transform = '';
-  if (A.caps.length && !listing()) { const l = A.caps.map((x) => { const e = A.capEl.get(x.id); const [u, v] = A.R.screen(A.model.spots[x.spot] || [0, 0, 0], A.vp); return { e, x: u * A.w, y: v * A.h, w: e.offsetWidth, h: e.offsetHeight }; }).sort((a, b) => a.x - b.x); const base = Math.max(...l.map((q) => q.y)); const max4 = (q, o) => (o && Math.abs(o.x - q.x) < (q.e.wide + o.e.wide) / 2 + 8 ? Math.abs(o.x - q.x) - 8 : 220); l.forEach((q, i) => { const max = `${Math.round(Math.max(48, Math.min(max4(q, l[i - 1]), max4(q, l[i + 1]))))}px`; if (q.e.style.maxWidth !== max) { q.e.style.maxWidth = max; q.w = q.e.offsetWidth; q.h = q.e.offsetHeight; } const tr = `translate(${Math.round(Math.max(0, Math.min(A.w - q.w, q.x - q.w / 2)))}px, ${Math.round(Math.min(base, A.h - A.u - q.h))}px)`; if (q.e.style.transform !== tr) q.e.style.transform = tr; }); }
+  } else { for (const e of A.tagEl.values()) if (e.style.transform) e.style.transform = ''; out += pins(); }
+  const how = A.caps.length ? listing() : ''; if (how === 'tight') {
+    const l = row(A.caps.map((x) => { const e = A.capEl.get(x.id); const [u, v] = A.R.screen(A.model.spots[x.spot] || [0, 0, 0], A.vp); return { e, x: u * A.w, y: v * A.h, w: e.offsetWidth }; }).sort((a, b) => a.x - b.x), A.w); const y = Math.round(Math.min(Math.max(...l.map((q) => q.y)) + 2, A.h - A.tall)); for (const q of l) { const tr = `translate(${Math.round(q.x)}px, ${y}px)`; if (q.e.style.transform !== tr) q.e.style.transform = tr; }
+  } else if (A.caps.length && !how) { const l = A.caps.map((x) => { const e = A.capEl.get(x.id); const [u, v] = A.R.screen(A.model.spots[x.spot] || [0, 0, 0], A.vp); return { e, x: u * A.w, y: v * A.h, w: e.offsetWidth, h: e.offsetHeight }; }).sort((a, b) => a.x - b.x); const base = Math.max(...l.map((q) => q.y)); const max4 = (q, o) => (o && Math.abs(o.x - q.x) < (q.e.wide + o.e.wide) / 2 + 8 ? Math.abs(o.x - q.x) - 8 : 220); l.forEach((q, i) => { const max = `${Math.round(Math.max(48, Math.min(max4(q, l[i - 1]), max4(q, l[i + 1]))))}px`; if (q.e.style.maxWidth !== max) { q.e.style.maxWidth = max; q.w = q.e.offsetWidth; q.h = q.e.offsetHeight; } const tr = `translate(${Math.round(Math.max(0, Math.min(A.w - q.w, q.x - q.w / 2)))}px, ${Math.round(Math.min(base, A.h - A.u - q.h))}px)`; if (q.e.style.transform !== tr) q.e.style.transform = tr; }); }
   // a line passes behind a screen, so it never runs through what the screen says
   const lids = out ? A.model.screens.filter((s) => !A.focus || s.part.pick === A.focus).map((s) => s.at.map((p) => { const [u, v] = A.R.screen(A.R.spot(s.part, p), A.vp); return `${(u * A.w).toFixed(1)},${(v * A.h).toFixed(1)}`; }).join(' ')) : []; if (lids.length) out = `<mask id="clm" maskUnits="userSpaceOnUse" x="0" y="0" width="${A.w}" height="${A.h}"><rect width="${A.w}" height="${A.h}" fill="#fff"/>${lids.map((l) => `<polygon points="${l}" fill="#000"/>`).join('')}</mask><g mask="url(#clm)">${out}</g>`;
   if (A.linesHtml !== out) { svg.innerHTML = out; A.linesHtml = out; } screens(); A.scene.follow?.(A.el, (p) => { const [u, v] = A.R.screen(p, A.vp); return [u * A.w, v * A.h]; }, A);
 }
 // On a phone the words under the models can be too close together to be read. Then
-// they stand below the picture in two columns instead, each in full.
+// they get smaller, each as wide as its model has room, on up to three lines. If one
+// still does not fit whole, they all stand below the picture in two columns instead.
 function listing() {
-  const k = `${A.key}|${A.w}`; if (A.listKey === k) return A.listed; A.listKey = k;
-  const at = A.caps.map((x) => ({ w: A.capEl.get(x.id).wide, x: A.R.screen(A.model.spots[x.spot] || [0, 0, 0], A.vp)[0] * A.w })).sort((a, b) => a.x - b.x);
-  const now = !A.wide && at.some((q, i) => i && (q.w + at[i - 1].w) / 2 + 10 > q.x - at[i - 1].x); if (now === Boolean(A.listed)) return now;
-  A.listed = now; const box = A.el.querySelector('.cl-caps'); box.classList.toggle('list', now); if (now) A.pic.after(box); else A.pic.append(box); for (const e of A.capEl.values()) e.style.cssText = ''; frame(); A.vp = A.R.view(); refresh(); return now;
+  const k = `${A.key}|${A.w}|${A.caps.map((x) => x.html).join().length}`; if (A.listKey === k) return A.listed ? 'list' : A.tight ? 'tight' : ''; A.listKey = k;
+  const at = A.caps.map((x) => ({ e: A.capEl.get(x.id), w: A.capEl.get(x.id).wide, x: A.R.screen(A.model.spots[x.spot] || [0, 0, 0], A.vp)[0] * A.w })).sort((a, b) => a.x - b.x); const box = A.el.querySelector('.cl-caps'); const was = `${A.listed}|${A.tight}|${A.tall}`; let how = '';
+  if (!A.wide && (A.scene.tight || at.some((q, i) => i && (q.w + at[i - 1].w) / 2 + 10 > q.x - at[i - 1].x))) {
+    if (box.parentElement !== A.pic) A.pic.append(box); box.classList.remove('list'); box.classList.add('tight'); const room = slots(at.map((q) => q.x), A.w); at.forEach((q, i) => { q.e.style.cssText = `max-width: ${Math.min(132, room[i])}px`; });
+    how = at.every(({ e }) => [...e.children].every((c) => c.scrollWidth <= c.clientWidth + 1 && c.scrollHeight <= c.clientHeight + 2)) ? 'tight' : 'list'; A.tall = how === 'tight' ? Math.max(...at.map((q) => q.e.offsetHeight)) : 0;
+  }
+  A.listed = how === 'list'; A.tight = how === 'tight'; box.classList.toggle('list', A.listed); box.classList.toggle('tight', A.tight); if (A.listed) A.pic.after(box); else if (box.parentElement !== A.pic) A.pic.append(box); if (!A.tight) for (const q of at) q.e.style.cssText = '';
+  if (was !== `${A.listed}|${A.tight}|${A.tall}`) { pinText(A.el); frame(); A.vp = A.R.view(); refresh(); } return how;
 }
 function screens() {
   for (const s of A.model.screens) { const e = A.el.querySelector(`.cl-screens [data-s="${CSS.escape(s.id)}"]`); if (!e) continue; const c = s.at.map((p) => { const [u, v] = A.R.screen(A.R.spot(s.part, p), A.vp); return [u * A.w, v * A.h]; }); const px = Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]); if (A.sized !== A.key + A.w) s.w = 0; const w = s.w ||= Math.max(24, Math.round(px)); const h = Math.round(w / s.ratio); if (e.dataset.w !== String(w)) { e.dataset.w = w; e.style.width = `${w}px`; e.style.height = `${h}px`; } e.style.transform = `matrix3d(${onto(w, h, c).map((v) => +v.toFixed(7)).join()})`; e.style.opacity = A.R.build < 0.96 || (A.focus && s.part.pick !== A.focus) ? 0 : 1; }

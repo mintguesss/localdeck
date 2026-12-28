@@ -29,6 +29,9 @@ function spread(m, ids, v, tools, o) { ids.forEach((id, i) => level(m, id, v * i
 const users = (l) => (l.length ? html`<ul>${l.map(([n, v]) => html`<li><span class="ellipsis">${n}</span><b class="num">${v}</b></li>`)}</ul>` : '');
 const label = (name, value, unit, { sub = '', by = [], full = null } = {}) => html`<h3>${name}</h3><p class="cl-v num">${value}<small>${unit}</small></p>${full == null ? '' : html`<div class="cl-r" role="img" aria-label="${Math.round(full * 100)}%"><i style="width:${Math.min(100, full * 100).toFixed(1)}%"></i></div>`}${sub ? html`<p class="cl-s">${sub}</p>` : ''}${users(by)}`;
 
+// the few words a part carries itself on a phone
+const tiny = (name, v, dot = '') => html`${dot ? html`<i class="cl-dot" style="background:${dot}"></i>` : ''}<span>${name}</span><b class="num">${v}</b>`; const share = (v) => `${Math.round(v * 100)}%`;
+
 // ---------- this computer, taken apart ----------
 const vramBy = () => { const g = curGpu(); const st = S.st; if (!g) return []; const l = S.cfg.services.map((s) => [svcName(s.id), st.vramByGpu?.[g.index] ?? st.statuses?.[s.id]?.vramByGpu?.[g.index] ?? st.statuses?.[s.id]?.vramMB ?? 0, s.id]).filter((x) => x[1] > 0); const o = st.unclaimedByGpu ? st.unclaimedByGpu[g.index] : st.unclaimedVramMB; if (o > 200) l.push([t('other'), o, '']); return l.sort((a, b) => b[1] - a[1]); };
 const overview = {
@@ -45,10 +48,10 @@ const overview = {
   tags() {
     const st = S.st; const g = st.gpu; const cpu = S.pulse?.cpuPct ?? st.cpuPct; const used = st.mem ? st.mem.totalMB - st.mem.freeMB : 0; const lap = portable(); const busy = S.pulse?.gpuPct ?? g?.utilPct;
     return [
-      { id: 'cpu', pick: 'cpu', pin: lap ? 'main' : 'cooler', side: 'l', rank: 0, href: '#overview/cpu', html: label('CPU', pct(cpu), '%', { full: (cpu || 0) / 100, sub: st.cpuC != null ? `${t('temp')} ${st.cpuC}°C` : '', by: (st.cpuBy || []).slice(0, 3).map((x) => [x.name, `${x.pct < 1 ? '<1' : Math.round(x.pct)}%`]) }) },
-      g && { id: 'gpu', pick: 'gpu', pin: 'gpu', side: 'l', rank: 1, href: '#overview/gpu', kind: warn(g.usedMB / g.totalMB), html: html`${busy == null ? '' : label('GPU', pct(busy), '%', { full: busy / 100 })}${label(t('vram'), big(g.usedMB / 1024), `/ ${one(g.totalMB / 1024)} GB`, { full: g.usedMB / g.totalMB, sub: html`${g.name.replace(/^NVIDIA (GeForce )?/, '')}${g.tempC != null ? ` · ${g.tempC}°C` : ''}`, by: vramBy().slice(0, 3).map(([n, v]) => [n, gb(v)]) })}` },
-      st.mem && { id: 'ram', pick: 'ram', pin: lap ? 'ram0' : 'ram3', side: 'r', rank: 0, href: '#overview/ram', kind: warn(used / st.mem.totalMB), html: label(t('ram'), big(used / 1024), `/ ${Math.round(st.mem.totalMB / 1024)} GB`, { full: used / st.mem.totalMB, by: (st.memBy || []).slice(0, 3).map((x) => [x.name, gb(x.mb)]) }) },
-      ...(st.disks || []).slice(0, 3).map((d, i) => ({ id: `disk${i}`, pick: `disk${i}`, pin: `disk${lap ? 0 : i}`, side: 'r', rank: 9 - i, href: `#overview/disk${i}`, kind: warn(d.usedGB / (d.usedGB + d.freeGB), 0.9, 0.96), html: label(`${t('disk')} ${d.name}`, Math.round(d.usedGB), `/ ${Math.round(d.usedGB + d.freeGB)} GB`, { full: d.usedGB / (d.usedGB + d.freeGB || 1) }) })),
+      { id: 'cpu', pick: 'cpu', pin: lap ? 'main' : 'cooler', side: 'l', rank: 0, href: '#overview/cpu', tiny: cpu != null && tiny('CPU', `${pct(cpu)}%`), html: label('CPU', pct(cpu), '%', { full: (cpu || 0) / 100, sub: st.cpuC != null ? `${t('temp')} ${st.cpuC}°C` : '', by: (st.cpuBy || []).slice(0, 3).map((x) => [x.name, `${x.pct < 1 ? '<1' : Math.round(x.pct)}%`]) }) },
+      g && { id: 'gpu', pick: 'gpu', pin: 'gpu', side: 'l', rank: 1, href: '#overview/gpu', at: lap ? 'up' : 'down', tiny: html`${busy == null ? '' : tiny('GPU', `${pct(busy)}%`)}${tiny(t('vram'), share(g.usedMB / g.totalMB))}`, kind: warn(g.usedMB / g.totalMB), html: html`${busy == null ? '' : label('GPU', pct(busy), '%', { full: busy / 100 })}${label(t('vram'), big(g.usedMB / 1024), `/ ${one(g.totalMB / 1024)} GB`, { full: g.usedMB / g.totalMB, sub: html`${g.name.replace(/^NVIDIA (GeForce )?/, '')}${g.tempC != null ? ` · ${g.tempC}°C` : ''}`, by: vramBy().slice(0, 3).map(([n, v]) => [n, gb(v)]) })}` },
+      st.mem && { id: 'ram', pick: 'ram', pin: lap ? 'ram0' : 'ram3', side: 'r', rank: 0, at: lap ? 'down' : 'up', href: '#overview/ram', tiny: tiny(t('ram'), share(used / st.mem.totalMB)), kind: warn(used / st.mem.totalMB), html: label(t('ram'), big(used / 1024), `/ ${Math.round(st.mem.totalMB / 1024)} GB`, { full: used / st.mem.totalMB, by: (st.memBy || []).slice(0, 3).map((x) => [x.name, gb(x.mb)]) }) },
+      ...(st.disks || []).slice(0, 3).map((d, i) => ({ id: `disk${i}`, pick: `disk${i}`, pin: `disk${lap ? 0 : i}`, side: 'r', rank: 9 - i, href: `#overview/disk${i}`, at: 'down', tiny: tiny(`${t('disk')} ${d.name}`, share(d.usedGB / (d.usedGB + d.freeGB || 1))), kind: warn(d.usedGB / (d.usedGB + d.freeGB), 0.9, 0.96), html: label(`${t('disk')} ${d.name}`, Math.round(d.usedGB), `/ ${Math.round(d.usedGB + d.freeGB)} GB`, { full: d.usedGB / (d.usedGB + d.freeGB || 1) }) })),
     ];
   },
   room: (w, h, c) => [c, 0.2, 1 - c, 0.97],
@@ -65,13 +68,15 @@ const rows = () => rowsNow().map((r) => { if (r.version) return r; const p = (S.
 const ramOf = (r) => (r.mem ? 1 - r.mem.freeMB / r.mem.totalMB : r.memPct != null ? r.memPct / 100 : null);
 // what a computer shows on its own screen
 function face(r) {
-  if (!r.ok && !r.live) return html`<div class="cl-face off"><b class="cl-n">${r.name}</b><p>${t(`peer_${r.code}`, { x: '' })}</p></div>`; const bar = (n, v, x) => html`<div class="cl-f ${warn(v, 0.9, 0.96)}"><span>${n}</span><div class="cl-r"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></div><b class="num">${x}</b></div>`;
+  if (!r.ok && !r.live) return html`<div class="cl-face off"><b class="cl-n">${r.name}</b><p>${t(`peer_${r.code}`, { x: '' })}</p></div>`; const bar = (n, v, x) => html`<div class="cl-f ${warn(v, 0.9, 0.96)}"><span>${n}</span><div class="cl-r"><i style="width:${Math.min(100, v * 100).toFixed(1)}%"></i></div><b class="num">${x}</b><em class="num">${share(v)}</em></div>`;
   const g = r.gpu; const m = r.mem; return html`<div class="cl-face"><b class="cl-n">${r.name}</b>${g ? bar(t('vram'), g.usedMB / g.totalMB, `${one(g.usedMB / 1024)} / ${gb(g.totalMB)}`) : ''}${m ? bar(t('ram'), 1 - m.freeMB / m.totalMB, `${one((m.totalMB - m.freeMB) / 1024)} / ${gb(m.totalMB)}`) : r.memPct != null ? bar(t('ram'), r.memPct / 100, `${pct(r.memPct)}%`) : ''}${r.cpuPct != null ? bar('CPU', r.cpuPct / 100, `${pct(r.cpuPct)}%`) : ''}</div>`;
 }
 const all = {
   // one's own computer opens here, another one is switched to
   tip(p) { const r = rows()[Number(p.pick.split(':')[0])]; return r ? (r.here ? t('pn_open', { x: r.name }) : t('pn_switch', { x: r.name })) : ''; }, click(p) { const r = rows()[Number(p.pick.split(':')[0])]; if (r) { if (r.here) location.hash = '#overview'; else goTo(r.name); } },
-  title: 'all_t', when: () => !sub(), apart: false, slim: 0.4, room() { return rows().length > 2 ? [0.01, 0.27, 0.99, 0.97] : [0.01, 0.06, 0.99, 0.97]; }, cam: { yaw: 0, pitch: 0.2, fov: 0.24 }, narrow: [0.02, 0.05, 0.98, 0.95],
+  title: 'all_t', when: () => !sub(), apart: false, slim: 0.4, sheen: 0.42, tight: true,
+  // on a phone the screens are too small for more than a name: what they say stands under each computer
+  caps() { return wide() ? [] : rows().map((r, i) => { const g = r.gpu; const mem = ramOf(r); const on = r.ok || r.live; return { id: String(i), spot: `pc${i}`, html: html`<b>${r.name}</b>${on ? '' : html`<span>${t('cl_off')}</span>`}${on && g?.totalMB ? html`<span class="num">${t('vram')} ${share(g.usedMB / g.totalMB)}</span>` : ''}${on && mem != null ? html`<span class="num">${t('ram')} ${share(mem)}</span>` : ''}` }; }); }, room() { return rows().length > 2 ? [0.01, 0.27, 0.99, 0.97] : [0.01, 0.06, 0.99, 0.97]; }, cam: { yaw: 0, pitch: 0.2, fov: 0.24 }, narrow: [0.02, 0.05, 0.98, 0.95],
   key() { const l = rows(); return l.length ? l.map((r) => `${r.name}:${kindOf(r)}:${(r.disks || []).length}`).join('|') : null; },
   build(m) {
     const l = rows(); const width = { tower: 9.6, laptop: 4.9, nas: 6.3 }; const gap = l.length === 2 ? 7.4 : 1.6; const total = l.reduce((a, r) => a + width[kindOf(r)], 0) + gap * (l.length - 1); let x = -total / 2; const feet = []; this.mids = [];
@@ -79,7 +84,7 @@ const all = {
       const k = kindOf(r); const w = width[k]; const c = x + w / 2; const p = `${i}:`; const lean = l.length < 3 ? -Math.sign(c) * 0.3 : -c * 0.028; const right = c > 0.1 && l.length === 2;
       if (k === 'tower') { const s = right ? -1 : 1; tower(m, { at: [c - s * 2.75, 0, -0.9], prefix: p, disks: (r.disks || []).map((d) => d.name), gpu: Boolean(r.gpu) }); monitor(m, { at: [c + s * 2.05, 0, 0.7], prefix: p, yaw: lean * 0.7, w: 5.5, h: 3.2 }); feet.push([c + s * 2.6, 0.6]); }
       else if (k === 'laptop') { laptop(m, { at: [c, 0, 0.4], prefix: p, yaw: lean, k: 1.3, open: 1.88 }); feet.push([c - Math.sign(c || 1) * 2.0, 0.3]); } else { nas(m, { at: [c - 1.7, 0, 0], prefix: p, disks: Math.min(4, (r.disks || []).length) }); sign(m, { at: [c + 1.5, 0, 0.9], prefix: p, yaw: lean, w: 3.3, h: 2.0 }); feet.push([c, 0.5]); }
-      if (!i) this.gap = c + w / 2 + gap / 2; x += w + gap;
+      m.spots[`pc${i}`] = [c, 0, 1.2]; if (!i) this.gap = c + w / 2 + gap / 2; x += w + gap;
     });
     for (let i = 0; i + 1 < feet.length; i++) { const [a, b] = [feet[i], feet[i + 1]]; const mid = (a[0] + b[0]) / 2; cable(m, [[a[0], 0.06, a[1]], [a[0] + (mid - a[0]) * 0.5, 0.06, a[1] + 1.5], [mid, 0.06, 1.35], [b[0] + (mid - b[0]) * 0.5, 0.06, b[1] + 1.2], [b[0], 0.06, b[1]]]); this.mids.push(mid); }
   },
@@ -126,8 +131,8 @@ const gpu = {
   },
   tags() {
     const g = curGpu(); if (!g?.totalMB) return []; const l = vramBy(); const top = l.slice(0, 5); const rest = l.slice(5).reduce((a, x) => a + x[1], 0);
-    return [{ id: 'use', pick: '', pin: 'blade2', side: 'r', rank: 0, html: label(t('gpu_util'), S.pulse?.gpuPct ?? g.utilPct ?? '–', '%', { full: (S.pulse?.gpuPct ?? g.utilPct ?? 0) / 100, sub: [g.tempC != null && `${g.tempC}°C`, g.powerW != null && `${Math.round(g.powerW)} W`].filter(Boolean).join(' · ') }) },
-      ...top.map(([n, mb, id], i) => this.home?.[id] && { id: `v${id}`, pick: `own:${id || '_other'}`, href: `#gpu/${encodeURIComponent(id || '_other')}`, pin: this.home[id], side: i < 4 ? 'l' : 'r', rank: i + 1, html: html`<h3><i class="cl-dot" style="background:${seriesColor(id)}"></i>${n}</h3><p class="cl-v sm num">${gb(mb)}</p>` }), rest > 0 && { id: 'vrest', pin: 'pcb', side: 'r', rank: 9, html: html`<h3>${t('dn_other')}</h3><p class="cl-v sm num">${gb(rest)}</p>` }];
+    return [{ id: 'use', pick: '', pin: 'blade2', side: 'r', rank: 0, on: /^(shroud|blade)/, tiny: tiny('GPU', `${S.pulse?.gpuPct ?? g.utilPct ?? '–'}%`), html: label(t('gpu_util'), S.pulse?.gpuPct ?? g.utilPct ?? '–', '%', { full: (S.pulse?.gpuPct ?? g.utilPct ?? 0) / 100, sub: [g.tempC != null && `${g.tempC}°C`, g.powerW != null && `${Math.round(g.powerW)} W`].filter(Boolean).join(' · ') }) },
+      ...top.map(([n, mb, id], i) => this.home?.[id] && { id: `v${id}`, pick: `own:${id || '_other'}`, href: `#gpu/${encodeURIComponent(id || '_other')}`, pin: this.home[id], side: i < 4 ? 'l' : 'r', rank: i + 1, on: /^pcb$/, at: i ? 'down' : 'up', tiny: i < 2 && tiny(n, gb(mb), seriesColor(id)), html: html`<h3><i class="cl-dot" style="background:${seriesColor(id)}"></i>${n}</h3><p class="cl-v sm num">${gb(mb)}</p>` }), rest > 0 && { id: 'vrest', pin: 'pcb', side: 'r', rank: 9, html: html`<h3>${t('dn_other')}</h3><p class="cl-v sm num">${gb(rest)}</p>` }];
   },
   room: (w, h, c) => [c, 0.26, 1 - c, 0.97], mid() { const g = curGpu(); return g?.totalMB ? say(t('cl_gp', { x: gb(g.totalMB - g.usedMB) }), html`${g.name.replace(/^NVIDIA (GeForce )?/, '')} · ${gb(g.usedMB)} / ${gb(g.totalMB)}`, warn(g.usedMB / g.totalMB, 0.92, 0.97)) : say(t('no_gpu'), ''); },
 };
@@ -189,7 +194,7 @@ const ai = {
 const maint = {
   focus: () => partNow('computer', 'check:'), panel: panelOf, stand: () => [-0.42, 0.16], close: (f, w) => (w ? [0.12, 0.2, 0.44, 0.86] : [0.2, 0.1, 0.8, 0.9]), way: (p) => (p.pick.startsWith('check:') ? `#computer/home/${p.pick.slice(6)}` : ''),
   title: 'cl_t_maint', slim: 0.44, apart: false, cam: { yaw: -0.36, pitch: 0.2, fov: 0.2 }, room: () => [0.04, 0.27, 0.96, 0.82], narrow: [0.02, 0.06, 0.98, 0.7], key() { return S.checks?.length ? S.checks.map((c) => `${c.ic}${c.ok ? 1 : 0}`).join('|') : null; }, build(m) { dominoes(m, S.checks); },
-  data(m, tools) { S.checks?.forEach((c, i) => { const p = m.get(`check:${i}`); if (p) p.fill = c.ok ? tools.tone.face : tools.tone.amber; glow(m, `line:${i}`, c.ok ? tools.tone.good : tools.tone.warning, tools.tone, 1.7); }); }, caps() { return (S.checks || []).map((c, i) => ({ id: String(i), spot: `check:${i}`, pick: `check:${c.ic}`, href: `#computer/home/${c.ic}`, kind: c.ok ? '' : 'warn', html: html`<b>${c.t}</b><span>${c.ok ? '✓' : t('cl_mt_no')}</span>` })); },
+  data(m, tools) { S.checks?.forEach((c, i) => { const p = m.get(`check:${i}`); if (p) p.fill = c.ok ? tools.tone.face : tools.tone.amber; glow(m, `line:${i}`, c.ok ? tools.tone.good : tools.tone.warning, tools.tone, 1.7); }); }, caps() { return (S.checks || []).map((c, i) => ({ id: String(i), spot: `check:${i}`, pick: `check:${c.ic}`, href: `#computer/home/${c.ic}`, kind: c.ok ? '' : 'warn', html: html`<b>${wide() ? c.t : c.n}</b><span>${c.ok ? '✓' : t('cl_mt_no')}</span>` })); },
   mid() { const l = S.checks || []; const bad = l.filter((c) => !c.ok).length; return l.length ? say(bad ? t('ck_some', { n: bad }) : t('ck_all'), t('cl_mt_s')) : ''; },
 };
 
