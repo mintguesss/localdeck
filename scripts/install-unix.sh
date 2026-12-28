@@ -7,6 +7,8 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 config="$root/config.local.json"
+# Started by hand before? Then its settings and login token are in the home folder, and LocalDeck goes on using them.
+if [ ! -f "$config" ] && [ -f "$HOME/.localdeck/config.json" ]; then config="$HOME/.localdeck/config.json"; fi
 node=$(command -v node || true)
 say() { printf '[localdeck] %s\n' "$*"; }
 [ -n "$node" ] || { say 'node 20+ is required'; exit 1; }

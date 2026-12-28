@@ -24,6 +24,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $stateDir = Join-Path $root '.state'
 $log = Join-Path $stateDir 'autostart.log'
 $config = Join-Path $root 'config.local.json'
+# Started by hand before? Then its settings and login token are in the home folder, and LocalDeck goes on using them.
+$first = Join-Path $env:USERPROFILE '.localdeck\config.json'
+if (-not (Test-Path $config) -and (Test-Path $first)) { $config = $first }
 $openLnk = Join-Path ([Environment]::GetFolderPath('Startup')) "$TaskName window.lnk"
 
 function Say($m) { Write-Host "[localdeck] $m" }

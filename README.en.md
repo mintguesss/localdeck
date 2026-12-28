@@ -10,7 +10,7 @@
 </p>
 <p align="center"><a href="README.md">繁體中文</a> · <b>English</b> · <a href="#install">Install</a> · <a href="docs/reference.md">Reference</a></p>
 
-<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-en.mp4"><img src="https://raw.githubusercontent.com/mintguesss/localdeck/media/film-en.webp" width="100%" alt="A piece of the film: the computer comes apart and names who uses each part; one program leaves the graphics memory so another can run; three computers each get a job"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-en.mp4">Watch the whole film (1 minute, 1080p, with sound)</a></sub></p>
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/film-en.mp4"><img src="https://raw.githubusercontent.com/mintguesss/localdeck/media/film-en.webp" width="100%" alt="A piece of the film: the computer comes apart and names who uses each part; one program leaves the graphics memory so another can run; three computers each get a job"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/film-en.mp4">Watch the whole film (1 minute, 1080p, with sound)</a></sub></p>
 
 ## What it does for you
 
@@ -129,7 +129,7 @@ node bin/localdeck.js serve
 
 The first run writes a config and prints your login token. Open http://127.0.0.1:8800 and sign in; three short steps set up the graphics card, your project folders and the services it found. There is no database and no build step.
 
-**Start it with the computer**
+**Start it with the computer** (end the one in the terminal with Ctrl+C first; its settings and token are kept)
 
 <table>
   <tr><td nowrap>Windows</td><td><code>powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1</code></td></tr>

@@ -10,7 +10,7 @@
 </p>
 <p align="center"><b>繁體中文</b> · <a href="README.en.md">English</a> · <a href="#安裝">安裝</a> · <a href="docs/reference.zh-TW.md">完整說明</a></p>
 
-<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-zh.mp4"><img src="https://raw.githubusercontent.com/mintguesss/localdeck/media/film-zh.webp" width="100%" alt="影片片段：主機拆開後，零件旁邊標出誰在用；一個程式退出顯存，讓另一個先跑；三台電腦分到不同的工作"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-zh.mp4">看完整影片（1 分鐘，1080p，有聲音）</a></sub></p>
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/film-zh.mp4"><img src="https://raw.githubusercontent.com/mintguesss/localdeck/media/film-zh.webp" width="100%" alt="影片片段：主機拆開後，零件旁邊標出誰在用；一個程式退出顯存，讓另一個先跑；三台電腦分到不同的工作"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/film-zh.mp4">看完整影片（1 分鐘，1080p，有聲音）</a></sub></p>
 
 ## 它能幫你什麼
 
@@ -129,7 +129,7 @@ node bin/localdeck.js serve
 
 第一次執行會寫好設定，並印出登入 token。打開 http://127.0.0.1:8800 登入，三個步驟就設好：確認顯示卡、選專案資料夾、勾選找到的服務。不用資料庫，也不用建置。
 
-**開機自動啟動**
+**開機自動啟動**（先在終端機按 Ctrl+C 結束，設定和 token 會沿用）
 
 <table>
   <tr><td nowrap>Windows</td><td><code>powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1</code></td></tr>
