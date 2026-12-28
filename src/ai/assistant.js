@@ -6,23 +6,27 @@
 // The model can read state and logs; it can only *propose* actions — the UI asks the
 // person to confirm before anything is started or stopped. Files are changed the
 // same way: it proposes, the person presses, and an AI coding tool does it in a
-// copy of the project (src/agents/jobs.js).
+// copy of the project (src/agents/jobs.js). Its own work is this computer:
+// cleaning, programs, startup and so on (chores.js).
 import fs from 'node:fs';
 import path from 'node:path';
 import { ask } from '../agents/run.js';
 import { agentOf } from '../agents/tools.js';
 import { Trouble, estimateMB, localModels, pickModel, troubleOf } from './local.js';
 import { loaded } from '../gpu/ollama.js';
+import { CHORES, PARTS, chore, inShort, lookAt } from './chores.js';
 
 const ACTIONS = ['start', 'stop', 'restart', 'autostart-on', 'autostart-off', 'unload-ollama'];
 
 const SYSTEM = `You are the assistant inside LocalDeck, a dashboard for the services, side projects and GPU on one person's machine.
 Answer from the tools, not from guesses: read state before you say what is running, how much VRAM is used, or why something is down.
 You cannot start, stop or change anything yourself. When an action would help, call propose_action; the dashboard shows the person a button and they decide.
+Looking after this computer is your main job: freeing space, closing programs, what starts with the computer, updates, backups, finding out why it is slow. Look with get_computer first, then call propose_chore once for every kind of thing worth doing. The person gets a button for each, and sees exactly what would happen before it does; so do not ask "shall I?" in the text, and do not list again what the buttons already say: names and sizes are on them. Beside buttons, two or three sentences are enough: how things stand, and what you left alone on purpose.
+Propose only what is safe and worth it: caches and temporary files freely; close a program or turn off its startup only when it is not something the person needs, and say what they lose; personal files only when they asked about them; the recycle bin, which cannot be brought back, only when they asked or space is really short.
 The GPU is shared by priority (higher wins). Never suggest stopping a higher-priority service to make room for a lower one.
 When the person wants something changed in the files of one of the projects, call propose_change: a coding tool then makes the change in a copy, and the person sees it before it counts. So never say that you cannot edit files. Ask first when it is unclear which project or what should change.
 Never write the name of a tool in a reply, and never tell the person to call one.
-Keep replies short and concrete: numbers with units, service names as shown. Reply in the language the person writes in.`;
+Keep replies short and concrete: numbers with units (1 GB is 1024 MB), service names as shown. Reply in the language the person writes in.`;
 
 const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
 
@@ -33,6 +37,12 @@ export const TOOLS = [
   { name: 'get_gpu', description: 'VRAM scheduler: free/needed memory, reserved time windows, active leases, preempted services, recent scheduler actions and a one-hour usage summary.', input_schema: obj({}) },
   { name: 'list_projects', description: 'Projects on disk with size by category (venv, node_modules, models, data, git...) and git status.', input_schema: obj({}) },
   { name: 'get_maintenance', description: 'Upkeep findings: cleanable folders, git reminders, port/exposure rule checks, SERVERS.md drift, free ports.', input_schema: obj({}) },
+  { name: 'get_computer', description: 'Look at one side of the computer itself. space: drives, what can be cleaned, the recycle bin, the largest files and folders. programs: memory by program and which can be closed. startup: what starts with the computer. slow: measures for a few seconds and names the causes. updates: programs with a newer version. backups: copies that are set up. network: open ports.', input_schema: obj({ part: { type: 'string', enum: PARTS } }) },
+  {
+    name: 'propose_chore',
+    description: 'Suggest something to do about the computer itself. The person sees a button, then exactly what would happen, and decides. Nothing runs before that. clean: caches and temporary files, by id. empty-bin: by drive letter. close: programs, by id. startup-off and startup-on: by id. update: programs, by id. trash: files or folders to move to the recycle bin, by full path from the largest list. backup: run a copy now, by id. sleep, restart, shutdown: no targets.',
+    input_schema: obj({ do: { type: 'string', enum: CHORES }, targets: { type: 'array', items: { type: 'string' }, description: 'Ids or paths from get_computer; empty for sleep, restart and shutdown' }, minutes: { type: 'integer', description: 'For sleep, restart and shutdown: how many minutes from now. Otherwise 0' }, why: { type: 'string', description: 'One short sentence the person will read: what it is good for' } }),
+  },
   {
     name: 'propose_action',
     description: 'Suggest an action for the person to confirm in the dashboard. Nothing runs until they click it.',
@@ -91,6 +101,11 @@ export function makeToolRunner(hub, { by = '' } = {}) {
         }));
       case 'get_maintenance':
         return hub.maintenance();
+      case 'get_computer': return lookAt(hub, input.part);
+      case 'propose_chore': {
+        const r = await chore(hub, input); if (r.error) return r; const key = (p) => JSON.stringify([p.kind, p.params]); for (const p of r.proposals) if (!proposals.some((x) => x.chore && key(x) === key(p))) proposals.push(p);
+        return { ok: true, note: 'Shown to the person as a button; not run yet.', ...(r.leftOut ? { notPossible: r.leftOut } : {}) };
+      }
       case 'propose_action': {
         const s = hub.service(input.service);
         if (!s) return { error: `unknown service ${input.service}` };
@@ -230,13 +245,14 @@ export const COMPATIBLE = {
 
 // For one that cannot look things up itself: the state and the conversation in one
 // text. An action it wants comes back as a line of its own.
-const asText = (now, history) => ({
+const asText = ({ computer: pc, ...now }, history) => ({
   system: SYSTEM.replace(/^You cannot start.*$/m, `You cannot start, stop or change anything yourself. When an action would help, end your answer with a line of its own: ACTION {"service":"<id>","action":"${ACTIONS.join('|')}","why":"<short reason>"}. The dashboard turns it into a button and the person decides.`)
+    .replace('Look with get_computer first, then call propose_chore once for every kind of thing worth doing.', `What is known about it is in <computer>. For every kind of thing worth doing, end your answer with a line of its own: CHORE {"do":"${CHORES.join('|')}","targets":["<id or path from <computer>>"],"minutes":<only for sleep, restart and shutdown, otherwise 0>,"why":"<one short sentence>"}.`)
     .replace('call propose_change: a coding tool', 'end your answer with a line of its own: CHANGE {"project":"<name>","what":"<what to change, complete enough to be carried out without this conversation>"}. A coding tool'),
-  prompt: `<state>\n${clip(now).slice(0, 10000)}\n</state>\n\n<conversation>\n${history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n\n').slice(-9000)}\n</conversation>\n\nWrite your next answer, without a "You:" in front.`,
+  prompt: `<state>\n${clip(now).slice(0, 10000)}\n</state>\n\n${pc ? `<computer>\n${clip(pc, 5000)}\n</computer>\n\n` : ''}<conversation>\n${history.map((m) => `${m.role === 'user' ? 'Person' : 'You'}: ${m.content}`).join('\n\n').slice(-9000)}\n</conversation>\n\nWrite your next answer, without a "You:" in front.`,
 });
-const stateFor = async (runner, hub) => ({ projects: (hub.projects || []).map((p) => p.name).slice(0, 120), ...await runner.run('get_overview', {}) });
-async function outOfText(text, runner) { const reply = []; for (const l of String(text).replace(/<think>[\s\S]*?<\/think>/g, '').split('\n')) { const m = l.match(/^\s*`?(ACTION|CHANGE)\s+(\{.*\})`?\s*$/); if (!m) { reply.push(l); continue; } try { await runner.run(m[1] === 'CHANGE' ? 'propose_change' : 'propose_action', JSON.parse(m[2])); } catch { /* not a proposal */ } } return reply.join('\n').trim(); }
+const stateFor = async (runner, hub) => ({ projects: (hub.projects || []).map((p) => p.name).slice(0, 120), ...await runner.run('get_overview', {}), computer: await inShort(hub).catch(() => null) });
+async function outOfText(text, runner) { const reply = []; for (const l of String(text).replace(/<think>[\s\S]*?<\/think>/g, '').split('\n')) { const m = l.match(/^\s*`?(ACTION|CHANGE|CHORE)\s+(\{.*\})`?\s*$/); if (!m) { reply.push(l); continue; } try { await runner.run({ CHANGE: 'propose_change', CHORE: 'propose_chore', ACTION: 'propose_action' }[m[1]], JSON.parse(m[2])); } catch { /* not a proposal */ } } return reply.join('\n').trim(); }
 
 // An AI tool on this computer answers, through the owner's own sign-in. It can
 // read, not act: an action it wants comes back as a line of text, is checked

@@ -59,7 +59,7 @@ export const DEFAULTS = {
     google: { model: 'gemini-4-carbon' }, xai: { model: 'grok-4.7' }, // keys: GEMINI_API_KEY, XAI_API_KEY
     toolModel: '',                // with provider "tool:claude": opus, sonnet, haiku, or empty for its own default
     ollama: { model: '', baseUrl: 'http://127.0.0.1:11434', vramMB: 0 }, // no model: the best one that is on this computer
-    maxSteps: 6,
+    maxSteps: 10,
   },
   mcp: { allowActions: false },
   // work handed to AI tools (Claude Code, Codex, Grok, Antigravity, Gemini CLI); schedules: [{ id, kind, ai, at, days, … }]

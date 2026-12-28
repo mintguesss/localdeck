@@ -65,15 +65,15 @@ It uses the AI tools you are already signed in to (Claude Code, Codex, Grok, Ant
 
 ![How much of the limit is left, the open conversations, and what waits to be sent](docs/screenshots/talk.jpg)
 
-### An assistant that can also change files
+### Ask the assistant to tidy up
 
-`Ctrl+J` opens it on any page, and it knows what you are looking at. Ask why something is slow, or say what should change in a project.
+`Ctrl+J` opens it on any page. Say "Tidy up this computer", or "It feels slow, find out why".
 
-- **Show me first:** an AI tool makes the change in a copy, and every changed line is listed next to the conversation. You put it in, or not.
-- **Put it straight in:** the same, without waiting for you. It still stops and asks when a file would be deleted.
-- Either way, one press takes the change out again.
+- **It looks, then lists what can be done:** caches to clean, programs to close, what need not start with the computer, updates and backups.
+- **You decide.** Each has a button that first shows what would happen; it starts once you confirm.
+- **What has to stay, stays.** Windows itself and files in use are left alone, and your own files go to the recycle bin.
 
-![The assistant beside a project: two files changed, the lines shown, and the buttons to put them in or not](docs/screenshots/assistant.jpg)
+![The assistant beside the home page: 19.8 GB of caches, a program to close, and what need not start with the computer, each with a button](docs/screenshots/assistant.jpg)
 
 ### Projects you can pick up again
 

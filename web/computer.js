@@ -65,7 +65,7 @@ async function pollJobs() {
   if (j.some((x) => x.status === 'running')) C.poll = setTimeout(pollJobs, 1200);
 }
 const jobName = (j) => `${t(`job_${j.kind}`)}${j.title ? ` · ${j.kind === 'clean' ? j.title.split(', ').map((x) => tx(`cl_${x}`, {}, x)).join(', ') : j.title}` : ''}`;
-function jobResult(j) {
+export function jobResult(j) {
   const r = j.result || {};
   if (r.freed != null) return `${t('freed', { x: bytes(r.freed) })}${r.skipped ? ` · ${t('skipped_n', { n: r.skipped })}` : ''}${r.failed?.length ? ` · ${r.failed[0]}` : ''}`;
   if (j.kind === 'copy' && r.copied != null) return `${t('copied_n', { n: r.copied })}${r.failed ? ` · ${t('copy_failed_n', { n: r.failed })}` : ''}`;
@@ -89,10 +89,10 @@ function modal(content, { go, cls = 'primary', ack = '', extra = null } = {}) {
   return new Promise((resolve) => {
     set(d, html`<div class="confirm">${content}${ack ? html`<label class="ackline"><input type="checkbox" id="ackBox"> <span>${ack}</span></label>` : ''}
       <div class="row mt" style="justify-content:flex-end">${extra ? html`<button class="btn danger" id="mX">${extra}</button><span class="grow"></span>` : ''}<button class="btn" id="mNo" autofocus>${go || extra ? t('cancel') : t('ok')}</button>${go ? html`<button class="btn ${cls}" id="mGo" ${ack ? raw('disabled') : ''}>${go}</button>` : ''}</div></div>`);
-    const end = (v) => { d.onclose = null; d.close(); resolve(v); }; d.onclose = () => resolve(false);
+    const end = (v) => { d.onclose = null; d.close(); resolve(v); }; d.onclose = () => { if (!d.open) resolve(false); };
     $('#mNo').onclick = () => end(false); if ($('#mGo')) $('#mGo').onclick = () => end(true); if ($('#mX')) $('#mX').onclick = () => end('extra');
     if (ack) $('#ackBox').onchange = (e) => { $('#mGo').disabled = !e.target.checked; };
-    if (!d.open) d.showModal(); $('#mNo').focus();
+    if (!d.open) d.showModal(); $('#mNo').focus({ preventScroll: true }); d.scrollTop = 0;
   });
 }
 const fileList = (l, more = 0) => html`<div class="list short">${l.map((i) => html`<div class="it small"><div class="grow"><b>${base(i.path)}</b> <span class="faint path">${dir(i.path)}</span>${(i.warnings || []).map((w) => html`<div>${pill(w.code === 'project' || w.code === 'recent' ? 'idle' : 'warning', warn(w))}</div>`)}</div><span class="num">${bytes(i.bytes)}</span></div>`)}${more > 0 ? html`<div class="it small faint">${t('and_more', { n: more })}</div>` : ''}</div>`;
@@ -122,7 +122,7 @@ async function askRun(kind, params) {
   const x = await api('/api/computer/run', { method: 'POST', body: { id: p.id, ack: p.needsAck } });
   if (x.data.code === 'already-running') { await watch(kind, x.data.job); return null; }
   if (!x.data.ok) { toast(`✕ ${x.data.message || x.data.error}`, 7000); return null; }
-  if (x.data.job) await watch(kind, x.data.job); else { toast(`✓ ${v.go}`); if (kind === 'power') { const w = await get('power'); C.pending = w?.pending; drawJobs(); } load(); }
+  if (x.data.job) await watch(kind, x.data.job); else { toast(kind === 'startup' ? `✓ ${p.preview.name}: ${t(p.preview.on ? 'ch_ok_startup_on' : 'ch_ok_startup_off')}` : `✓ ${v.go}`); if (kind === 'power') { const w = await get('power'); C.pending = w?.pending; drawJobs(); } load(); }
   return x.data;
 }
 const bind = (sel, fn) => $('#pcBody').querySelectorAll(sel).forEach((b) => { b.onclick = () => fn(b.dataset, b); });

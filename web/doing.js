@@ -17,7 +17,8 @@ export const bar = (pct, label = '') => html`<div class="ub-b ${pct == null ? 'o
 function waitBox(title, buttons, ask) {
   const d = $('#dlg'); let out; let on = true; const left = new Promise((ok) => { out = ok; });
   set(d, html`<div class="confirm doing"><h3>${title}</h3><div class="ub"><div id="dgB">${bar(null, title)}</div><p class="dg-l"><span id="dgW"></span><b class="num" id="dgN"></b></p></div><div class="row mt" style="justify-content:flex-end">${buttons.map(([k, w]) => html`<button type="button" class="btn" data-dg="${k}">${w}</button>`)}</div></div>`);
-  d.onclose = () => out('away'); d.querySelectorAll('[data-dg]').forEach((b) => { b.onclick = () => out(b.dataset.dg); }); if (!d.open) d.showModal();
+  // the browser tells of a closing one picture later: by then this box may be open already in place of the one that closed
+  d.onclose = () => { if (!d.open) out('away'); }; d.querySelectorAll('[data-dg]').forEach((b) => { b.onclick = () => out(b.dataset.dg); }); if (!d.open) d.showModal();
   (async () => { while (on) { const x = await ask().catch(() => null); if (!on) return; if (x && $('#dgB')) { set($('#dgB'), bar(x.pct ?? null, title)); set($('#dgW'), x.text || ''); set($('#dgN'), x.pct == null ? '' : `${x.pct}%`); } await nap(400); } })();
   return { left, off: () => { on = false; d.onclose = null; } };
 }

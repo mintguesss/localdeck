@@ -106,7 +106,7 @@
 - **Which AI each project uses.** Found from its SDKs, env var names, model ids and imports, next to the models it actually called recently.
 - **An AI call log.** Calls that pass through LocalDeck (the assistant, the Ollama proxy, apps that report in): which program, which model, whether it worked. No prompts or answers are kept.
 - **API keys, kept local.** Add, test and remove keys for Anthropic, OpenAI, Gemini, xAI, OpenRouter, Groq, DeepSeek, Mistral and Hugging Face. They are stored on this machine and never sent back to the browser.
-- **Ask it.** A built-in assistant (an AI tool you are signed in to, with no API key; the Claude, Gemini, Grok or any OpenAI-compatible API; or whichever model your local Ollama has, which takes a VRAM lease first) reads the same state. It can *suggest* a restart, but you click the button. It can also change files in a project: say what should change, press the button, and a coding tool does it in a copy; you see the changed lines in the panel and put them in, or have it put them in by itself. When one cannot answer it says why, and another can take over. It opens at the side of any page (`Ctrl+J`, or type a question into the search box, `Ctrl+K`) and knows what you have open; closed, only an icon is left.
+- **Ask it.** A built-in assistant (an AI tool you are signed in to, with no API key; the Claude, Gemini, Grok or any OpenAI-compatible API; or whichever model your local Ollama has, which takes a VRAM lease first) reads the same state. Its main job is this computer: cleaning, closing programs, what starts with it, updates, backups, and finding out why it is slow. It only *suggests*: each thing is a button that first shows what would happen, and you confirm. It can also [change files in a project](#assistant). When one cannot answer it says why, and another can take over. It opens at the side of any page (`Ctrl+J`, or type a question into the search box, `Ctrl+K`) and knows what you have open; closed, only an icon is left.
 - **MCP server.** `localdeck mcp` gives Claude Code, Codex, Claude Desktop or any MCP client the same tools, including `localdeck_request_vram` and your to-do lists. The AI page connects a tool with one button, after showing what it adds to which file.
 
 ![Which project uses which AI](screenshots/ai.jpg)
@@ -483,6 +483,22 @@ The read-only tools are always on. `localdeck_service_action` (start/stop/restar
 `ai.provider`: `auto` (the default) picks Claude if `ANTHROPIC_API_KEY` is set (from the environment or the AI page), then an OpenAI-compatible endpoint if configured, then local Ollama.
 Other values: `anthropic`, `openai`, `google` (Gemini), `xai` (Grok), `ollama`, `off`, or an AI tool you are signed in to: `tool:claude`, `tool:codex`, `tool:grok`, `tool:antigravity`, `tool:gemini`. Those need no API key and use your own plan with that vendor. Pick one in **Settings → Assistant**.
 The model can read state and logs and propose actions. Every action is a button you confirm.
+
+**Looking after the computer.** Say it in plain words: "Free some disk space", "What need not start with the computer?" The assistant looks at the drives, programs, startup items, updates and backups, and then proposes:
+
+| It can propose | What the button does |
+|---|---|
+| Cleaning caches and temporary files | Untick what should stay; the question lists the files of every kind |
+| Closing a program | Asks the program to close; it may ask you to save |
+| Startup items, on or off | Can be changed back any time; those that need an administrator are not proposed |
+| Updating programs, a backup now | Lists the versions, or the files to be copied |
+| Moving files to the recycle bin | Only what the last look at the drives has seen and what may be deleted; stops and asks when the bin is too small |
+| Emptying the recycle bin | Cannot be undone, so there is a box to tick as well |
+| Sleep, restart, shut down | With a countdown you can cancel |
+
+These are the same questions as on the Computer page, so what that page leaves alone (Windows, running services, LocalDeck itself) cannot be touched from here either. Everything that was done is in the activity log.
+
+To answer, the AI you chose receives the state of this computer: the names of programs and startup items, the paths of the largest files and folders, and so on (never what is in the files, nor the commands behind startup items). To keep that on the computer, choose a local Ollama model.
 
 **Changing files.** The assistant can propose a change to one project. Nothing happens until you press one of two buttons. *Show me first* has an [AI tool on this computer](#ai-helpers) make the change in a copy, and shows every changed line next to the conversation; you put it in or throw it away. *Put it straight in* does the same and then puts it into the project by itself, except when a file would be deleted or the work did not get finished: then it stops and asks. Either way it can be taken out again. It is an ordinary job, with the same limits, and it needs a project with git. The tool that answers makes the change; when the answer comes from an API or a local model, the first AI tool that is signed in does.
 With a project open, an AI tool that can be held to reading may look in its files to answer.

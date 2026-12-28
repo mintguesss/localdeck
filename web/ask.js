@@ -6,11 +6,13 @@ import { $, S, html, raw, set, api, act, gb, svcName, toast } from './app.js';
 import { getLang, t } from './i18n.js';
 import { icon } from './icons.js';
 import { md, patchFiles } from './md.js';
+import { confirmRun, jobResult } from './computer.js';
+import { bytes, nap } from './doing.js';
 import { AI_NAME, PH, codeWord, diffs, isReady, stepWord, sureOf } from './agents.js';
 
 const A = { info: null, chat: null, busy: false, news: false, skip: '', jobs: new Map() };
 const has = (k) => t(k) !== k; const panel = () => $('#askPanel'); const isOpen = () => Boolean(panel() && !panel().hidden);
-const load = () => { if (A.chat) return; try { A.chat = JSON.parse(sessionStorage.getItem('ld-chat') || '[]'); } catch { A.chat = []; } if (!Array.isArray(A.chat)) A.chat = []; };
+const load = () => { if (A.chat) return; try { A.chat = JSON.parse(sessionStorage.getItem('ld-chat') || '[]'); } catch { A.chat = []; } if (!Array.isArray(A.chat)) A.chat = []; for (const m of A.chat) for (const p of m.proposals || []) delete p.busy; };
 const keep = () => { try { sessionStorage.setItem('ld-chat', JSON.stringify(A.chat.slice(-40))); } catch { /* private window */ } };
 
 // ---------- what the person is looking at, in words ----------
@@ -36,8 +38,36 @@ function draw() {
   if (!A.chat.length) { const k = openProject() ? 'one' : START[S.view] || 'home'; return set(box, html`<div class="ak-0"><b>${t('ak_hi')}</b><p>${t('ak_hi_s')}</p><div class="ak-q">${[1, 2, 3].map((i) => html`<button type="button" data-ask="${t(`ak_${k}${i}`)}">${t(`ak_${k}${i}`)}</button>`)}</div></div>`); }
   set(box, A.chat.map((m, i) => (m.role === 'user' ? html`<div class="ak-u">${m.content}</div>` : html`<div class="ak-a ${m.bad ? 'bad' : ''}">${m.bad ? html`<p>${m.content}</p>${m.more ? html`<small>${m.more}</small>` : ''}<div class="row"><button type="button" class="btn sm" data-ak="again">${t('ak_again')}</button><button type="button" class="btn sm" data-ak="who">${t('ak_other')}</button></div>` : html`<div class="md">${raw(md(m.content))}</div>`}
     ${(m.proposals || []).map((p, k) => (p.change ? html`<div class="ak-p ak-f1" data-card="${i}:${k}">${card(p, `${i}:${k}`)}</div>` : ''))}
-    ${m.proposals?.some((p) => !p.change) ? html`<div class="ak-p"><p>${t('proposed')}</p>${m.proposals.map((p, k) => p.change ? '' : html`<div><button type="button" class="btn sm" data-prop="${i}:${k}">${has(p.action) ? t(p.action) : p.action} ${svcName(p.service)}</button>${p.why ? html`<span>${p.why}</span>` : ''}</div>`)}</div>` : ''}</div>`)).concat(A.busy ? [html`<div class="ak-a wait"><span class="spin"></span> ${t('ak_wait')}</div>`] : []));
-  box.scrollTop = box.scrollHeight; for (const m of A.chat) for (const p of m.proposals || []) if (p.job && !A.jobs.has(p.job)) follow(p.job);
+    ${m.proposals?.some((p) => p.chore) ? html`<div class="ak-p ak-do" data-chores="${i}">${chores(m, i)}</div>` : ''}
+    ${m.proposals?.some((p) => !p.change && !p.chore) ? html`<div class="ak-p"><p>${t('proposed')}</p>${m.proposals.map((p, k) => p.change || p.chore ? '' : html`<div><button type="button" class="btn sm" data-prop="${i}:${k}">${has(p.action) ? t(p.action) : p.action} ${svcName(p.service)}</button>${p.why ? html`<span>${p.why}</span>` : ''}</div>`)}</div>` : ''}</div>`)).concat(A.busy ? [html`<div class="ak-a wait"><span class="spin"></span> ${t('ak_wait')}</div>`] : []));
+  // an answer is read from its beginning: what was asked stays at the top
+  const asked = A.busy || A.chat.at(-1).role === 'user' ? null : [...box.querySelectorAll('.ak-u')].at(-1); box.scrollTop = asked ? box.scrollTop + asked.getBoundingClientRect().top - box.getBoundingClientRect().top - 12 : box.scrollHeight; for (const m of A.chat) for (const p of m.proposals || []) if (p.job && !A.jobs.has(p.job)) follow(p.job);
+}
+
+// ---------- things to do about this computer ----------
+// One card for everything the assistant suggests, a part for each kind. A button
+// opens the same question as on the Computer page, which lists exactly what
+// would happen; what came of it is written in place of the button.
+const CH = { clean: 'broom', 'empty-bin': 'trash', trash: 'trash', close: 'stop', 'startup-off': 'power', 'startup-on': 'power', update: 'refresh', backup: 'folder', sleep: 'power', restart: 'power', shutdown: 'power' };
+const GO = { clean: 'clean_now', 'empty-bin': 'empty_bin', trash: 'to_trash', close: 'end_app', 'startup-off': 'turn_off', 'startup-on': 'turn_on', update: 'update_now', backup: 'copy_now', sleep: 'pw_sleep', restart: 'pw_restart', shutdown: 'pw_shutdown' };
+const ck = (c) => c.replace(/-/g, '_'); const left = (p) => (p.items || []).filter((x) => !x.off);
+const sized = (p) => (p.items ? left(p).reduce((a, x) => a + (x.bytes || 0), 0) : p.bytes || 0);
+function chores(m, i) {
+  const by = new Map(); m.proposals.forEach((p, k) => { if (p.chore) by.set(p.chore, [...(by.get(p.chore) || []), { p, at: `${i}:${k}` }]); });
+  const go = ({ p, at }, x = '') => (p.res ? html`<span class="ch-ok">${icon('check')}${p.res.freed ? t('freed', { x: bytes(p.res.freed) }) : t(`ch_ok_${ck(p.chore)}`)}</span>` : html`<button type="button" class="btn sm ${p.items ? 'primary' : ''}" data-chore="${at}" ${p.busy || (p.items && !left(p).length) ? raw('disabled') : ''}>${p.busy ? html`<span class="spin"></span>` : ''}${t(GO[p.chore])}${x ? ` ${x}` : ''}</button>`);
+  const part = ([c, l]) => { const p0 = l[0].p; const why = [...new Set(l.map(({ p }) => p.why).filter(Boolean))]; const time = p0.minutes ? { n: p0.minutes } : {};
+    return html`<section><p class="af-h">${icon(CH[c])}<b>${t(`ch_${ck(c)}`, time)}</b></p>${why.map((w) => html`<small>${w}</small>`)}${p0.items
+      ? l.map(({ p, at }) => html`<div class="ch-l">${p.items.map((x, n) => html`<label><input type="checkbox" class="cb" data-item="${at}:${n}" ${x.off ? '' : raw('checked')} ${p.res || p.busy ? raw('disabled') : ''}><span class="ellipsis" title="${x.path || ''}">${x.id ? t(`cl_${x.id}`) : x.name}</span><span class="num">${x.bytes ? bytes(x.bytes) : x.to ? `${x.from} → ${x.to}` : ''}</span></label>`)}</div><div class="ch-g">${go({ p, at }, sized(p) ? bytes(sized(p)) : '')}</div>`)
+      : html`<div class="ch-l">${l.map((y) => html`<div class="ch-r"><span class="ellipsis">${y.p.name || ''}</span><span class="num">${y.p.mb ? gb(y.p.mb) : y.p.bytes ? bytes(y.p.bytes) : ''}</span>${go(y)}</div>`)}</div>`}</section>`; };
+  return html`${[...by].map(part)}${m.proposals.some((p) => p.chore && !p.res) ? html`<small>${t('ch_s')}</small>` : ''}`;
+}
+const redrawChores = (at) => { const i = at.split(':')[0]; const el = panel()?.querySelector(`[data-chores="${i}"]`); if (el) set(el, chores(A.chat[i], i)); };
+async function doChore(at) {
+  const p = cardOf(at); if (!p || p.busy || p.res) return; const params = { ...p.params }; if (p.items) { if (params.ids) params.ids = params.ids.filter((_, n) => !p.items[n].off); else params.paths = params.paths.filter((_, n) => !p.items[n].off); }
+  p.busy = true; redrawChores(at); const r = await confirmRun(p.kind, params).catch(() => null); let j = null;
+  // it may go on behind the page; the card waits for it
+  if (r?.job) for (let n = 0; n < 900; n++) { const l = (await api('/api/computer/jobs').catch(() => null))?.data; j = Array.isArray(l) ? l.find((x) => x.id === r.job) : j; if (!j || j.status !== 'running') break; await nap(1500); }
+  delete p.busy; if (r && (!r.job || j?.status === 'done')) p.res = { freed: j?.result?.freed || 0 }; else if (j?.status === 'failed') toast(`✕ ${jobResult(j)}`, 7000); keep(); redrawChores(at);
 }
 
 // ---------- files the assistant changes ----------
@@ -80,7 +110,7 @@ export const askTick = () => { if (isOpen()) { const w = panel().querySelector('
 export async function openAsk(question = '') {
   load(); let el = panel(); if ($('#lookPanel')) $('#lookPanel').hidden = true;
   if (!el) {
-    el = document.createElement('aside'); el.id = 'askPanel'; el.className = 'drawer ask'; document.body.append(el); el.onclick = click;
+    el = document.createElement('aside'); el.id = 'askPanel'; el.className = 'drawer ask'; document.body.append(el); el.onclick = click; el.onchange = (e) => { const v = e.target.dataset?.item; if (!v) return; const [i, k, n] = v.split(':'); A.chat[i].proposals[k].items[n].off = !e.target.checked; keep(); redrawChores(v); panel().querySelector(`[data-item="${v}"]`)?.focus({ preventScroll: true }); };
     el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeAsk(); } });
   }
   if (el.hidden || !el.childElementCount || el.dataset.lang !== t('assistant')) {
@@ -107,7 +137,7 @@ async function use(b) {
 }
 function click(e) {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-  if (d.af) return change(d.af, d.at); if (d.ask) return send(d.ask); if (d.prop) { const [i, k] = d.prop.split(':').map(Number); const p = A.chat[i]?.proposals?.[k]; return p && act(p.service, p.action); }
+  if (d.af) return change(d.af, d.at); if (d.chore) return doChore(d.chore); if (d.ask) return send(d.ask); if (d.prop) { const [i, k] = d.prop.split(':').map(Number); const p = A.chat[i]?.proposals?.[k]; return p && act(p.service, p.action); }
   if (d.ak === 'use') return use(b); if (d.ak === 'who') { A.who = !A.who; draw(); return A.who && choices(); } if (d.ak === 'close') closeAsk(); else if (d.ak === 'new') { A.chat = []; keep(); draw(); panel().querySelector('textarea').focus(); } else if (d.ak === 'skip') { A.skip = whereNow(); draw(); } else if (d.ak === 'again') send('');
 }
 document.addEventListener('keydown', (e) => { if (S.cfg && e.key.toLowerCase() === 'j' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { e.preventDefault(); toggleAsk(); } });

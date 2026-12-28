@@ -11,6 +11,7 @@ import { DemoFleet, demoBatches, demoOutages, demoSetup, demoShare } from './dem
 import { KeyStore } from './ai/keys.js';
 import { createServer } from './server/http.js';
 import { DemoComputer } from './demo-computer.js';
+import { chore } from './ai/chores.js';
 import { groupModels } from './ai/model-use.js';
 import { demoJobs, demoOutbox, demoQuota, demoRecentList, demoSessionList, demoToolList } from './demo-agents.js';
 import { command, plan } from './agents/connect.js';
@@ -315,6 +316,17 @@ export const demoAssistant = (hub) => ({
   info: () => ({ available: true, provider: 'Demo', model: '' }), complete: async () => '',
   async chat(messages) {
     const q = String(messages.at(-1)?.content || ''); const zh = /[\u4e00-\u9fff]/.test(q); const st = hub.state; const g = st.gpu; const gb = (mb) => `${(mb / 1024).toFixed(1)} GB`; const by = hub.services.map((s) => ({ s, mb: st.statuses?.[s.id]?.vramMB || 0 })).filter((x) => x.mb).sort((a, b) => b.mb - a.mb); const low = [...by].sort((a, b) => (a.s.gpu?.priority || 0) - (b.s.gpu?.priority || 0))[0]; await new Promise((r) => setTimeout(r, 900));
+    // the computer itself: the proposals are made and checked the same way as for a real answer
+    const tidy = /整理|打掃|清|空間|tidy|clean|space/i.test(q); const slow = /慢|關掉|slow|close/i.test(q); const boot = /開機|start with/i.test(q); const c = hub.computer;
+    if (c?.on && (tidy || slow || boot) && !/服務|service/i.test(q)) {
+      const apps = c.appList().items; const wish = [
+        ...(tidy ? [{ do: 'clean', targets: ['pip', 'temp', 'npm', 'shaders', 'dumps'], why: zh ? '程式需要時會自己重新產生' : 'Programs rebuild these when they need them' }] : []),
+        ...(tidy || slow ? [{ do: 'close', targets: slow ? ['Chatty', 'Steam'] : ['Chatty'], why: '' }] : []), ...(tidy || slow || boot ? [{ do: 'startup-off', targets: boot ? ['Steam', 'Chatty', 'Music'] : ['Steam', 'Music'], why: '' }] : [])];
+      const proposals = []; for (const w of wish) proposals.push(...((await chore(hub, w)).proposals || [])); const free = st.disks?.find((d) => d.name === 'C')?.freeGB; const sum = proposals.filter((p) => p.chore === 'clean').reduce((a, p) => a + p.bytes, 0) / 1024 ** 3; const top = apps.slice(0, 2).map((a) => `**${a.name}** ${gb(a.mb)}`).join(zh ? '、' : ', ');
+      const reply = tidy ? (zh ? `C 槽還剩 ${Math.round(free)} GB。${sum ? `有 **${sum.toFixed(1)} GB** 可以清，不會動到你的檔案。` : '暫存都清過了。'}（示範資料）` : `Drive C has ${Math.round(free)} GB left. ${sum ? `**${sum.toFixed(1)} GB** can be cleaned without touching your files.` : 'The caches are clean already.'} (Demo data)`)
+        : slow ? (zh ? `記憶體用得最多的是 ${top}，都正在工作。下面這些可以先關掉。（示範資料）` : `Most of the memory goes to ${top}; both are at work. These could be closed. (Demo data)`) : (zh ? '這幾個每次開機都會跟著啟動，要用時再開就好。（示範資料）' : 'These start every time; they can just as well be opened when needed. (Demo data)');
+      return { reply, steps: [{ tool: 'get_computer' }], proposals };
+    }
     const pr = hub.projects?.find((p) => q.includes(p.name)) || hub.projects?.find((p) => p.name === 'side-webapp');
     if (pr && /改|修|補|加上|\b(change|fix|add|edit|write|update)\b/i.test(q)) return { reply: zh ? `可以。登入的程式在 **${pr.name}** 的 \`src/routes/login.ts\`，現在 cookie 沒有設期限，瀏覽器一關就登出。（示範資料）` : `Yes. In **${pr.name}** signing in is handled by \`src/routes/login.ts\`; the cookie has no lifetime, so closing the browser signs people out. (Demo data)`, steps: [], proposals: [{ change: true, project: pr.id, name: pr.name, what: zh ? '登入的 cookie 保留 7 天，網頁程式讀不到，並補一個測試。' : 'Keep the sign-in cookie for 7 days, out of reach of scripts, and add a test.', ai: 'claude' }] };
     const list = by.map((x) => `- **${x.s.name}**: ${gb(x.mb)}`).join('\n'); const reply = zh ? `顯存用了 **${gb(g.usedMB)} / ${gb(g.totalMB)}**，還有 ${gb(g.totalMB - g.usedMB)}：\n${list}\n\n優先順序最低的是 ${low.s.name}，要騰出空間可以先停它。（示範資料）` : `VRAM: **${gb(g.usedMB)} of ${gb(g.totalMB)}** in use, ${gb(g.totalMB - g.usedMB)} free:\n${list}\n\n${low.s.name} has the lowest priority; stop it first to make room. (Demo data)`;

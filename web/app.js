@@ -477,7 +477,7 @@ function dialog(content, buttons) {
   return new Promise((resolve) => {
     set(d, html`${content}<div class="row mt" style="justify-content:flex-end">${buttons.map((b, i) => html`<button class="btn ${b.cls || ''}" data-i="${i}">${b.label}</button>`)}</div>`);
     d.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { d.close(); resolve(buttons[+b.dataset.i].value); }; });
-    d.onclose = () => resolve(null);
+    d.onclose = () => { if (!d.open) resolve(null); };
     d.showModal();
   });
 }
