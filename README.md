@@ -10,7 +10,7 @@
 </p>
 <p align="center"><a href="#try-it">Try it</a> · <a href="#install">Install</a> · <a href="docs/reference.md">Reference</a> · <a href="README.zh-TW.md">繁體中文</a></p>
 
-![A computer taken apart on a dark stage: its lit parts show how full memory, drives and the graphics card are, with who uses them beside it](docs/screenshots/rig.jpg)
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-en.mp4"><img src="docs/films/film.webp" width="100%" alt="A piece of the film: the computer comes apart and names who uses each part; one program leaves the graphics memory so another can run; three computers each get a job"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-en.mp4">Watch the whole film (1 minute, with sound)</a></sub></p>
 
 ## Try it
 
@@ -26,11 +26,19 @@ Opens the whole dashboard with made-up data on http://127.0.0.1:8899. It does no
 
 Processor, graphics card, memory and drives: how much is used, and by whom, is written next to the part, with the temperature of the processor and the graphics card. (Windows tells no program the processor's; with the free [LibreHardwareMonitor](docs/reference.md#computer) running it shows up too.) Click one and the camera goes up to it, with the last hour and what you can do about it. When the computer is slow, one button finds out why. When a drive is nearly full, it lists what can be cleaned, shows how far it is, and can be stopped halfway.
 
-![The camera has gone up to the graphics card; beside it who uses the memory, the last hour, and buttons](docs/screenshots/rig-part.jpg)
+![A computer taken apart on a dark stage: its lit parts show how full memory, drives and the graphics card are, with who uses them beside it](docs/screenshots/rig.jpg)
 
 ### No more `CUDA out of memory`
 
 Two local models that load at the same time knock each other out. LocalDeck gives every service a priority and makes room before the important one starts: it unloads the models of the others, without closing the programs, waits for a render to finish, and puts everything back afterwards. It works with ComfyUI, Stable Diffusion WebUI, Ollama, vLLM, LM Studio, llama-swap and text-generation-webui, and with your own programs through a [small API](docs/reference.md#leases-from-any-language).
+
+![The camera has gone up to the graphics card; beside it who uses the memory, the last hour, and buttons](docs/screenshots/rig-part.jpg)
+
+### Who uses this service?
+
+Open a service and it lists the programs connected to it and when each one last was, and says so when another device did. For Ollama it also names the projects that have it in their code. Worth a look before you stop one.
+
+![Ollama opened in the rack; beside it the program connected right now and the ones that used it before](docs/screenshots/users.jpg)
 
 ### Several computers, side by side
 

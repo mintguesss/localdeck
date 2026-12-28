@@ -10,7 +10,7 @@
 </p>
 <p align="center"><a href="#先試玩">先試玩</a> · <a href="#安裝">安裝</a> · <a href="docs/reference.zh-TW.md">完整說明</a> · <a href="README.md">English</a></p>
 
-![黑色舞台上拆開的電腦，發光的零件顯示記憶體、硬碟和顯示卡用了多少，旁邊寫著是誰在用](docs/screenshots/rig.zh-TW.jpg)
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-zh.mp4"><img src="docs/films/film.zh-TW.webp" width="100%" alt="影片片段：主機拆開後，零件旁邊標出誰在用；一個程式退出顯存，讓另一個先跑；三台電腦分到不同的工作"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-zh.mp4">看完整影片（1 分鐘，有聲音）</a></sub></p>
 
 ## 先試玩
 
@@ -26,11 +26,19 @@ npx github:mintguesss/localdeck demo
 
 處理器、顯示卡、記憶體、硬碟各用了多少、是誰在用，都標在零件旁邊，處理器和顯示卡還有溫度。（Windows 不提供處理器溫度，另外開著免費的 [LibreHardwareMonitor](docs/reference.zh-TW.md) 就會出現。）點一個，鏡頭會靠過去，列出最近一小時的變化和可以怎麼處理。電腦變慢時，按一個按鈕就會找出原因。硬碟快滿時，會列出可以清掉的檔案；清理看得到進度，中途也能停。
 
-![鏡頭靠近顯示卡，旁邊是誰在用顯存、最近一小時和可以按的按鈕](docs/screenshots/rig-part.zh-TW.jpg)
+![黑色舞台上拆開的電腦，發光的零件顯示記憶體、硬碟和顯示卡用了多少，旁邊寫著是誰在用](docs/screenshots/rig.zh-TW.jpg)
 
 ### 不再 `CUDA out of memory`
 
 兩個本機模型同時載入，就會互相擠爆。LocalDeck 讓每個服務有優先順序，重要的要跑之前先騰出空間：把其他服務的模型退出顯存，程式不用關；正在算的圖會等它算完；用完再放回去。支援 ComfyUI、Stable Diffusion WebUI、Ollama、vLLM、LM Studio、llama-swap、text-generation-webui，自己寫的程式也能透過[簡單的 API](docs/reference.md#leases-from-any-language) 先要空間。
+
+![鏡頭靠近顯示卡，旁邊是誰在用顯存、最近一小時和可以按的按鈕](docs/screenshots/rig-part.zh-TW.jpg)
+
+### 每個服務是誰在用
+
+打開一個服務，就會看到哪些程式連著它、最後一次是什麼時候，其他裝置連進來也會標出來。Ollama 還會列出程式碼裡有用到它的專案。要關掉之前可以先看一下。
+
+![點開機櫃裡的 Ollama，旁邊列出現在連著它的程式和之前用過的程式](docs/screenshots/users.zh-TW.jpg)
 
 ### 好幾台電腦一起管
 
