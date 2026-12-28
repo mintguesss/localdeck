@@ -1,31 +1,37 @@
 // The order on the graphics card page: who goes first when VRAM runs short.
-// Drag a row by its handle, press the arrow keys on that handle, or type a
-// number; all three save the same thing. Below it: when room is really made.
+// Drag a row by its handle, press the arrow keys on that handle, or type its
+// place (1 is first); all three save the same thing. The numbers behind the
+// places stay out of sight: only which one is higher ever counts.
+// Below it: when room is really made.
 import { t, getLang } from './i18n.js';
 import { $, S, api, editService, gb, html, pill, raw, reloadCfg, schedule, seriesColor, set, svcName, toast } from './app.js';
 import { icon } from './icons.js';
 
 const D = { id: '', from: 0, to: 0, y: 0, h: 0, rows: [], saving: false };
 const using = () => S.cfg.services.filter((s) => s.gpu).sort((a, b) => b.gpu.priority - a.gpu.priority);
+// first, second, third...; those with the same number behind them share a place
+export const placeOfNum = (n) => 1 + using().filter((s) => s.gpu.priority > n).length;
+export const placeIn = (s) => placeOfNum(s.gpu.priority);
+export const usingIds = () => using().map((s) => s.id);
 const names = (l) => l.join(getLang() === 'en' ? ', ' : '、');
 // a redraw every few seconds must not take the row out of the hand, or the number from under the cursor
 export const orderBusy = () => Boolean(D.id || D.saving || document.activeElement?.closest?.('#orderBox input'));
 
-const row = (s, used, total, same) => {
+const row = (s, used, total, same, count) => {
   const c = seriesColor(s.id); const seen = S.gpu?.seen?.[s.id]; const set0 = s.gpu.peakMB || 0;
   const off = seen && Math.abs(seen.fitMB - set0) > Math.max(200, set0 * 0.1); const w = (mb) => Math.min(100, mb / total * 100).toFixed(1);
   return html`<li class="od-r" data-id="${s.id}">
     <button type="button" class="od-g" aria-label="${t('od_move', { x: svcName(s.id) })}" title="${t('od_grip')}"><i></i></button>
     <button type="button" class="od-n ellipsis" data-edit title="${t('od_edit')}">${svcName(s.id)}</button>
-    <label class="od-p"><span>${t('priority')}</span><input type="number" min="0" max="1000" step="1" inputmode="numeric" value="${s.gpu.priority}" aria-label="${t('od_num', { x: svcName(s.id) })}"></label>
+    <label class="od-p"><span>${t('priority')}</span><input type="number" min="1" max="${count}" step="1" inputmode="numeric" value="${placeIn(s)}" aria-label="${t('od_num', { x: svcName(s.id), n: count })}"></label>
     <span class="track"><i class="peak" style="width:${w(set0)}%;color:${c}"></i><i class="cur" style="width:${w(used)}%;background:${c}"></i></span>
-    <span class="od-u num">${gb(used)}<span class="faint"> / ${t('peak')} ${gb(set0)}</span></span>
+    <label class="od-u num" title="${t('od_peak_s')}"><span>${gb(used)}</span><span>/ ${t('peak')}</span><input type="number" data-peak min="0.1" max="${(total / 1024).toFixed(1)}" step="0.1" inputmode="decimal" value="${(set0 / 1024).toFixed(1)}" aria-label="${t('od_peak_l', { x: svcName(s.id) })}"><span>GB</span></label>
     ${off || same.length || (s.gpu.preempt || 'none') === 'none' ? html`<div class="od-x">${(s.gpu.preempt || 'none') === 'none' ? html`<span>${t('od_never')}</span>` : ''}${same.length ? html`<span>${t('od_same', { x: names(same.map(svcName)) })}</span>` : ''}${off ? html`<span>${t('od_seen', { x: gb(seen.mb) })}</span><button type="button" class="btn sm" data-fit="${seen.fitMB}">${t('od_fit', { x: gb(seen.fitMB) })}</button>` : ''}</div>` : ''}</li>`;
 };
 
 export function orderView(usedOf, total) {
   const l = using(); if (!l.length) return html`<p class="muted">${t('od_none')}</p>`;
-  return html`<p class="muted od-s">${t('od_how')}</p><ol class="od">${l.map((s) => row(s, usedOf(s), total, l.filter((x) => x !== s && x.gpu.priority === s.gpu.priority).map((x) => x.id)))}</ol>`;
+  return html`<p class="muted od-s">${t('od_how')}</p><ol class="od">${l.map((s) => row(s, usedOf(s), total, l.filter((x) => x !== s && x.gpu.priority === s.gpu.priority).map((x) => x.id), l.length))}</ol><p class="muted small od-s od-pk">${t('od_peak_how')}</p>`;
 }
 
 // What makes LocalDeck act, and whether each of them is on here.
@@ -39,7 +45,7 @@ export function whenView() {
     <p class="muted small od-s">${t('od_not')}</p>`;
 }
 
-async function save(body, focus) {
+export async function save(body, focus) {
   D.saving = true; const r = await api('/api/gpu/plan', { method: 'POST', body }).catch(() => ({ ok: false, data: {} })); D.saving = false;
   if (r.ok) for (const c of r.data.changed || []) { const s = S.cfg.services.find((x) => x.id === c.id); if (s) s.gpu = { ...s.gpu, ...(c.priority != null ? { priority: c.priority } : {}), ...(c.peakMB != null ? { peakMB: c.peakMB } : {}) }; }
   if (r.ok ? r.data.changed?.length : true) toast(r.ok ? `✓ ${t(body.peakMB != null ? 'od_saved_peak' : 'od_saved')}` : `✕ ${r.data.message || r.data.error || ''}`);
@@ -77,18 +83,19 @@ export function orderBind(box, redraw) {
   box.addEventListener('pointermove', (e) => { if (D.id) shift(e.clientY + scrollY); });
   box.addEventListener('pointerup', () => drop(true)); box.addEventListener('pointercancel', () => drop(false));
   box.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && D.id) return drop(false); const inp = e.target.closest('.od-p input');
+    if (e.key === 'Escape' && D.id) return drop(false); const inp = e.target.closest('.od-r input');
     if (inp) { if (e.key === 'Enter') inp.blur(); if (e.key === 'Escape') { inp.value = inp.defaultValue; inp.blur(); } return; }
     if (!e.target.closest('.od-g') || !['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); if (D.saving || D.id) return;
     const l = ids(); const id = e.target.closest('.od-r').dataset.id; const i = l.indexOf(id); const to = i + (e.key === 'ArrowUp' ? -1 : 1); if (to >= 0 && to < l.length) save({ order: moved(l, i, to) }, id);
   });
   box.addEventListener('change', (e) => {
-    const inp = e.target.closest('.od-p input'); if (!inp) return; const v = inp.value.trim(); const id = inp.closest('.od-r').dataset.id;
-    if (!/^\d+$/.test(v) || Number(v) > 1000) { inp.value = inp.defaultValue; return toast(t('od_range')); }
-    if (v !== inp.defaultValue) { inp.defaultValue = v; save({ id, priority: Number(v) }); }
+    const inp = e.target.closest('.od-r input'); if (!inp) return; const v = inp.value.trim(); const id = inp.closest('.od-r').dataset.id; const n = Number(v); if (v === inp.defaultValue) return;
+    if ('peak' in inp.dataset) { const most = Number(inp.max) || 4096; if (!(n > 0 && n <= most)) { inp.value = inp.defaultValue; return toast(t('od_range_peak', { n: most })); } inp.defaultValue = v; return save({ id, peakMB: Math.round(n * 1024) }); }
+    const l = ids(); if (!Number.isInteger(n) || n < 1 || n > l.length) { inp.value = inp.defaultValue; return toast(t('od_range', { n: l.length })); }
+    inp.defaultValue = v; save({ order: moved(l, l.indexOf(id), n - 1) });
   });
   // the rows are not redrawn while a number is being typed; afterwards they go to their new places
-  box.addEventListener('focusout', (e) => { if (e.target.closest('.od-p input')) setTimeout(() => D.redraw?.()); });
+  box.addEventListener('focusout', (e) => { if (e.target.closest('.od-r input')) setTimeout(() => D.redraw?.()); });
   box.addEventListener('click', (e) => {
     const id = e.target.closest('.od-r')?.dataset.id; if (id && e.target.closest('[data-edit]')) return editService(id);
     const fit = e.target.closest('[data-fit]'); if (fit) { fit.disabled = true; return save({ id, peakMB: Number(fit.dataset.fit) }); }

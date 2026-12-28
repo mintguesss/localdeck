@@ -30,8 +30,8 @@
 
 ### Graphics memory
 
-- **VRAM by priority.** Each service gets a priority, a peak and a way to make room: unload its models, stop it, or never touch it.
-  Drag the services into order on the graphics card page, or type the numbers. The most each one used in 30 days is shown beside its peak, and one click takes it over.
+- **VRAM by priority.** Each service gets a place in the order, a peak and a way to make room: unload its models, stop it, or never touch it.
+  Drag the services into order on the graphics card page, or type their places (1 comes first). The peak is set in the same row; the most each one used in 30 days is shown beside it, and one click takes it over.
   When something important needs memory, the scheduler unloads Ollama first, then lower-priority work. Afterwards it puts them back.
 - **You can see when it acts.** Room is made for reserved hours, for programs that ask first (the API, the Ollama and llama-swap proxies) and for services that report they are busy. The page lists which of these are on. Pressing Start never pushes anything out; it tells you when there is too little room.
 - **Unload, not kill.** Built-in presets free VRAM without stopping the app: ComfyUI, Stable Diffusion WebUI (A1111/Forge), text-generation-webui, vLLM (sleep mode), LM Studio, llama-swap and Ollama.
@@ -180,7 +180,7 @@ Most services can be added from **Services → Discover** or **Add service**. Th
 | `ports` | what "up" means: all of these are listening |
 | `match` | substrings of the command line or exe path; claims processes (and their children) for VRAM and RAM accounting |
 | `startup.type` | `scheduled-task`, `startup-folder`, `pm2`, `docker`, `systemd-user`, `launchd`, `command`, `on-demand`, `none` |
-| `gpu.priority` | higher wins; a service is only ever preempted for something strictly higher |
+| `gpu.priority` | higher wins, and only which one is higher counts (the pages show it as a place: 1, 2, 3); a service is only ever preempted for something strictly higher |
 | `gpu.preempt` | `ollama-unload`, `unload` (with `gpu.unload`), `stop-service`, or `none` (never touched) |
 | `gpu.unload` | a preset (`comfyui`, `sd-webui`, `textgen-webui`, `vllm`, `lmstudio`, `ollama`) or `{ "http": { "method", "path", "body" } }` or `{ "argv": [...] }` |
 | `gpu.idleUnloadMin` | free its VRAM after this many minutes of no activity (`gpu.idleAction`: `unload`, the default, or `stop`) |

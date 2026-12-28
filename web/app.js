@@ -12,13 +12,14 @@ import { AT, ROOT, partAt } from './base.js';
 import { LOOK, PRESETS, START, applyLook, kept, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook, styleRow } from './look-panel.js';
 import { copy } from './agent-tools.js';
-import { orderBind, orderBusy, orderView, whenView } from './order.js';
+import { orderBind, orderBusy, orderView, placeIn, placeOfNum, usingIds, whenView } from './order.js';
 import { askPush, askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
 import { rig, sceneDrawn, sceneLook, scenePlace, sceneUpdate } from './scene.js';
 import { board } from './pictures.js';
 import { cameBack, hostBind, hostBox, machines, machinesView } from './machines.js';
 import { allAhead, allBind, allPick, allSkeleton, allStay, allView } from './all.js';
 import { openFind } from './find.js';
+import { foldOpen } from './fold.js';
 import { dropBind, sharePush } from './share.js';
 import { batchPush } from './batch.js';
 import { guideHi, howRow } from './guide.js';
@@ -223,7 +224,7 @@ function route(anew = false) {
   set(view, SKELETON[S.view]()); view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
   BIND[S.view]?.();
   loadSide();
-  update(); scenePlace(); askTick(); howRow();
+  update(); scenePlace().then(foldOpen); askTick(); howRow(); foldOpen();
 }
 
 function update() {
@@ -379,7 +380,7 @@ function ladder() {
   const rows = S.cfg.services.filter((s) => s.gpu).sort((a, b) => b.gpu.priority - a.gpu.priority);
   return html`<div class="mt small muted">${t('workloads')}</div><div class="ladder">${rows.map((s) => {
     const used = onGpu(S.st.statuses?.[s.id], g); const c = seriesColor(s.id);
-    return html`<div class="rung"><span class="prio num">${s.gpu.priority}</span><span class="nm ellipsis">${s.name || s.id}</span>
+    return html`<div class="rung"><span class="prio num">${placeIn(s)}</span><span class="nm ellipsis">${s.name || s.id}</span>
       <span class="track"><i class="peak" style="width:${Math.min(100, s.gpu.peakMB / total * 100).toFixed(1)}%;color:${c}"></i><i class="cur" style="width:${(used / total * 100).toFixed(1)}%;background:${c}"></i></span>
       <span class="num small">${gb(used)}<span class="faint"> / ${gb(s.gpu.peakMB)}</span></span></div>`;
   })}</div>`;
@@ -519,7 +520,7 @@ function workloads() {
   const el = $('#wlBox'); if (!el) return;
   const rows = S.cfg.services.filter((s) => s.gpu).sort((a, b) => b.gpu.priority - a.gpu.priority);
   set(el, html`<table><thead><tr><th></th><th>${t('owner')}</th><th class="r">${t('priority')}</th><th class="r">${t('vram_short')}</th><th class="r">${t('peak')}</th><th>${t('preempt')}</th><th>${t('status')}</th></tr></thead><tbody>
-    ${rows.map((s) => { const k = svcState(s); return html`<tr><td><i class="sw" style="background:${seriesColor(s.id)}"></i></td><td>${s.name || s.id}</td><td class="r num">${s.gpu.priority}</td><td class="r num">${gb(S.st.statuses?.[s.id]?.vramMB || 0)}</td><td class="r num">${gb(s.gpu.peakMB)}</td><td>${t(`preempt_${s.gpu.preempt || 'none'}`)}</td><td>${pill(k.kind, k.label)}</td></tr>`; })}</tbody></table>
+    ${rows.map((s) => { const k = svcState(s); return html`<tr><td><i class="sw" style="background:${seriesColor(s.id)}"></i></td><td>${s.name || s.id}</td><td class="r num">${placeIn(s)}</td><td class="r num">${gb(S.st.statuses?.[s.id]?.vramMB || 0)}</td><td class="r num">${gb(s.gpu.peakMB)}</td><td>${t(`preempt_${s.gpu.preempt || 'none'}`)}</td><td>${pill(k.kind, k.label)}</td></tr>`; })}</tbody></table>
     ${S.st.ollama?.models?.length ? html`<div class="mt small muted">Ollama: ${S.st.ollama.models.map((m) => `${m.name} (${gb(m.vramMB)})`).join(', ')}</div>` : ''}`);
 }
 function procs() {
@@ -584,7 +585,7 @@ function suggestions() {
 function leases() {
   const el = $('#leaseBox'); if (!el || !S.gpu) return;
   const l = S.gpu.leases || [];
-  set(el, l.length ? html`<table><thead><tr><th>client</th><th class="r">MB</th><th class="r">${t('priority')}</th><th></th></tr></thead><tbody>${l.map((x) => html`<tr><td>${x.client}</td><td class="r num">${x.mb}</td><td class="r num">${x.priority}</td><td class="faint small">${ago(x.grantedAt)}</td></tr>`)}</tbody></table>` : html`<div class="faint">${t('no_leases')}</div>`);
+  set(el, l.length ? html`<table><thead><tr><th>client</th><th class="r">MB</th><th class="r">${t('priority')}</th><th></th></tr></thead><tbody>${l.map((x) => html`<tr><td>${x.client}</td><td class="r num">${x.mb}</td><td class="r num">${placeOfNum(x.priority)}</td><td class="faint small">${ago(x.grantedAt)}</td></tr>`)}</tbody></table>` : html`<div class="faint">${t('no_leases')}</div>`);
 }
 function schedLog() {
   const el = $('#logBox'); if (!el || !S.gpu) return;
@@ -629,9 +630,10 @@ async function editService(id, preset) {
   const st = s.startup || { type: 'none' };
   const d = $('#dlg');
   const field = (label, name, value, extra = '') => html`<label class="fld"><span>${label}</span><input name="${name}" value="${value ?? ''}" ${raw(extra)}></label>`;
+  const had = id && S.cfg.services.find((x) => x.id === id)?.gpu; const places = usingIds().length + (had ? 0 : 1); const place = had ? placeIn(s) : places;
   set(d, html`<form id="svcForm" class="form">
     <h3>${id ? t('edit_service') : t('add_service')}</h3>
-    <div class="grid2">${field('ID', 'id', s.id, 'required pattern="[a-z0-9][a-z0-9-]*"')}${field(t('name'), 'name', s.name)}
+    <div class="grid2">${field('ID', 'id', s.id, 'required pattern="[a-z0-9][a-z0-9\\-]*"')}${field(t('name'), 'name', s.name)}
       <label class="fld wide"><span>${t('sv_about')}</span><input name="about" maxlength="160" value="${s.about || ''}" placeholder="${aboutSvc({ ...S.cfg.services.find((x) => x.id === id), ...(s.about ? { about: null } : {}) }) || t('sv_about_ph')}"></label>
       ${field(t('ports'), 'ports', (s.ports || []).join(', '), 'placeholder="8000, 8001"')}${field(t('health_url'), 'health', typeof s.health === 'string' ? s.health : s.health?.url, 'placeholder="http://127.0.0.1:8000/healthz"')}
       ${field(t('project_dir'), 'project', s.project)}${field(t('log_file'), 'log', s.log)}
@@ -644,7 +646,7 @@ async function editService(id, preset) {
     <div class="fld"><span>${t('depends_on')}</span><div class="row checks">${S.cfg.services.filter((x) => x.id !== id && !x.self).map((x) => html`<label class="chip"><input type="checkbox" name="dep" value="${x.id}" ${(s.dependsOn || []).includes(x.id) ? raw('checked') : ''}> ${x.name || x.id}</label>`)}</div></div>
     <h4>GPU</h4>
     <div class="grid2"><label class="fld"><span>${t('uses_gpu')}</span><span class="switch"><input type="checkbox" name="gpuOn" ${s.gpu ? raw('checked') : ''}><i></i></span></label>
-      ${field(t('priority'), 'prio', s.gpu?.priority ?? 30, 'type="number" min="0" max="1000"')}${field(t('peak') + ' (MB)', 'peak', s.gpu?.peakMB ?? 2000, 'type="number" min="0"')}
+      ${field(t('priority'), 'prio', place, `type="number" min="1" max="${places}" title="${t('od_place_s')}"`)}${field(t('peak') + ' (MB)', 'peak', s.gpu?.peakMB ?? 2000, 'type="number" min="0"')}
       <label class="fld"><span>${t('preempt')}</span><select name="preempt">${['none', 'unload', 'ollama-unload', 'stop-service'].map((x) => html`<option value="${x}" ${x === (s.gpu?.preempt || 'none') ? raw('selected') : ''}>${t(`preempt_${x}`)}</option>`)}</select></label>
       <label class="fld"><span>${t('unload_how')}</span><select name="unload"><option value="">–</option>${unloadPresets.map((p) => html`<option value="${p.id}" ${p.id === (typeof s.gpu?.unload === 'string' ? s.gpu.unload : s.gpu?.unload?.preset) ? raw('selected') : ''}>${p.label}</option>`)}</select></label>
       ${field(t('idle_unload_min'), 'idleMin', s.gpu?.idleUnloadMin ?? '', `type="number" min="1" max="1440" placeholder="${t('off')}"`)}
@@ -666,12 +668,13 @@ async function editService(id, preset) {
     if (type === 'command') { startup.argv = splitArgs(f.argv); if (f.scwd) startup.cwd = f.scwd; }
     const body = { ...s, id: f.id.trim(), name: f.name.trim() || f.id.trim(), about: f.about.trim() || undefined, ports: f.ports.split(/[,\s]+/).map(Number).filter(Boolean), project: f.project || undefined, log: f.log || undefined, url: f.url || undefined, optional: chk('optional'), dependsOn: fd.getAll('dep'), startup,
       health: f.health ? { url: f.health } : undefined, match: f.project ? (s.match?.length ? s.match : [f.project]) : s.match,
-      gpu: chk('gpuOn') ? { ...(s.gpu || {}), priority: Number(f.prio), peakMB: Number(f.peak), preempt: f.preempt, unload: f.preempt === 'unload' && f.unload ? f.unload : undefined, idleUnloadMin: Number(f.idleMin) >= 1 ? Number(f.idleMin) : undefined, device: 'gdev' in f ? (f.gdev === '' ? undefined : f.gdev === 'auto' ? 'auto' : Number(f.gdev)) : s.gpu?.device } : undefined,
+      gpu: chk('gpuOn') ? { ...(s.gpu || {}), priority: s.gpu?.priority ?? 30, peakMB: Number(f.peak), preempt: f.preempt, unload: f.preempt === 'unload' && f.unload ? f.unload : undefined, idleUnloadMin: Number(f.idleMin) >= 1 ? Number(f.idleMin) : undefined, device: 'gdev' in f ? (f.gdev === '' ? undefined : f.gdev === 'auto' ? 'auto' : Number(f.gdev)) : s.gpu?.device } : undefined,
       restart: chk('rOn') ? { onCrash: true, maxPerHour: Number(f.rMax) || 3 } : undefined,
       deploy: f.deploy.trim() ? { steps: f.deploy.trim().split(/\r?\n/).map(splitArgs).filter((x) => x.length) } : undefined };
     const r = await api(id ? `/api/services/${id}` : '/api/services', { method: id ? 'PUT' : 'POST', body });
     if (!r.ok) return set($('#svcErr'), html`${pill('critical', r.data.message || r.data.error || 'error')}`);
     d.close(); toast(t('saved')); await reloadCfg();
+    if (body.gpu && (!had || Number(f.prio) !== place)) { const l = usingIds().filter((x) => x !== body.id); l.splice(Math.max(0, (Number(f.prio) || places) - 1), 0, body.id); const o = await api('/api/gpu/plan', { method: 'POST', body: { order: l } }); if (!o.ok) toast(`✕ ${o.data.message || o.data.error || ''}`); await reloadCfg(); }
   };
 }
 function splitArgs(s) { const out = []; let cur = ''; let q = false; let any = false; for (const c of String(s || '')) { if (c === '"') { q = !q; any = true; continue; } if (/\s/.test(c) && !q) { if (cur || any) out.push(cur); cur = ''; any = false; continue; } cur += c; } if (cur || any) out.push(cur); return out; }

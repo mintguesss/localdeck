@@ -263,7 +263,7 @@ pre.log { max-height: 60vh; overflow: auto; background: rgba(var(--shade),.35); 
 .form { display: flex; flex-direction: column; gap: 0.625rem; }
 .form h3 { margin: 0 0 0.25rem; } .form h4 { margin: 0.5rem 0 0; font-size: 0.875rem; letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.625rem 0.875rem; }
-.fld { display: flex; flex-direction: column; gap: 0.3125rem; font-size: 0.875rem; color: var(--text-2); }
+.fld { min-width: 0; display: flex; flex-direction: column; gap: 0.3125rem; font-size: 0.875rem; color: var(--text-2); }
 .fld.wide { grid-column: 1 / -1; }
 .fld input, .fld select, .fld textarea, .chrow input, #nlIn, #chType, #nLevel, .form > input { background: rgba(var(--shade),.25); border: 1px solid var(--edge); border-radius: calc(0.625rem * var(--k-r)); color: var(--text); padding: 0.5rem 0.625rem; font: inherit; font-size: 0.9375rem; min-width: 0; }
 .fld input:focus, .fld select:focus, .fld textarea:focus, .chrow input:focus, #nlIn:focus { outline: 2px solid var(--accent-edge); outline-offset: 1px; }
@@ -278,7 +278,7 @@ dialog { max-width: min(47.5rem, 94vw); }
   .bottomnav { overflow-x: auto; justify-content: flex-start; }
   .bottomnav a { flex: 0 0 auto; min-width: 4rem; }
 }
-@media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } .barrow { grid-template-columns: 1fr 1fr 3.5rem; } .barrow .faint { display: none; } }
+@media (max-width: 520px) { .grid2 { grid-template-columns: minmax(0, 1fr); } .barrow { grid-template-columns: 1fr 1fr 3.5rem; } .barrow .faint { display: none; } }
 .scroll-x .btn, .scroll-x .pill, .scroll-x .chip { white-space: nowrap; }
 .scroll-x td .row { flex-wrap: nowrap; }
 
@@ -584,9 +584,14 @@ pre.log.words { word-break: normal; overflow-wrap: anywhere; } #hoText { max-hei
 .od-g { grid-row: 1 / span 2; align-self: stretch; min-height: 2.75rem; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--text-3); cursor: grab; touch-action: none; border-radius: calc(.5rem * var(--k-r)); } .od-g:hover { color: var(--text); background: rgba(var(--ink), .06); } .od.moving, .od.moving .od-g { cursor: grabbing; }
 .od-g i { width: .625rem; height: 1.125rem; background: radial-gradient(circle, currentColor 1.5px, transparent 1.9px) 0 0 / .3125rem .375rem; }
 .od-n { justify-self: start; max-width: 100%; padding: .2rem 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; } .od-n:hover { text-decoration: underline; text-underline-offset: .2em; }
-.od-p { justify-self: end; display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--text-2); } .od-p input { width: 4.5rem; padding: .3rem .5rem; text-align: right; background: rgba(var(--shade), .25); border: 1px solid var(--edge); border-radius: calc(.5rem * var(--k-r)); color: var(--text); font: inherit; font-size: .9375rem; font-variant-numeric: tabular-nums; } .od-p input:focus { outline: 2px solid var(--accent-edge); outline-offset: 1px; }
-.od .track { position: relative; height: .375rem; border-radius: .25rem; background: rgba(var(--ink), .07); } .od .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: .25rem; } .od .track .peak { background: currentColor; opacity: .3; } .od-u { font-size: .875rem; text-align: right; }
+.od-p { justify-self: end; display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--text-2); } :is(.od-p, .od-u) input { width: 4rem; padding: .3rem .5rem; text-align: right; background: rgba(var(--shade), .25); border: 1px solid var(--edge); border-radius: calc(.5rem * var(--k-r)); color: var(--text); font: inherit; font-size: .9375rem; font-variant-numeric: tabular-nums; } :is(.od-p, .od-u) input:focus { outline: 2px solid var(--accent-edge); outline-offset: 1px; }
+.od .track { position: relative; height: .375rem; border-radius: .25rem; background: rgba(var(--ink), .07); } .od .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: .25rem; } .od .track .peak { background: currentColor; opacity: .3; } .od-u { display: flex; align-items: center; justify-content: flex-end; gap: .35rem; font-size: .875rem; color: var(--text-2); white-space: nowrap; } .od-u > :first-child { color: var(--text); } .od-pk { margin: .9rem 0 0; }
 .od-x { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; margin-top: .35rem; font-size: .875rem; color: var(--text-2); }
 .od-w { margin: 0 0 .8rem; } .od-l { display: grid; margin-bottom: .9rem; } .od-l li { display: flex; align-items: flex-start; gap: .9rem; padding: .8rem 0; border-top: 1px solid var(--hair); } .od-l li:first-child { border-top: 0; padding-top: .2rem; } .od-l p { margin: .15rem 0 0; } .od-l b { font-weight: 600; } .od-st { flex: none; min-width: 4.5rem; } .od-l .btn { flex: none; }
 @media (max-width: 40rem) { .od-l li { flex-wrap: wrap; } .od-l li .grow { flex: 1 1 11rem; min-width: 0; } }
 @media (prefers-reduced-motion: reduce) { .od.moving .od-r { transition: none; } }
+
+/* phones: a long computer name gives way before the buttons do, and the first screen ends at the edge of a block (fold.js) */
+.top { min-width: 0; } .brand { flex: 0 1 auto; min-width: 0; } .brand img, .top-right, .top-right > * { flex: none; } .hostb { min-width: 0; }
+@media (max-width: 860px) { #view > .stack { gap: calc(1.25rem + var(--spread, 0px)); } #view > .subtabs { margin-bottom: calc(1rem + var(--spread, 0px)); } #view .gh-h, .fo-hero { margin-bottom: calc(1.1rem + var(--spread, 0px)); } .gh-c { padding-top: calc(.9rem + var(--spread, 0px)); } .shell { overflow-x: clip; } }
+@media (max-width: 520px) { .top { padding-inline: .6rem; } .top-right { gap: .1rem; } .top-right .btn.sm { padding: .5rem .6rem; } .hero-num { font-size: 2.1rem; } .stats3 .v { font-size: 1.35rem; } }

@@ -134,7 +134,7 @@ a.mp-r .mp-c { position: relative; align-self: stretch; display: grid; place-ite
 
 @media (max-width: 900px) { .rd-w { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
-  .tk-g { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; } .tk { width: auto; height: 5.4rem; } .dv .gpu-pick { flex: 1 1 100%; } .tk-t { padding: 0 .8rem; } .tk-t b { font-size: 1.6rem; } .tk-t small { font-size: .875rem; }
+  .tk-g { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; } .tk { width: auto; height: 5.4rem; } .dv .gpu-pick { flex: 1 1 100%; } .tk-t { padding: 0 .8rem; } .tk-t b { font-size: 1.35rem; } .tk-t small { font-size: .875rem; }
 
   .dy-a, .dy-r, .dy-o { grid-template-columns: minmax(0, 1fr); gap: 0; } .dy-a > b, .dy-o > b { display: none; } .dy-r { padding: .3rem 0; } .dy-r > b { position: relative; z-index: 1; } .dy { padding-bottom: 1.6rem; } .dy-now span { left: auto; right: .4rem; } .dy-z span { top: auto; bottom: -1.5rem; left: auto; right: -.6rem; } .dy-o { bottom: 1.6rem; } .hl-r, .hl-x { grid-template-columns: 7rem minmax(0, 1fr); } .hl-r > span, .hl-x > span:last-child { display: none; } .bd { grid-template-columns: repeat(12, 1fr); gap: 3px; } .bd i { height: 1.15rem; }
 }

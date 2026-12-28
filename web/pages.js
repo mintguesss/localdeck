@@ -7,6 +7,7 @@ import { handOver } from './agents.js';
 import { icon } from './icons.js';
 import { alertText } from './signin.js';
 import { paint } from './projects.js';
+import { placeIn } from './order.js';
 import { bits, gaps } from './pictures.js';
 import { sceneUpdate } from './scene.js';
 
@@ -136,7 +137,7 @@ function svcCard(s) {
   const facts = [st.vramMB ? [t('vram'), gb(st.vramMB)] : null, st.memMB ? [t('ram'), gb(st.memMB)] : null, ports ? [t('ports'), ports] : null].filter(Boolean);
   const auto = a.toggle ? html`<label class="row" title="${a.type}"><span class="switch"><input type="checkbox" data-auto="${s.id}" ${a.enabled ? raw('checked') : ''}><i></i></span>${t('autostart')}</label>` : html`<span class="muted">${t('autostart')}: ${t('autostart_managed', { x: a.detail || a.type || '–' })}</span>`;
   const more = html`<div class="stack-s">${auto}${uptimeLine(s)}
-    ${s.gpu ? html`<div class="muted">${t('priority')} ${s.gpu.priority} · ${t('peak')} ${gb(s.gpu.peakMB)}<br>${t(`preempt_${s.gpu.preempt || 'none'}`)}${gpuList().length > 1 && s.gpu.device != null ? ` · GPU ${s.gpu.device}` : ''}</div>` : ''}
+    ${s.gpu ? html`<div class="muted">${t('priority')} ${placeIn(s)} · ${t('peak')} ${gb(s.gpu.peakMB)}<br>${t(`preempt_${s.gpu.preempt || 'none'}`)}${gpuList().length > 1 && s.gpu.device != null ? ` · GPU ${s.gpu.device}` : ''}</div>` : ''}
     ${s.dependsOn?.length ? html`<div class="muted">${t('needs')} ${s.dependsOn.map(svcName).join(', ')}</div>` : ''}
     <div class="faint">${s.startup?.type || ''} ${s.startup?.task || s.startup?.file || s.startup?.name || ''}</div>
     <div class="row"><button class="btn sm" data-aisvc="${s.id}">${icon('spark')} ${t('to_ai_why')}</button>${s.log ? html`<button class="btn sm" data-log="${s.id}">${t('log')}</button>` : ''}${!s.self && (s.deploy || s.project) ? html`<button class="btn sm" data-act="deploy" data-id="${s.id}" title="${t('deploy_hint')}">${t('deploy')}</button>` : ''}<button class="btn sm" data-edit="${s.id}">${t('edit_service')}</button></div></div>`;
