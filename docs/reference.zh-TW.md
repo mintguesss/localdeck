@@ -133,7 +133,7 @@ node bin/localdeck.js serve      # 第一次一樣自動產生設定
 
 開機自動啟動：
 
-- Windows：`scripts/install-windows.ps1`。
+- Windows：`scripts/install-windows.ps1`，在背景執行，不會開視窗。加上 `-OpenAtLogon`，登入後會自動打開 LocalDeck 視窗。0.25.2 以前安裝、桌面上一直有終端機視窗的話，重跑一次就好。
 - Linux／macOS：`sh scripts/install-unix.sh`（systemd 使用者服務或 launchd）。
 
 加上 `-Tailscale`／`--tailscale` 只會發布到自己的 tailnet（`tailscale serve`，絕不用 Funnel）。

@@ -7,6 +7,7 @@
   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Tailscale
   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Uninstall
 
+  -OpenAtLogon also opens the LocalDeck window when you sign in, as soon as it answers.
   -Tailscale publishes the dashboard to your own tailnet only (tailscale serve, never Funnel).
   To pause it, disable the task (Disable-ScheduledTask LocalDeck): a stopped one is started again within 5 minutes.
   Nothing here needs administrator rights: the task runs as you, at logon.
@@ -15,6 +16,7 @@ param(
   [string]$TaskName = 'LocalDeck',
   [switch]$Tailscale,
   [switch]$NoStart,
+  [switch]$OpenAtLogon,
   [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -22,6 +24,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $stateDir = Join-Path $root '.state'
 $log = Join-Path $stateDir 'autostart.log'
 $config = Join-Path $root 'config.local.json'
+$openLnk = Join-Path ([Environment]::GetFolderPath('Startup')) "$TaskName window.lnk"
 
 function Say($m) { Write-Host "[localdeck] $m" }
 
@@ -32,6 +35,7 @@ function Stop-LocalDeck {
 }
 
 if ($Uninstall) {
+  if (Test-Path -LiteralPath $openLnk) { Remove-Item -LiteralPath $openLnk; Say 'the window no longer opens at logon' }
   if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Stop-LocalDeck
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
@@ -65,11 +69,17 @@ New-Item -ItemType Directory -Force $stateDir | Out-Null
 # A hidden PowerShell loop keeps the server running and restarts it 30 s after any exit.
 $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
 $cmd = '& ' + (& $q $node) + ' bin\localdeck.js serve'
+# conhost --headless: "-WindowStyle Hidden" alone still leaves a window open where Windows
+# Terminal is the default, and closing that window ends what runs in it. Ending the task ends
+# only the conhost, so the loop watches it and goes with it.
+$watch = @'
+$h = Get-Process -Id (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId -ErrorAction SilentlyContinue; if ($h.ProcessName -eq 'conhost') { $ps = [PowerShell]::Create(); [void]$ps.AddScript('param($h) try { $h.WaitForExit(); [Diagnostics.Process]::GetCurrentProcess().Kill() } catch { }').AddArgument($h); [void]$ps.BeginInvoke() }; 
+'@
 $tpl = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Set-Location -LiteralPath __CWD__; function W($m){ $m | Out-File -LiteralPath __LOG__ -Append -Encoding utf8 }; while($true){ W (''==== '' + (Get-Date -Format s) + '' start''); try { & { __CMD__ } *>&1 | ForEach-Object { W ([string]$_) } } catch { W (''error: '' + $_) }; W ''exited; retry in 30 s''; Start-Sleep 30 }'
-$body = $tpl.Replace('__CWD__', (& $q $root)).Replace('__LOG__', (& $q $log)).Replace('__CMD__', $cmd)
+$body = $watch.Trim() + $tpl.Replace('__CWD__', (& $q $root)).Replace('__LOG__', (& $q $log)).Replace('__CMD__', $cmd)
 $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $enc"
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"; $trigger.Delay = 'PT30S'
+$action = New-ScheduledTaskAction -Execute '%SystemRoot%\System32\conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"; $trigger.Delay = 'PT5S'
 # If the task is ever ended from outside, the loop above goes with it. A second trigger
 # starts it again within 5 minutes; while it runs, IgnoreNew makes that a no-op.
 $keep = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
@@ -80,7 +90,15 @@ if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
 }
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($trigger, $keep) -Settings $settings -Description 'LocalDeck dashboard (starts at logon)' | Out-Null
-Say "scheduled task $TaskName registered (at logon + 30 s, checked every 5 minutes, log $log)"
+Say "scheduled task $TaskName registered (at logon, checked every 5 minutes, log $log)"
+
+if ($OpenAtLogon) {
+  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($openLnk)
+  $s.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'
+  $s.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'open-window.ps1')`" -Port $port"
+  $s.WorkingDirectory = $root; $ico = Join-Path $stateDir 'localdeck.ico'; if (Test-Path -LiteralPath $ico) { $s.IconLocation = $ico }
+  $s.Save(); Say 'the LocalDeck window opens at logon'
+}
 
 if (-not $NoStart) {
   Start-ScheduledTask -TaskName $TaskName

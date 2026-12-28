@@ -141,7 +141,7 @@ node bin/localdeck.js serve     # same first run; a config.local.json in this fo
 
 To run it at login:
 
-- Windows: `scripts/install-windows.ps1` registers a logon task.
+- Windows: `scripts/install-windows.ps1` registers a logon task that runs without a window. Add `-OpenAtLogon` to have the LocalDeck window open by itself when you sign in. Installed before 0.25.2 and a terminal window stays open? Run it once more.
 - Linux and macOS: `sh scripts/install-unix.sh` adds a systemd user unit or a launchd agent.
 
 Add `-Tailscale` / `--tailscale` to publish it to your tailnet only (`tailscale serve`, never Funnel).

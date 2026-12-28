@@ -240,10 +240,16 @@ export async function killTree(pid) {
 const ADOPT = String.raw`
 $name = $env:LD_ARG_name; $cwd = $env:LD_ARG_cwd; $cmd = $env:LD_ARG_cmd; $log = $env:LD_ARG_log
 $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+# conhost --headless: "-WindowStyle Hidden" alone still leaves a window open where Windows
+# Terminal is the default, and closing that window ends what runs in it. Ending the task ends
+# only the conhost, so the loop watches it and goes with it.
+$watch = @'
+$h = Get-Process -Id (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId -ErrorAction SilentlyContinue; if ($h.ProcessName -eq 'conhost') { $ps = [PowerShell]::Create(); [void]$ps.AddScript('param($h) try { $h.WaitForExit(); [Diagnostics.Process]::GetCurrentProcess().Kill() } catch { }').AddArgument($h); [void]$ps.BeginInvoke() }; 
+'@
 $tpl = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Set-Location -LiteralPath __CWD__; function W($m){ $m | Out-File -LiteralPath __LOG__ -Append -Encoding utf8 }; while($true){ W (''==== '' + (Get-Date -Format s) + '' start''); try { & { __CMD__ } *>&1 | ForEach-Object { W ([string]$_) } } catch { W (''error: '' + $_) }; W ''exited; retry in 30 s''; Start-Sleep 30 }'
-$body = $tpl.Replace('__CWD__', (& $q $cwd)).Replace('__LOG__', (& $q $log)).Replace('__CMD__', $cmd)
+$body = $watch.Trim() + $tpl.Replace('__CWD__', (& $q $cwd)).Replace('__LOG__', (& $q $log)).Replace('__CMD__', $cmd)
 $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $enc"
+$action = New-ScheduledTaskAction -Execute '%SystemRoot%\System32\conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"; $trigger.Delay = 'PT30S'
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Description 'Created by LocalDeck' -ErrorAction Stop | Out-Null
