@@ -10,6 +10,7 @@ services:
     pid: host                 # see the host's processes (which service holds which VRAM)
     environment:
       LOCALDECK_PORT: "8800"
+      LOCALDECK_HOST: "127.0.0.1"      # this computer only; 0.0.0.0 opens it to everybody on your network, unencrypted
       # LOCALDECK_TOKEN: change-me     # otherwise one is generated into /data/config.json
     volumes:
       - localdeck:/data

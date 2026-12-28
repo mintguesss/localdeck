@@ -1,6 +1,6 @@
 # LocalDeck 完整說明
 
-[← README](../README.zh-TW.md) · [English](reference.md)（設定欄位和租約 API 的細節在英文版）
+[← README](../README.md) · [English](reference.md)（設定欄位和租約 API 的細節在英文版）
 
 - [全部功能](#全部功能)
 - [快速開始](#快速開始)

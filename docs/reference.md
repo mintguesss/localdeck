@@ -1,6 +1,6 @@
 # LocalDeck reference
 
-[← README](../README.md) · [繁體中文](reference.zh-TW.md)
+[← README](../README.en.md) · [繁體中文](reference.zh-TW.md)
 
 - [Everything it does](#everything-it-does)
 - [Quick start](#quick-start)
@@ -154,7 +154,7 @@ Other commands: `check` (one pass printed as text), `token` (`--read` for the re
 docker compose up -d && docker compose logs localdeck   # the login token is in the log
 ```
 
-[`docker-compose.yml`](../docker-compose.yml) uses the host's network and process list (so it can see which program holds which VRAM) and the NVIDIA runtime. Without a GPU, delete the `deploy` block.
+[`docker-compose.yml`](../docker-compose.yml) uses the host's network and process list (so it can see which program holds which VRAM) and the NVIDIA runtime. Without a GPU, delete the `deploy` block. It listens on this computer only; to open it to your network set `LOCALDECK_HOST` to `0.0.0.0` (plain HTTP, so better put a proxy with TLS or Tailscale in front).
 Images are published to `ghcr.io/mintguesss/localdeck` for each release. `LOCALDECK_HOST`, `LOCALDECK_PORT`, `LOCALDECK_TOKEN`, `LOCALDECK_READ_TOKEN` and `LOCALDECK_CONFIG` override the config.
 
 ## Describing a service
@@ -523,12 +523,14 @@ There is a fuller example in [`examples/plugins`](../examples/plugins/slack-and-
 ## Security
 
 - It binds to `127.0.0.1` by default. Phone access goes through `tailscale serve`, so only your devices can reach it.
-- Login is a long random token (`localdeck token`), stored as an HMAC session cookie. Login is rate-limited.
+- Login is a long random token (`localdeck token`), stored as an HMAC session cookie. Login is rate-limited. The config that holds it can be read by your account only (Linux, macOS).
+- Programs on this computer may ask for graphics memory without the token; web pages of others that are open in your browser may not, and neither may anything that comes in through a proxy.
 - State-changing requests need a custom header. Static pages ship with a strict CSP.
 - API keys live in `.state/secrets.json` (mode 600), never in the config, and only their last four characters reach the browser. Environment variables always win.
 - The AI scan reads manifests, source and `*.example` env files. It never opens a real `.env`.
 - Config backups stay in `.state/backups` and hold the same secrets as the config. Exports leave out tokens, keys and webhook URLs; restoring or importing never changes the login token or address.
 - It never kills PID 4 or itself. Every action is written to `.state/audit.log`.
+- Found a hole? [SECURITY.md](../SECURITY.md) says how to report it.
 
 ## Platform support
 

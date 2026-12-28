@@ -1,170 +1,165 @@
 <p align="center"><img src="web/icon.svg" width="88" alt=""></p>
 <h1 align="center">LocalDeck</h1>
-<p align="center"><b>Everything that runs on your own computers, on one page.</b><br>Services, graphics memory, projects, your AI tools, and your other computers.</p>
+<p align="center"><b>你電腦上跑的所有東西，一頁看完。</b><br>服務、顯存、專案、你在用的 AI，還有其他幾台電腦。</p>
 <p align="center">
-  <a href="https://github.com/mintguesss/localdeck/actions/workflows/test.yml"><img src="https://github.com/mintguesss/localdeck/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
-  <img src="https://img.shields.io/github/package-json/v/mintguesss/localdeck?label=version&color=8b6fd6" alt="Release">
+  <a href="https://github.com/mintguesss/localdeck/actions/workflows/test.yml"><img src="https://github.com/mintguesss/localdeck/actions/workflows/test.yml/badge.svg" alt="測試"></a>
+  <img src="https://img.shields.io/github/package-json/v/mintguesss/localdeck?label=version&color=8b6fd6" alt="版本">
   <img src="https://img.shields.io/badge/node-20%2B-8b6fd6" alt="Node 20+">
-  <img src="https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-3a3450" alt="Windows, Linux, macOS">
+  <img src="https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-3a3450" alt="Windows、Linux、macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a3450" alt="MIT"></a>
 </p>
-<p align="center"><a href="#try-it">Try it</a> · <a href="#install">Install</a> · <a href="docs/reference.md">Reference</a> · <a href="README.zh-TW.md">繁體中文</a></p>
+<p align="center"><b>繁體中文</b> · <a href="README.en.md">English</a> · <a href="#安裝">安裝</a> · <a href="docs/reference.zh-TW.md">完整說明</a></p>
 
-<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-en.mp4"><img src="docs/films/film.webp" width="100%" alt="A piece of the film: the computer comes apart and names who uses each part; one program leaves the graphics memory so another can run; three computers each get a job"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-en.mp4">Watch the whole film (1 minute, with sound)</a></sub></p>
+<p align="center"><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-zh.mp4"><img src="https://raw.githubusercontent.com/mintguesss/localdeck/media/film-zh.webp" width="100%" alt="影片片段：主機拆開後，零件旁邊標出誰在用；一個程式退出顯存，讓另一個先跑；三台電腦分到不同的工作"></a><br><sub><a href="https://cdn.jsdelivr.net/gh/mintguesss/localdeck@media/LocalDeck-zh.mp4">看完整影片（1 分鐘，1080p，有聲音）</a></sub></p>
 
-## Try it
+## 它能幫你什麼
 
-```bash
-npx github:mintguesss/localdeck demo
-```
+### 一眼看懂電腦現在怎樣
 
-Opens the whole dashboard with made-up data on http://127.0.0.1:8899. It does not read or touch your computer.
+處理器、顯示卡、記憶體、硬碟各用了多少、是誰在用，都標在零件旁邊，處理器和顯示卡還有溫度。（Windows 不提供處理器溫度，另外開著免費的 [LibreHardwareMonitor](docs/reference.zh-TW.md) 就會出現。）點一個，鏡頭會靠過去，列出最近一小時的變化和可以怎麼處理。電腦變慢時，按一個按鈕就會找出原因。硬碟快滿時，會列出可以清掉的檔案；清理看得到進度，中途也能停。
 
-## What it does for you
+![黑色舞台上拆開的電腦，發光的零件顯示記憶體、硬碟和顯示卡用了多少，旁邊寫著是誰在用](docs/screenshots/rig.zh-TW.jpg)
 
-### See what is going on
+### 不再 `CUDA out of memory`
 
-Processor, graphics card, memory and drives: how much is used, and by whom, is written next to the part, with the temperature of the processor and the graphics card. (Windows tells no program the processor's; with the free [LibreHardwareMonitor](docs/reference.md#computer) running it shows up too.) Click one and the camera goes up to it, with the last hour and what you can do about it. When the computer is slow, one button finds out why. When a drive is nearly full, it lists what can be cleaned, shows how far it is, and can be stopped halfway.
+兩個本機模型同時載入，就會互相擠爆。LocalDeck 讓每個服務有優先順序，重要的要跑之前先騰出空間：把其他服務的模型退出顯存，程式不用關；正在算的圖會等它算完；用完再放回去。支援 ComfyUI、Stable Diffusion WebUI、Ollama、vLLM、LM Studio、llama-swap、text-generation-webui，自己寫的程式也能透過[簡單的 API](docs/reference.md#leases-from-any-language) 先要空間。
 
-![A computer taken apart on a dark stage: its lit parts show how full memory, drives and the graphics card are, with who uses them beside it](docs/screenshots/rig.jpg)
+![鏡頭靠近顯示卡，旁邊是誰在用顯存、最近一小時和可以按的按鈕](docs/screenshots/rig-part.zh-TW.jpg)
 
-### No more `CUDA out of memory`
+### 每個服務是誰在用
 
-Two local models that load at the same time knock each other out. LocalDeck gives every service a priority and makes room before the important one starts: it unloads the models of the others, without closing the programs, waits for a render to finish, and puts everything back afterwards. It works with ComfyUI, Stable Diffusion WebUI, Ollama, vLLM, LM Studio, llama-swap and text-generation-webui, and with your own programs through a [small API](docs/reference.md#leases-from-any-language).
+打開一個服務，就會看到哪些程式連著它、最後一次是什麼時候，其他裝置連進來也會標出來。Ollama 還會列出程式碼裡有用到它的專案。要關掉之前可以先看一下。
 
-![The camera has gone up to the graphics card; beside it who uses the memory, the last hour, and buttons](docs/screenshots/rig-part.jpg)
+![點開機櫃裡的 Ollama，旁邊列出現在連著它的程式和之前用過的程式](docs/screenshots/users.zh-TW.jpg)
 
-### Who uses this service?
+### 好幾台電腦一起管
 
-Open a service and it lists the programs connected to it and when each one last was, and says so when another device did. For Ollama it also names the projects that have it in their code. Worth a look before you stop one.
-
-![Ollama opened in the rack; beside it the program connected right now and the ones that used it before](docs/screenshots/users.jpg)
-
-### Several computers, side by side
-
-![Three linked computers side by side, each showing its own state](docs/screenshots/rig-all.jpg)
+![三台連在一起的電腦並排，各自顯示自己的狀態](docs/screenshots/rig-all.zh-TW.jpg)
 
 <table>
   <tr>
-    <td width="33%" align="center" valign="top"><img src="docs/films/link.svg" alt=""><br><b>Link them with one code</b><br>then click a name to switch</td>
-    <td width="33%" align="center" valign="top"><img src="docs/films/files.svg" alt=""><br><b>Drag a file in</b><br>and find it on the other desktop</td>
-    <td width="33%" align="center" valign="top"><img src="docs/films/update.svg" alt=""><br><b>Update all of them</b><br>with one press</td>
+    <td width="33%" align="center" valign="top"><img src="docs/films/link.svg" alt=""><br><b>用一組配對碼連起來</b><br>之後點名字就能切換</td>
+    <td width="33%" align="center" valign="top"><img src="docs/films/files.svg" alt=""><br><b>把檔案拖進來</b><br>就出現在另一台的桌面</td>
+    <td width="33%" align="center" valign="top"><img src="docs/films/update.svg" alt=""><br><b>一次更新</b><br>所有電腦</td>
   </tr>
 </table>
 
-Nothing goes through a cloud; they talk over your own network or tailnet. [More about linking](docs/reference.md#other-machines)
+全部走你自己的網路或 tailnet，不經過雲端。[多台電腦的完整說明](docs/reference.zh-TW.md#連接另一台電腦)
 
-### AI does the work, you decide
+### AI 做事，你來決定
 
-It uses the AI tools you are already signed in to (Claude Code, Codex, Grok, Antigravity, Gemini CLI), so there is no extra API bill.
+用的是你已經登入的 AI 工具（Claude Code、Codex、Grok、Antigravity、Gemini CLI），不用另外付 API 的錢。
 
-- **Queue it** when your limit is used up. It is sent as soon as there is room again.
-- **Hand over a list.** Each piece goes to a computer that has the project, is idle and still has quota.
-- **You agree twice:** first to the plan, then to the changes, which are made in a copy of the project.
-- **Jump back** into any open conversation, in the desktop app, a terminal or an editor.
+- **先排著**：額度用完時先寫好，一恢復就自動送出去。
+- **一次交代一串**：每一件會交給有那個專案、比較閒、額度還夠的電腦。
+- **你同意兩次**：先看計畫，再收下修改。修改都在專案的副本裡做。
+- **點一下就回到對話**：不管它開在桌面版、終端機還是編輯器。
 
-![How much of the limit is left, the open conversations, and what waits to be sent](docs/screenshots/talk.jpg)
+![額度還剩多少、開著的對話、排好要送的話](docs/screenshots/talk.zh-TW.jpg)
 
-### Ask the assistant to tidy up
+### 請助理整理電腦
 
-`Ctrl+J` opens it on any page. Say "Tidy up this computer", or "It feels slow, find out why".
+在任何一頁按 `Ctrl+J` 就會打開。可以說「幫我整理這台電腦」，或「電腦有點慢，幫我找原因」。
 
-- **It looks, then lists what can be done:** caches to clean, programs to close, what need not start with the computer, updates and backups.
-- **You decide.** Each has a button that first shows what would happen; it starts once you confirm.
-- **What has to stay, stays.** Windows itself and files in use are left alone, and your own files go to the recycle bin.
+- **先看再列出來**：可以清的暫存、可以先關的程式、不用跟著開機的項目、軟體更新和備份。
+- **由你決定**：每一項都有按鈕，按下去先看會動到什麼，確認了才開始。
+- **該留的不動**：Windows 本身和使用中的檔案會略過；你自己的檔案會移到資源回收筒。
 
-![The assistant beside the home page: 19.8 GB of caches, a program to close, and what need not start with the computer, each with a button](docs/screenshots/assistant.jpg)
+![首頁旁邊的助理：列出 19.8 GB 可以清的暫存、可以先關掉的程式和不用跟著開機啟動的項目，各有按鈕](docs/screenshots/assistant.zh-TW.jpg)
 
-### Projects you can pick up again
+### 隔很久也接得回來的專案
 
-What is next, what is not pushed yet, whether the website works. Push, update, open it in your editor, or run it on this computer to have a look.
+接下來要做什麼、還有什麼沒推上去、網站正不正常，都寫在一頁。可以直接推送、更新、用編輯器打開，或在這台電腦跑起來看看。
 
-Your [repofolio](https://github.com/mintguesss/repofolio) portfolio is a page of its own: a big picture of each work, whether its website answers, and the way back to its folder on this computer.
+[repofolio](https://github.com/mintguesss/repofolio) 作品集自己有一頁：每件作品一張大圖，看得到網站通不通，也能直接回到這台電腦上的那個資料夾。
 
-This computer, GitHub and the portfolio are three tabs. Private repos are listed too, and what has no second copy stands out.
+這台電腦、GitHub 和作品集是三個分頁，私有的 repo 也列得出來，哪些還沒有第二份一看就知道。
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/projects.jpg" alt="A project with its to-dos, commits and sync state"></td>
-    <td width="50%"><img src="docs/screenshots/folio.jpg" alt="The portfolio: one work large, the others below it"></td>
+    <td width="50%"><img src="docs/screenshots/projects.zh-TW.jpg" alt="專案：待辦、commit 與同步狀態"></td>
+    <td width="50%"><img src="docs/screenshots/folio.zh-TW.jpg" alt="作品集：一件放大，其他排在下面"></td>
   </tr>
 </table>
 
-### It shows you how
+### 教學直接帶著你做
 
-Nineteen short films, and a tour on the real screen: one thing lights up, a card says what it is for. Every page has a *How does this work?* that explains the tab you are on, and every step can end the tour.
+十九支小影片，也能在真的畫面上帶路：只有一個地方亮著，旁邊說明它是做什麼的。每一頁都有「怎麼用？」，只講你正在看的那個分頁，每一步都能結束。
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/tour.jpg" alt="The page is dark except for one card, which is explained"></td>
-    <td width="50%"><img src="docs/screenshots/guide.jpg" alt="The guide: a small film for each feature"></td>
+    <td width="50%"><img src="docs/screenshots/tour.zh-TW.jpg" alt="整頁變暗，只有一張卡片亮著，旁邊有說明"></td>
+    <td width="50%"><img src="docs/screenshots/guide.zh-TW.jpg" alt="教學總覽，每個功能一支小影片"></td>
   </tr>
 </table>
 
-### Yours to look at
+### 外觀隨你調
 
-A gaming rig drawn in plain WebGL2, or quiet glass without any 3D. Colours, background, corners and font are yours to change, and text stays readable whatever you pick.
+預設是用 WebGL2 直接畫出來的電競主機，也有完全沒有模型的安靜玻璃。顏色、背景、圓角、字型都能改，選什麼顏色字都看得清楚。
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/screenshots/look-glass.jpg" alt="Glass"></td>
-    <td width="33%"><img src="docs/screenshots/look-paper.jpg" alt="Light paper"></td>
-    <td width="33%"><img src="docs/screenshots/look-white.jpg" alt="White rig"></td>
+    <td width="33%"><img src="docs/screenshots/look-glass.zh-TW.jpg" alt="玻璃"></td>
+    <td width="33%"><img src="docs/screenshots/look-paper.zh-TW.jpg" alt="淺色紙張"></td>
+    <td width="33%"><img src="docs/screenshots/look-white.zh-TW.jpg" alt="白色主機"></td>
   </tr>
 </table>
 
-<p align="center"><img src="docs/screenshots/mobile.jpg" width="240" alt="Home on a phone"> &nbsp; <img src="docs/screenshots/mobile-files.jpg" width="240" alt="Sending files from a phone"> &nbsp; <img src="docs/screenshots/mobile-tour.jpg" width="240" alt="The tour on a phone"></p>
+<p align="center"><img src="docs/screenshots/mobile.zh-TW.jpg" width="240" alt="手機上的首頁"> &nbsp; <img src="docs/screenshots/mobile-files.zh-TW.jpg" width="240" alt="從手機傳檔案"> &nbsp; <img src="docs/screenshots/mobile-tour.zh-TW.jpg" width="240" alt="手機上的帶路教學"></p>
 
-### Also inside
+### 其他還有
 
 <table>
-  <tr><td nowrap><b>Services</b></td><td>Start, stop, logs, uptime, start with the computer, dependencies, restart after a crash, one-click deploy. Task Scheduler, pm2, Docker, systemd, launchd or a plain command</td></tr>
-  <tr><td nowrap><b>Computer</b></td><td>What takes up the disk, what is safe to clean, startup programs, updates, open ports, backups, simple "when this, do that" rules</td></tr>
-  <tr><td nowrap><b>Models</b></td><td>Every model on disk, which project uses it, whether it fits right now</td></tr>
-  <tr><td nowrap><b>Connections</b></td><td>MCP server, Prometheus, Homepage, Homarr, Uptime Kuma, a Windows tray icon, plugins, and <a href="https://github.com/mintguesss/repofolio">repofolio</a> for your portfolio</td></tr>
+  <tr><td nowrap><b>服務</b></td><td>啟動、停止、紀錄、上線率、開機自動啟動、相依順序、當機自動重啟、一鍵部署。支援工作排程器、pm2、Docker、systemd、launchd 或一般指令</td></tr>
+  <tr><td nowrap><b>電腦</b></td><td>什麼占空間、哪些可以放心清、開機啟動項目、軟體更新、對外開放的埠、備份、「發生什麼就做什麼」的規則</td></tr>
+  <tr><td nowrap><b>模型</b></td><td>硬碟上所有模型、哪個專案在用、現在跑不跑得動</td></tr>
+  <tr><td nowrap><b>串接</b></td><td>MCP 伺服器、Prometheus、Homepage、Homarr、Uptime Kuma、Windows 系統匣、外掛，以及作品集工具 <a href="https://github.com/mintguesss/repofolio">repofolio</a></td></tr>
 </table>
 
-The complete list, with every setting, is in the [reference](docs/reference.md).
+全部功能和設定都在[完整說明](docs/reference.zh-TW.md)。
 
-## Install
+## 安裝
+
+需要 [Node.js](https://nodejs.org) 20 以上和 [Git](https://git-scm.com)。
 
 ```bash
 git clone https://github.com/mintguesss/localdeck && cd localdeck
 node bin/localdeck.js serve
 ```
 
-The first run writes a config and prints your login token. Open http://127.0.0.1:8800 and sign in; three short steps set up the graphics card, your project folders and the services it found. There is no database and no build step.
+第一次執行會寫好設定，並印出登入 token。打開 http://127.0.0.1:8800 登入，三個步驟就設好：確認顯示卡、選專案資料夾、勾選找到的服務。不用資料庫，也不用建置。
 
-**Start it with the computer**
+**開機自動啟動**
 
 <table>
   <tr><td nowrap>Windows</td><td><code>powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1</code></td></tr>
-  <tr><td nowrap>Linux, macOS</td><td><code>sh scripts/install-unix.sh</code></td></tr>
-  <tr><td nowrap>Docker (Linux)</td><td><code>docker compose up -d</code>, then find the token in <code>docker compose logs localdeck</code></td></tr>
+  <tr><td nowrap>Linux、macOS</td><td><code>sh scripts/install-unix.sh</code></td></tr>
+  <tr><td nowrap>Docker（Linux）</td><td><code>docker compose up -d</code>，登入 token 在 <code>docker compose logs localdeck</code> 裡</td></tr>
 </table>
 
-Add `-Tailscale` or `--tailscale` to reach it from your phone and other computers, over your own tailnet only.
+加上 `-Tailscale` 或 `--tailscale`，手機和其他電腦就能透過你自己的 tailnet 連進來。
 
-**Another device:** Settings → *Sign in another device* shows a QR code for a phone and a short code for a computer.
+**在其他裝置登入**：「設定」→「登入其他裝置」，手機掃 QR code，電腦輸入短短的配對碼。
 
-## Safe by default
+## 預設就安全
 
-- It listens on this computer only, until you publish it to your tailnet. It is never public.
-- Deleting always asks first, and your own files go to the recycle bin. Stopping a service, ending a program and restarting the computer ask first too.
-- Keys stay on this computer and are never sent back to the browser. It never opens a real `.env`.
-- It has no telemetry, and every action is written to a log you can read.
+- 只有這台電腦連得到，要你自己發布到 tailnet 才能從別台連。永遠不對外公開。
+- 刪檔案一定先問，你自己的檔案會進資源回收筒。停止服務、結束程式、重新開機也都會先問。
+- 金鑰留在這台電腦，不會傳回瀏覽器；也不會打開真正的 `.env`。
+- 不蒐集任何使用資料，每個動作都寫進你看得到的紀錄。
 
-[Security in detail](docs/reference.md#security)
+[安全性細節（英文）](docs/reference.md#security)
 
-## Good to know
+## 補充
 
-Windows with NVIDIA is what it is used on every day. Every push also runs on real Linux and macOS machines. AMD cards, several cards and Apple graphics are tested with stand-ins or sample output, not yet on real hardware; [reports and fixes are welcome](https://github.com/mintguesss/localdeck/issues). See [platform support](docs/reference.md#platform-support).
+每天實際在用的是 Windows 加 NVIDIA。每次推送也會在真的 Linux 和 macOS 機器上跑一遍。AMD 顯卡、多張顯卡和 Apple 晶片的顯示數字目前是用替身或範例輸出測的，還沒在真的硬體上試過，[歡迎回報](https://github.com/mintguesss/localdeck/issues)。
 
-- [Reference](docs/reference.md): every feature, setting and API
-- [Architecture](docs/architecture.md): how it is built, and why
+- [完整說明](docs/reference.zh-TW.md)：每個功能怎麼運作
+- [Reference（英文）](docs/reference.md)：所有設定欄位和 API
+- [Architecture（英文）](docs/architecture.md)：怎麼做的、為什麼這樣做
 
-`npm test` runs the unit tests; `npm run e2e` starts a real LocalDeck in a temporary folder and walks through it. CI runs both on Windows, Linux and macOS.
+`npm test` 跑單元測試；`npm run e2e` 會在暫存資料夾啟動真的 LocalDeck 走一遍。CI 在 Windows、Linux、macOS 都會跑。
 
-## License
+## 授權
 
 [MIT](LICENSE)

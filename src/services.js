@@ -128,6 +128,9 @@ function pm2(args) {
   return isWindows ? run('cmd.exe', ['/d', '/c', 'pm2', ...args], { timeout: 30000 }) : run('pm2', args, { timeout: 30000 });
 }
 
+// Asked to end, a program may take a moment; until then it still holds its port.
+async function gone(pid, ms = 10000) { for (const end = Date.now() + ms; Date.now() < end;) { try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') return true; } await new Promise((r) => setTimeout(r, 100)); } return false; }
+
 export async function stopService(s, snap, { selfPid = process.pid } = {}) {
   const st = s.startup || {};
   const steps = [];
@@ -145,7 +148,7 @@ export async function stopService(s, snap, { selfPid = process.pid } = {}) {
   for (const pid of roots) {
     if (!pid || pid === selfPid || pid === 4 || !owner.has(pid) && !(s.stopAlso || []).length) continue;
     if (win) steps.push([`kill ${pid}`, await win.killTree(pid)]);
-    else steps.push([`kill ${pid}`, await run('kill', ['-TERM', String(pid)])]);
+    else { const r = await run('kill', ['-TERM', String(pid)]); if (r.ok) await gone(pid); steps.push([`kill ${pid}`, r]); }
   }
   return summarize(steps);
 }

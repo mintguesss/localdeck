@@ -82,7 +82,7 @@ export function door({ host, port, key }) {
   const ok = (req) => { const c = String(req.headers.cookie || '').split(/;\s*/).find((x) => x.startsWith(`${name}=`)); const v = c ? c.slice(name.length + 1) : ''; return v.length === key.length && crypto.timingSafeEqual(Buffer.from(v), Buffer.from(key)); };
   const clean = (h) => { const o = { ...h, host: target }; if (o.origin) o.origin = `http://${target}`; if (o.cookie) o.cookie = o.cookie.split(/;\s*/).filter((x) => !x.startsWith('ld_')).join('; '); if (!o.cookie) delete o.cookie; return o; }; // LocalDeck's own cookies are nobody else's business
   const s = http.createServer((req, res) => {
-    const u = new URL(req.url, 'http://x');
+    let u; try { u = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
     if (u.searchParams.get('ld') === key) { u.searchParams.delete('ld'); res.writeHead(302, { 'set-cookie': `${name}=${key}; Path=/; HttpOnly; SameSite=Lax`, location: u.pathname + u.search, 'referrer-policy': 'no-referrer' }); return res.end(); }
     if (!ok(req)) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('Open this page from LocalDeck.'); }
     const up = http.request({ host, port, method: req.method, path: req.url, headers: clean(req.headers) }, (r) => { const h = { ...r.headers }; if (h.location) h.location = h.location.replace(/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?/, ''); res.writeHead(r.statusCode, h); r.pipe(res); });

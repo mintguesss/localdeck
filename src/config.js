@@ -216,7 +216,7 @@ export function writeConfig(cfg, next) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   try { backupConfig(cfg); } catch { /* a failed backup must not block saving */ }
   const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 }); // the login token is in it
   fs.renameSync(tmp, file);
   const keep = { __file: cfg.__file, __dir: cfg.__dir, stateDir: cfg.stateDir };
   const merged = applyEnv(merge(DEFAULTS, next));

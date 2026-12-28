@@ -14,7 +14,7 @@ import { extraRoutes } from './routes-extra.js';
 import { computerRoutes } from './routes-computer.js';
 import { agentRoutes } from './routes-agents.js';
 import { widgetData, metricsText } from './widgets.js';
-import { PairBook, cleanCode, isDirectLocal, reachableUrl } from './pair.js';
+import { PairBook, cleanCode, fromElsewhere, isDirectLocal, reachableUrl } from './pair.js';
 import { peerOf } from '../link.js';
 import { Via, atPath } from './via.js';
 import { allRoutes } from './routes-all.js';
@@ -35,7 +35,7 @@ function safeEqual(a, b) {
 
 function cookies(req) {
   const out = {};
-  for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+  for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* not one of ours */ } }
   return out;
 }
 
@@ -89,11 +89,12 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   if (assistant !== undefined && !hub.assistant) hub.assistant = assistant;
   const failed = new Map(); const pairs = new PairBook(); const via = hub.via || new Via(); const picture = new Picture(config.stateDir || '.');
   // Signing in, by token or by pairing code: five wrong tries from one address lock it for a minute.
-  const from = (req) => req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  // The forwarded address counts only when something on this computer (tailscale serve, a reverse proxy) passed it on.
+  const from = (req) => { const a = String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''); return (['127.0.0.1', '::1'].includes(a) && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim().slice(0, 60)) || a; };
   const isSecure = (req) => req.headers['x-forwarded-proto'] === 'https' || Object.keys(req.headers).some((k) => k.startsWith('tailscale-'));
   const locked = (req) => (failed.get(from(req))?.until || 0) > Date.now();
   const missed = (req, why) => {
-    const f = failed.get(from(req)) || { n: 0, until: 0 }; f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(from(req), f);
+    if (failed.size > 1000) failed.clear(); const f = failed.get(from(req)) || { n: 0, until: 0 }; f.n++; if (f.n >= 5) { f.until = Date.now() + 60000; f.n = 0; } failed.set(from(req), f);
     hub.audit?.({ actor: 'login', action: 'login', ok: false, message: `${why}, from ${from(req)}` });
   };
   const signIn = (req, res, how) => {
@@ -110,7 +111,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   setInterval(() => { if (clients.size && hub.pulse) push('pulse', hub.pulse()); }, 1500).unref();
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://x');
+    let url; try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'bad address' }); }
     const p = url.pathname;
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
@@ -181,7 +182,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
       // and out-of-memory reports.
       const leaseRoute = p.startsWith('/api/gpu/lease') || ((p === '/api/ai/calls' || p === '/api/gpu/oom') && req.method === 'POST');
       const authed = Boolean(config.demo) || isAuthed(req, config.auth.token);
-      if (!authed && !(leaseRoute && isDirectLocal(req))) return send(res, 401, { error: 'login required' });
+      if (!authed && !(leaseRoute && isDirectLocal(req) && !fromElsewhere(req))) return send(res, 401, { error: 'login required' });
       if (req.method !== 'GET' && !leaseRoute && req.headers['x-localdeck'] !== '1') return send(res, 403, { error: 'missing X-LocalDeck header' });
 
       const ctx = () => ({ gpu: hub.state.gpu, gpus: hub.state.gpus, services: hub.services, statuses: hub.state.statuses || {} });
@@ -299,7 +300,8 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
   const packed = new Map(); // file -> { tag, body }
   function serveStatic(p, req, res) {
     let file = p === '/' ? '/index.html' : p === '/widget' ? '/widget.html' : p;
-    file = path.normalize(path.join(WEB, decodeURIComponent(file)));
+    try { file = decodeURIComponent(file); } catch { file = '\0'; } if (file.includes('\0')) return send(res, 400, { error: 'bad address' });
+    file = path.normalize(path.join(WEB, file));
     let st = file.startsWith(WEB + path.sep) ? fs.statSync(file, { throwIfNoEntry: false }) : null; if (!st?.isFile()) { file = path.join(WEB, 'index.html'); st = fs.statSync(file); }
     const tag = `W/"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`; const type = TYPES[path.extname(file)] || 'application/octet-stream';
     // The status widget may be framed by another dashboard (Homarr, Homepage iframe); nothing else may.

@@ -12,6 +12,9 @@
 //              Sizes come from proxy.llamaswap.models { name: MB } or defaultMB,
 //              loaded models from GET /running.
 import http from 'node:http';
+import { fromElsewhere, ownName } from '../server/pair.js';
+
+const MOST = 256 * 1048576; // a request with many pictures in it is still far below this
 
 const OLLAMA_LOADS = new Set(['/api/generate', '/api/chat', '/api/embed', '/api/embeddings', '/v1/chat/completions', '/v1/completions', '/v1/embeddings', '/v1/responses']);
 const OPENAI_LOADS = new Set(['/v1/chat/completions', '/v1/completions', '/v1/embeddings', '/v1/responses', '/v1/rerank', '/v1/audio/transcriptions', '/completion', '/infill', '/rerank']);
@@ -85,7 +88,7 @@ export function createModelProxy({ hub, config, kind = 'ollama', logger = consol
   async function handle(req, res, body, url = req.url) {
     const p = new URL(url, 'http://x').pathname;
     let model = null; let numCtx = 4096; let grant = null;
-    if (req.method === 'POST' && be.loads.has(p)) {
+    if (req.method === 'POST' && be.loads.has(p) && (lend || !fromElsewhere(req))) { // a web page elsewhere gets no room made for it; the model server decides about it
       try { const j = JSON.parse(body.toString('utf8') || '{}'); model = j.model; numCtx = j.options?.num_ctx || 4096; if (be.skip(j)) model = null; } catch { /* forward as is */ }
       if (model && !(await be.isLoaded(model))) {
         // no room, or no such model here: a linked computer may lend its own
@@ -120,7 +123,14 @@ export function createModelProxy({ hub, config, kind = 'ollama', logger = consol
     });
     up.end(body); return undefined;
   }
-  const server = http.createServer(async (req, res) => { const chunks = []; for await (const c of req) chunks.push(c); await handle(req, res, Buffer.concat(chunks)); });
+  const server = http.createServer(async (req, res) => {
+    const no = (code, error) => { if (!res.headersSent) res.writeHead(code, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ error: `LocalDeck proxy: ${error}` })); };
+    try {
+      if (!ownName(req.headers.host)) return no(403, 'this address is not one of this computer'); new URL(req.url, 'http://x');
+      const chunks = []; let size = 0; for await (const c of req) { size += c.length; if (size > MOST) return no(413, 'request too large'); chunks.push(c); }
+      return await handle(req, res, Buffer.concat(chunks));
+    } catch (e) { return no(400, e.message); } // cut off halfway, or no address at all
+  });
   server.handle = handle; server.be = be;
   server.on('error', (e) => logger.warn(`${kind} proxy: ${e.message}`));
   return server;

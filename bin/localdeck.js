@@ -102,7 +102,7 @@ function init({ quiet = false } = {}) {
   // The example describes someone else's machine; a fresh config starts with no services and lets Discover fill it in.
   const base = { server: { ...DEFAULTS.server }, services: [], auth: { token: newToken(), readToken: newToken() } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(base, null, 2) + '\n');
+  fs.writeFileSync(file, JSON.stringify(base, null, 2) + '\n', { mode: 0o600 });
   console.log(`${quiet ? 'first run: ' : ''}wrote ${file}\nlogin token: ${base.auth.token}${quiet ? `\nopen http://127.0.0.1:${Number(process.env.LOCALDECK_PORT) || base.server.port}, log in with the token; a short setup follows` : ''}`);
 }
 

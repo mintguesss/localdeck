@@ -1,0 +1,8 @@
+name: 建議 / Idea
+description: 想要的功能，或哪裡不好用 / A feature you miss, or something that is hard to use
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes: { label: "想做到什麼 / What would you like to do" }
+    validations: { required: true }

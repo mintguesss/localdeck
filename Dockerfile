@@ -1,6 +1,6 @@
 # LocalDeck in a container (Linux hosts).
 #
-#   docker run -d --name localdeck --network host --pid host \
+#   docker run -d --name localdeck --network host --pid host -e LOCALDECK_HOST=127.0.0.1 \
 #     --gpus all -v localdeck:/data -v /var/run/docker.sock:/var/run/docker.sock:ro \
 #     ghcr.io/mintguesss/localdeck
 #

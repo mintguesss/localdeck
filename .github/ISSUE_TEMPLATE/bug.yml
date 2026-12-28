@@ -1,0 +1,19 @@
+name: 回報問題 / Bug report
+description: 有東西壞了，或跟說明不一樣 / Something is broken or not as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "發生什麼事 / What happened", description: "做了什麼、看到什麼、原本以為會怎樣。截圖前請先遮掉登入 token 和私人的名稱。 / What you did, what you saw, what you expected. Hide your login token and private names in screenshots." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: "版本 / Version", description: "node bin/localdeck.js version" }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: "作業系統、Node 版本、顯示卡 / System, Node version, graphics card", placeholder: "Windows 11, Node 24, RTX 4070" }
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes: { label: "終端機或 .state/autostart.log 的訊息 / Output", render: text }

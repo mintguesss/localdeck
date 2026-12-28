@@ -118,7 +118,7 @@ export class Hub extends EventEmitter {
     this.outbox = new Outbox({ stateDir: config.stateDir, workDir: this.workDir, toolbox: this.toolbox, book: this.aiSessions, quota: this.aiQuota, limits: () => limitsOf(this.config.agents), hide: lent, audit: (e) => this.audit({ actor: 'ai', ...e }), onChange: said, logger: this.logger, turn: (q) => this.askTurn(q), elsewhere: (x) => this.crew.handOn(x) });
     this.aiJobs = new Jobs({ toolbox: this.toolbox, stateDir: config.stateDir, workDir: this.workDir, limits: () => limitsOf(this.config.agents), hide: () => this.keys?.lent?.() || [], mcp: () => this.mcpCommand(), audit: (e) => this.audit({ actor: 'ai', ...e }), onQuota: (ai, info) => this.aiQuota.learn(ai, fromEvent(info)), onChange: (j) => this.emit('ai', j ? this.aiJobs.brief(j) : null), onPut: () => this.refreshProjects?.().catch(() => {}), logger: this.logger }); this.askPids = new Set();
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
-    this.acting = new Map(); this.userStopped = new Set(); this.advisor = new Advisor({ load: () => this.loadJson('advice.json', null), save: (d) => this.saveJson('advice.json', d) });
+    this.acting = new Map(); this.startedAt = new Map(); this.userStopped = new Set(); this.advisor = new Advisor({ load: () => this.loadJson('advice.json', null), save: (d) => this.saveJson('advice.json', d) });
     this.users = new Users({ load: () => this.loadJson('users.json', null), save: (d) => this.saveJson('users.json', d) });
     this.links = new Links({ config, name: () => this.config.ui?.name || (config.demo ? 'demo-box' : os.hostname()), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
     this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.repos = new Repos({ linked: () => this.fleet.linked, call: (p, q) => this.via.call(p, q, { ms: 9000 }) }); this.updater = new Updater(); this.restart = null; // set by the command line: end, and be started again
@@ -146,7 +146,7 @@ export class Hub extends EventEmitter {
   gpuCtx() { return { gpu: this.state.gpu, gpus: this.state.gpus, services: this.services, statuses: this.state.statuses || {} }; }
 
   loadJson(name, fallback) { try { return JSON.parse(fs.readFileSync(path.join(this.config.stateDir, name), 'utf8')); } catch { return fallback; } }
-  saveJson(name, data) { try { fs.writeFileSync(path.join(this.config.stateDir, name), JSON.stringify(data)); } catch (e) { this.logger.warn(`save ${name}: ${e.message}`); } }
+  saveJson(name, data) { try { fs.writeFileSync(path.join(this.config.stateDir, name), JSON.stringify(data), { mode: 0o600 }); } catch (e) { this.logger.warn(`save ${name}: ${e.message}`); } }
 
   audit(entry) {
     const line = JSON.stringify({ at: new Date().toISOString(), ...entry });
@@ -529,7 +529,7 @@ export class Hub extends EventEmitter {
       if (!adm.ok && !force) return { ok: false, blocked: true, message: adm.reason };
       if (action === 'start') { const deps = await this.startDeps(id, { actor }); if (!deps.ok) return deps; }
       if (action === 'restart') { const a = await this.scheduler.exec.stopService(s); if (!a.ok) { r = a; } else await sleep(1500); }
-      if (!r) r = await this.scheduler.exec.startService(s);
+      if (!r) { r = await this.scheduler.exec.startService(s); if (r.ok) this.startedAt.set(id, Date.now()); }
       if (adm.warn) r.message = `${r.message} (${adm.warn})`;
       this.scheduler.preempted.delete(id); this.userStopped.delete(id);
     }
@@ -577,11 +577,13 @@ export class Hub extends EventEmitter {
       if (d === id) continue;
       const s = this.service(d); if (await this.isUpNow(s)) continue;
       if (s.ports?.length && await this.portsUp(s)) { if (await this.waitUp(s)) continue; return { ok: false, message: `${s.name || d} is running but its health check fails` }; }
+      // started a moment ago and still coming up: a second copy would only fight it for the port
+      const wait = 20 - (Date.now() - (this.startedAt.get(d) || 0)) / 1000; if (wait > 0 && await this.waitUp(s, wait)) continue;
       const adm = this.scheduler.admission(s, this.state.gpu, this.state.statuses || {}, this.state.gpus);
       const r = adm.ok ? await this.scheduler.exec.startService(s) : { ok: false, message: adm.reason };
       this.audit({ actor, service: d, action: 'start', ok: r.ok, message: `needed by ${id}: ${r.message}` });
       if (!r.ok) return { ok: false, message: `${s.name || d}: ${r.message}` };
-      this.userStopped.delete(d); this.scheduler.preempted.delete(d);
+      this.userStopped.delete(d); this.scheduler.preempted.delete(d); this.startedAt.set(d, Date.now());
       if (!await this.waitUp(s)) return { ok: false, message: `${s.name || d} did not come up in time` };
     }
     return { ok: true };

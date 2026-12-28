@@ -14,8 +14,9 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-e2e-'));
 const file = path.join(dir, 'config.json');
-const free = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
-const [PORT, P1, P2] = [await free(), await free(), await free()];
+// Not one the system hands out by itself: on Linux an outgoing connection may take that while a program is being restarted.
+const free = async (p = 20000 + Math.floor(Math.random() * 9000)) => { for (;; p++) if (await new Promise((r) => { const s = net.createServer().once('error', () => r(false)).listen(p, '127.0.0.1', () => s.close(() => r(true))); })) return p; };
+const PORT = await free(); const P1 = await free(PORT + 1); const P2 = await free(P1 + 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, fn, sec = 60) => { const end = Date.now() + sec * 1000; for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) throw new Error(`timed out: ${what}`); await sleep(400); } };
 const step = (name) => console.log(`✔ ${name}`);

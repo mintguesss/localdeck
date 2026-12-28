@@ -54,6 +54,18 @@ export function isDirectLocal(req) {
   const forwarded = Object.keys(req.headers).some((k) => k === 'x-forwarded-for' || k === 'forwarded' || k.startsWith('tailscale-'));
   return loop && !forwarded;
 }
+// A name no web page elsewhere can point at this computer: a plain address, a
+// name without a dot, or one of the kinds that only exist locally.
+export function ownName(host) {
+  const h = String(host || '').replace(/:\d+$/, '').toLowerCase(); if (!h) return true; // no browser leaves it out
+  return h.startsWith('[') || /^\d+(\.\d+){3}$/.test(h) || !h.includes('.') || /\.(localhost|internal|local|ts\.net)$/.test(h);
+}
+// Sent by a web page of somebody else's that is open in a browser here. Such a
+// request also comes from this computer, so the address alone proves nothing.
+export function fromElsewhere(req) {
+  if (!ownName(req.headers.host)) return true; const site = req.headers['sec-fetch-site']; if (site === 'cross-site') return true;
+  const o = req.headers.origin; if (!o || o === 'null') return o === 'null'; try { const u = new URL(o); return /^https?:$/.test(u.protocol) && !ownName(u.host); } catch { return true; }
+}
 // The page is open on this computer itself, also when it came in through this
 // computer's own tailnet address.
 export function isHere(req, own = os.networkInterfaces) {
