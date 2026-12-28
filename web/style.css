@@ -576,3 +576,17 @@ pre.log.words { word-break: normal; overflow-wrap: anywhere; } #hoText { max-hei
 
 /* the steps to get the processor's temperature on Windows */
 .ct-steps { margin: .5rem 0; padding-left: 1.4rem; display: grid; gap: .4rem; font-size: .9375rem; line-height: 1.55; } .ct-steps a { color: var(--accent-t, var(--accent)); font-weight: 600; }
+
+/* the order on the graphics card page: rows that can be dragged, and when room is made */
+.od-s { margin: 0 0 .9rem; max-width: 46rem; } .od, .od-l { list-style: none; margin: 0; padding: 0; } .od { display: grid; gap: .5rem; }
+.od-r { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; align-items: center; gap: .1rem .6rem; padding: .5rem .8rem .6rem .3rem; border-radius: calc(.75rem * var(--k-r)); border: 1px solid var(--hair); background: rgba(var(--ink), .035); }
+.od.moving { user-select: none; -webkit-user-select: none; } .od.moving .od-r { transition: transform .16s ease; } .od .od-r.hold { transition: none; position: relative; z-index: 2; background: var(--pop); border-color: var(--accent-edge); box-shadow: 0 .6rem 1.6rem rgba(0, 0, 0, .35); }
+.od-g { grid-row: 1 / span 2; align-self: stretch; min-height: 2.75rem; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--text-3); cursor: grab; touch-action: none; border-radius: calc(.5rem * var(--k-r)); } .od-g:hover { color: var(--text); background: rgba(var(--ink), .06); } .od.moving, .od.moving .od-g { cursor: grabbing; }
+.od-g i { width: .625rem; height: 1.125rem; background: radial-gradient(circle, currentColor 1.5px, transparent 1.9px) 0 0 / .3125rem .375rem; }
+.od-n { justify-self: start; max-width: 100%; padding: .2rem 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; } .od-n:hover { text-decoration: underline; text-underline-offset: .2em; }
+.od-p { justify-self: end; display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: var(--text-2); } .od-p input { width: 4.5rem; padding: .3rem .5rem; text-align: right; background: rgba(var(--shade), .25); border: 1px solid var(--edge); border-radius: calc(.5rem * var(--k-r)); color: var(--text); font: inherit; font-size: .9375rem; font-variant-numeric: tabular-nums; } .od-p input:focus { outline: 2px solid var(--accent-edge); outline-offset: 1px; }
+.od .track { position: relative; height: .375rem; border-radius: .25rem; background: rgba(var(--ink), .07); } .od .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: .25rem; } .od .track .peak { background: currentColor; opacity: .3; } .od-u { font-size: .875rem; text-align: right; }
+.od-x { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; margin-top: .35rem; font-size: .875rem; color: var(--text-2); }
+.od-w { margin: 0 0 .8rem; } .od-l { display: grid; margin-bottom: .9rem; } .od-l li { display: flex; align-items: flex-start; gap: .9rem; padding: .8rem 0; border-top: 1px solid var(--hair); } .od-l li:first-child { border-top: 0; padding-top: .2rem; } .od-l p { margin: .15rem 0 0; } .od-l b { font-weight: 600; } .od-st { flex: none; min-width: 4.5rem; } .od-l .btn { flex: none; }
+@media (max-width: 40rem) { .od-l li { flex-wrap: wrap; } .od-l li .grow { flex: 1 1 11rem; min-width: 0; } }
+@media (prefers-reduced-motion: reduce) { .od.moving .od-r { transition: none; } }

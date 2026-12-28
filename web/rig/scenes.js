@@ -37,7 +37,6 @@ const overview = {
   stand(f) { return portable() ? [-0.3, 0.5] : { gpu: [-0.42, 0.16], cpu: [-0.62, 0.2], ram: [-0.5, 0.12] }[f] || [-0.3, 0.1]; },
   close: (f, wide) => (wide ? { gpu: [0.05, 0.2, 0.5, 0.86], cpu: [0.06, 0.14, 0.5, 0.86] }[f] || [0.14, 0.18, 0.44, 0.82] : { gpu: [0.06, 0.14, 0.94, 0.86], cpu: [0.08, 0.1, 0.92, 0.9] }[f] || [0.24, 0.14, 0.76, 0.86]),
   title: 'cl_t_overview', slim: 0.66, axes: ['cooler', 'gpu', 'ram2', 'disk0'], cam: { yaw: -0.72, pitch: 0.3, fov: 0.3 },
-  mood() { const st = S.st; const g = st.gpu; const full = Math.max(g?.totalMB ? g.usedMB / g.totalMB : 0, st.mem ? 1 - st.mem.freeMB / st.mem.totalMB : 0); return (st.alerts || []).some((x) => x.level === 'error') || full >= 0.97 ? 'bad' : (st.alerts || []).length || full >= 0.92 ? 'warn' : ''; },
   key() { const st = S.st; if (!st?.at) return null; return `${portable()}|${(st.disks || []).length}|${Boolean(st.gpu)}`; },
   build(m) { const st = S.st; const disks = (st.disks || []).map((d) => d.name); if (portable()) { laptop(m, { inside: true, k: 1.25 }); this.cam = { yaw: -0.38, pitch: 0.4, fov: 0.24 }; this.axes = ['main', 'gpu', 'disk0']; } else { tower(m, { disks, gpu: Boolean(st.gpu) }); this.cam = { yaw: -0.72, pitch: 0.3, fov: 0.3 }; } },
   data(m, tools) {
@@ -89,7 +88,6 @@ const all = {
   follow(el, at) { const m = el.querySelector('.cl-mid'); const two = rows().length === 2 && el.classList.contains('wide'); m.style.left = two ? `${Math.round(at([this.gap, 2, 0.5])[0])}px` : ''; },
   load() { const l = rows(); return { cpu: (l.find((r) => r.here)?.cpuPct ?? 0) / 100, gpu: (l.find((r) => r.here)?.gpu?.utilPct ?? 0) / 100 }; },
   after(el) { el.classList.toggle('many', rows().length > 2); },
-  mood() { const l = rows().flatMap((r) => r.alerts?.length ? r.alerts : []); return l.some((x) => x.level === 'error') ? 'bad' : l.length ? 'warn' : ''; },
   screens() { return Object.fromEntries(rows().flatMap((r, i) => [[`${i}:`, face(r)], [`${i}:lcd`, r.cpuPct != null ? lcd(r.cpuPct) : null]]).filter((x) => x[1])); },
   mid() {
     const l = rows(); if (!l.length) return ''; const nd = needsOf(l); const off = l.filter((r) => !r.ok && r.code !== 'old'); const old = l.filter((r) => r.code === 'old'); const up = l.reduce((a, r) => a + (r.services?.up || 0), 0); const of = l.reduce((a, r) => a + (r.services?.total || 0), 0); const talk = l.reduce((a, r) => a + (r.ai || []).length, 0); const todo = l.reduce((a, r) => a + (r.todos || []).length, 0); const bad = nd.some((x) => x.rank < 3 && x.kind !== 'ai');

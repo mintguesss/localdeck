@@ -12,6 +12,7 @@ import { AT, ROOT, partAt } from './base.js';
 import { LOOK, PRESETS, START, applyLook, kept, store, stored } from './look.js';
 import { click as lookClick, openLook, presetRow, startLook, styleRow } from './look-panel.js';
 import { copy } from './agent-tools.js';
+import { orderBind, orderBusy, orderView, whenView } from './order.js';
 import { askPush, askTick, closeAsk, openAsk, toggleAsk } from './ask.js';
 import { rig, sceneDrawn, sceneLook, scenePlace, sceneUpdate } from './scene.js';
 import { board } from './pictures.js';
@@ -255,8 +256,10 @@ const SKELETON = {
   gpu: () => html`<div class="stack">
     <div class="grid g-hero">
       <section class="glass card hero-card"><div id="vramHero"></div><div class="hero-chart"><h2>${t('vram_history')}<span class="spacer"></span><button class="btn sm" data-toggle-table="hist">${t('table_view')}</button></h2><div id="histBox"></div></div></section>
-      <section class="glass card"><h2>${t('scheduler')}<span class="spacer"></span><label class="row small"><span>${t('mode_enforce')}</span><span class="switch"><input type="checkbox" id="enforceSw"><i></i></span></label></h2><div id="schedBox"></div></section>
+      <section class="glass card"><h2>${t('od_title')}</h2><div id="orderBox"></div></section>
     </div>
+    <div class="grid g-2"><section class="glass card"><h2>${t('scheduler')}</h2><div id="schedBox"></div></section>
+      <section class="glass card"><h2>${t('od_when')}<span class="spacer"></span><label class="row small"><span>${t('mode_enforce')}</span><span class="switch"><input type="checkbox" id="enforceSw"><i></i></span></label></h2><div id="whenBox"></div></section></div>
     <section class="glass card"><h2>${t('report')}<span class="spacer"></span><span class="seg" id="repSeg"></span></h2><div id="repBox"></div></section>
     <section class="glass card"><h2>${t('oom_title')}</h2><div id="oomBox"></div></section>
     <section class="glass card"><h2>${t('windows')}</h2><div id="weekBox"></div><div id="nlBox" class="mt"></div><div id="winEditor" class="mt"></div><div id="sugBox" class="mt"></div></section>
@@ -285,7 +288,7 @@ const UPDATE = {
   services() { modeCard(); tipsBox(); svcLine(); svcCards(); },
   setup() { setupTick(); },
   computer() { computerUpdate(); maint(); },
-  gpu() { vramHero(); schedBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
+  gpu() { vramHero(); schedBox(); orderBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
   projects() { projects(); },
   github() { ghView(); },
   folio() { folio(); },
@@ -307,12 +310,12 @@ const BIND = {
   github() { ghBind(); },
   folio() { folioBind(); },
   gpu() {
-    bindTableToggle(); loadReport(); loadOom();
+    bindTableToggle(); loadReport(); loadOom(); orderBind($('#orderBox'), orderBox); orderBind($('#whenBox'), orderBox);
     $('#enforceSw').onchange = async (e) => {
       const r = await api('/api/gpu/settings', { method: 'POST', body: { enforce: e.target.checked } });
       toast(r.ok ? t('saved') : r.data.error); loadSide();
     };
-    api('/api/gpu').then((r) => { if (r.ok) { S.gpu = r.data; winEditor(); suggestions(); nlWindow(); } });
+    api('/api/gpu').then((r) => { if (r.ok) { S.gpu = r.data; winEditor(); suggestions(); nlWindow(); orderBox(); } });
   },
 };
 
@@ -364,6 +367,12 @@ function vramHero() {
   bindGpuPick(el);
 }
 
+// On the graphics card page the order can be changed, and it says what makes room by itself.
+function orderBox() {
+  const el = $('#orderBox'); const g = curGpu(); if (!el || !g?.totalMB || orderBusy()) return; const at = document.activeElement?.closest?.('.od-g')?.closest('.od-r')?.dataset.id;
+  set(el, orderView((s) => onGpu(S.st.statuses?.[s.id], g), g.totalMB)); set($('#whenBox'), whenView()); if (at) $(`#orderBox [data-id="${at}"] .od-g`)?.focus();
+}
+
 // Priority ladder: who holds VRAM now vs. what each may need at peak, highest priority first.
 function ladder() {
   const g = curGpu(); const total = g?.totalMB; if (!total) return '';
@@ -385,7 +394,7 @@ function schedBox() {
       <div><div class="k">${t('free_mb')}</div><div class="v num">${gb(Math.max(0, sc.free))}</div></div>
       <div><div class="k">${t('needed')}</div><div class="v num">${gb(sc.needed)}</div></div>
       <div><div class="k">${t('deficit')}</div><div class="v num">${sc.deficit > 0 ? gb(sc.deficit) : '0'}</div></div></div>
-    ${ladder()}
+    ${S.view === 'gpu' ? '' : ladder()}
     <div class="mt small muted">${t('demands')}</div>
     <div class="list">${demands.length ? demands.map((d) => html`<div class="it"><i class="sw" style="background:${seriesColor(d.owner)}"></i><div class="grow ellipsis">${svcName(d.owner)} <span class="faint">${d.reason}</span></div><span class="num">${gb(d.mb)}</span></div>`) : html`<div class="it faint">${t('none')}</div>`}</div>
     ${Object.keys(S.gpu?.preempted || {}).length ? html`<div class="mt small">${pill('warning', `${t('preempted')}: ${Object.keys(S.gpu.preempted).map(svcName).join(', ')}`)}</div>` : ''}
@@ -396,7 +405,7 @@ function schedBox() {
 // ---------- stacked area chart with crosshair ----------
 // On the overview the chart grows until its card is as tall as the one beside it.
 function besideHeight() {
-  const n = rig() && !$('#nowBox')?.offsetParent ? $('#schedBox')?.closest('section') : $('#nowBox'); const c = $('.hero-card'); const h = $('#histBox'); if (!n?.children.length || !c || !h || Math.abs(n.offsetTop - c.offsetTop) > 4) return 0;
+  const n = rig() && !$('#nowBox')?.offsetParent ? ($('#orderBox') || $('#schedBox'))?.closest('section') : $('#nowBox'); const c = $('.hero-card'); const h = $('#histBox'); if (!n?.children.length || !c || !h || Math.abs(n.offsetTop - c.offsetTop) > 4) return 0;
   const cs = getComputedStyle(n); const need = [...n.children].reduce((a, x) => a + x.offsetHeight, 0) + (parseFloat(cs.rowGap) || 0) * (n.children.length - 1) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   const legend = h.querySelector('.legend')?.offsetHeight || 20; return Math.min(380, need - (h.getBoundingClientRect().top - c.getBoundingClientRect().top) - legend - 10 - parseFloat(getComputedStyle(c).paddingBottom));
 }

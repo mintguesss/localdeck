@@ -17,6 +17,7 @@ import { activeWindows, inferWindows } from './gpu/schedule.js';
 import * as ollama from './gpu/ollama.js';
 import { unloadService, isBusy, resolveUnload } from './gpu/unload.js';
 import { UsageLog, usageReport, peakHints } from './gpu/usage.js';
+import { changePlan, seenPeaks } from './gpu/order.js';
 import { LogTail, isOomLine, triedMB, adviseOom } from './gpu/oom.js';
 import { Measured, fitModel } from './gpu/fit.js';
 import { planMode, startOrder, dependents } from './modes.js';
@@ -354,6 +355,19 @@ export class Hub extends EventEmitter {
     if (!h || !s) return { ok: false, message: 'nothing to change' };
     const r = this.updateService(id, { ...s, gpu: { ...s.gpu, peakMB: h.suggestMB } }, actor);
     return { ...r, message: r.message || `${id}: peak ${h.setMB} → ${h.suggestMB} MB` };
+  }
+
+  // Who goes first, and how much each may need: { order: [ids] } or { id, priority?, peakMB? }.
+  changeGpuPlan(b, actor = 'ui') {
+    const p = changePlan(this.services, b); if (p.error) return { ok: false, message: p.error };
+    if (!p.changed.length) return { ok: true, changed: [] };
+    const r = this.saveServices(p.services, actor, `gpu order: ${p.changed.map((c) => `${c.id}${c.priority != null ? ` #${c.priority}` : ''}${c.peakMB != null ? ` ${c.peakMB} MB` : ''}`).join(', ')}`);
+    return { ...r, changed: p.changed };
+  }
+  // The most each service used in the last month; a month of minutes is read at most every ten minutes.
+  seenPeaks() {
+    if (!this.seenAt || Date.now() - this.seenAt.t > 600000) this.seenAt = { t: Date.now(), rows: seenPeaks(this.usage.read(Date.now() - 30 * 86400000), this.services) };
+    return this.seenAt.rows;
   }
 
   // ---- out of memory ----

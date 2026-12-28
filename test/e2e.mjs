@@ -50,7 +50,7 @@ const isUp = async (port) => { try { return (await fetch(`http://127.0.0.1:${por
 try {
   await boot(); token = JSON.parse(fs.readFileSync(file, 'utf8')).auth.token; assert.ok(token.length > 20);
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/state`)).status, 401);
-  for (const f of ['/', '/app.js', '/features.js', '/i18n.js', '/signin.js', '/pages.js', '/projects.js', '/library.js', '/icons.js', '/story.js', '/look.js', '/look-panel.js', '/qr.js', '/style.css', '/wallpaper.svg', '/doing.js', '/icon.svg', '/icon-glass.svg', '/icon-192.png', '/manifest.webmanifest']) assert.equal((await fetch(`http://127.0.0.1:${PORT}${f}`)).status, 200, f);
+  for (const f of ['/', '/app.js', '/features.js', '/order.js', '/i18n.js', '/signin.js', '/pages.js', '/projects.js', '/library.js', '/icons.js', '/story.js', '/look.js', '/look-panel.js', '/qr.js', '/style.css', '/wallpaper.svg', '/doing.js', '/icon.svg', '/icon-glass.svg', '/icon-192.png', '/manifest.webmanifest']) assert.equal((await fetch(`http://127.0.0.1:${PORT}${f}`)).status, 200, f);
   step('first run writes a config, asks for a login and serves the pages');
 
   const pair = await call('POST', '/api/pair', {}); const claim = () => fetch(`http://127.0.0.1:${PORT}/api/pair/claim`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-localdeck': '1' }, body: JSON.stringify({ code: pair.code.toLowerCase() }) });
@@ -68,6 +68,11 @@ try {
   assert.equal((await get('/api/setup')).needed, false);
   await until('the project is found', async () => (await get('/api/projects')).some((p) => p.name === 'thing' && p.stack.includes('go')));
   step('setup saves folders and services, and the project shows up');
+
+  await call('POST', '/api/gpu/plan', { id: 'app', priority: 70 }); assert.equal((await get('/api/services/app')).gpu.priority, 70);
+  assert.deepEqual((await call('POST', '/api/gpu/plan', { order: ['app'] })).changed, []); await call('POST', '/api/gpu/plan', { order: ['base', 'app'] }, 400); await call('POST', '/api/gpu/plan', { id: 'app', priority: 'x' }, 400);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).services.find((x) => x.id === 'app').gpu.priority, 70);
+  step('the order on the graphics card is saved to the config');
 
   const svc = await get('/api/services/app'); await call('PUT', '/api/services/app', { ...svc, dependsOn: ['base'] });
   await call('POST', '/api/services/app/start', {});

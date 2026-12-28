@@ -239,6 +239,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
         return send(res, 200, {
           history: hub.history, histories: Object.keys(hub.histories || {}).length > 1 ? hub.histories : undefined, scheduler: hub.scheduler.last, log: hub.scheduler.log, leases: [...hub.scheduler.leases.values()],
           preempted: Object.fromEntries(hub.scheduler.preempted), windows: config.gpu.windows, suggested: hub.suggestedWindows, enforce: config.gpu.enforce,
+          seen: hub.seenPeaks(), proxies: { ollama: Boolean(config.proxy?.ollama?.enabled), llamaswap: Boolean(config.proxy?.llamaswap?.enabled) },
         });
       }
       if (p === '/api/audit') {

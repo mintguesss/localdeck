@@ -271,6 +271,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     res.end(usageCsv(hub.usage.read(Date.now() - days * 86400000, Date.now(), gpu))); return true;
   }
   if ((m = p.match(/^\/api\/services\/([a-z0-9-]+)\/use-seen-peak$/)) && req.method === 'POST') { const r = hub.applyPeak(m[1], actor); return send(res, r.ok ? 200 : 400, r), true; }
+  if (p === '/api/gpu/plan' && req.method === 'POST') { const r = hub.changeGpuPlan(await body(req), actor); return send(res, r.ok ? 200 : 400, r), true; }
   if (p === '/api/gpu/fit') {
     const mb = Number(url.searchParams.get('mb')); if (!(mb > 0)) return send(res, 400, { error: 'need mb' }), true;
     const owner = url.searchParams.get('owner');

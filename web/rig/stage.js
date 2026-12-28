@@ -46,12 +46,12 @@ function colours() {
     L = { neon: true, key: [-0.3, 1, 0.75], spread: 0.28, keyPower: 1.5, keyColour: [1, 0.97, 0.94], skyPower: 0.5, skyColour: [0.82, 0.84, 1], ambient: [0.05, 0.047, 0.062], rims: [{ from: [-1, 0.4, -0.75], colour: A.trio[1], power: 0.5 }, { from: [1, 0.35, -0.7], colour: A.trio[2], power: 0.45 }], rimA: A.trio[1], rimB: A.trio[2], empty: of(0.17, 0.014), line: of(0.92, 0.04), dusk: [0, 0, 0], pool: [...mix(page, white, 0.05), 0.55], shade: 0.7, mirror: 0.55, haze: 0.34, page, mats: pal, how: [[26, 0.6, 0.22, 0], [16, 0.35, 0.08, 0], [34, 0.55, 0.1, 0], [18, 0.4, 0, 0], [60, 1, 0.92, 0], [30, 0.4, 0, 0], [70, 0.008, 0, 0], [90, 1.6, 0, 0], [22, 0.4, 0.1, 0], [50, 0.9, 0.86, 0], [34, 0.55, 0.12, 0], [20, 0.35, 0.2, 0], [20, 0, 0, 0], [40, 0.7, 0.1, 0], [90, 1, 0.12, 0], [50, 0.9, 0.9, 0], [80, 0.95, 0.3, 0], [60, 0.85, 0.15, 0], [90, 1, 0.25, 0], [30, 0.35, 0.05, 0], [50, 0.7, 0.18, 0]], duo: deep(1, 0.34) };
     A.tone = { face: mix(of(0.225, 0.018), deep(0, 0.34), 0.6), grey: mix(of(0.17, 0.012), deep(0, 0.22), 0.45), soft: mix(of(0.21, 0.02), accent, 0.09), amber: mix(of(0.2, 0.01), warning, 0.12), free: null, other: of(0.5, 0.012), dim: of(0.36, 0.014), liquid: 0.75, deep };
   }
-  L.fill = strong; A.R?.colours(L); Object.assign(A.tone, { fill: strong, warning, critical, good, empty: L.empty, neon: !light, rgb: A.trio }); A.runs = (A.runs || A.trio).map((v) => v.slice()); if (!A.mood) A.runs = A.trio.map((v) => v.slice()); hues(0);
+  L.fill = strong; A.R?.colours(L); Object.assign(A.tone, { fill: strong, warning, critical, good, empty: L.empty, neon: !light, rgb: A.trio }); hues(0);
 }
-// the run of colours moves on; under an alarm it turns to amber and red
+// the run of colours moves on; they are always the ones that were chosen, whatever happens on the computer
 function hues(dt, speed = 0) {
-  if (!A.R || !A.tone.neon) return; A.flow = (A.flow || 0) + dt * speed; const { warning: w, critical: r } = A.tone; const want = A.mood === 'bad' ? [r, [r[0], r[1] * 0.4, r[2] * 0.5], w] : A.mood === 'warn' ? [w, [w[0], w[1] * 0.55, 0.02], w] : A.trio; const e = dt ? 1 - Math.exp(-dt * 2.5) : 0; A.runs.forEach((v, i) => { for (let k = 0; k < 3; k++) v[k] += (want[i][k] - v[k]) * e; });
-  for (let i = 0; i < 3; i++) { const p = (((A.flow + i / 3) % 1) + 1) % 1 * 3; const a = Math.floor(p) % 3; const f = p - Math.floor(p); for (let k = 0; k < 3; k++) A.R.hue[i * 3 + k] = A.runs[a][k] * (1 - f) + A.runs[(a + 1) % 3][k] * f; }
+  if (!A.R || !A.tone.neon) return; A.flow = (A.flow || 0) + dt * speed;
+  for (let i = 0; i < 3; i++) { const p = (((A.flow + i / 3) % 1) + 1) % 1 * 3; const a = Math.floor(p) % 3; const f = p - Math.floor(p); for (let k = 0; k < 3; k++) A.R.hue[i * 3 + k] = A.trio[a][k] * (1 - f) + A.trio[(a + 1) % 3][k] * f; }
 }
 // a colour from the page, for a part: a CSS variable or a hex colour
 export const ink = (v) => { if (Array.isArray(v)) return v; const m = /^var\((--[\w-]+)\)$/.exec(v || ''); const x = m ? css(m[1]) : v; return /^#[0-9a-f]{6}$/i.test(x || '') ? linear(x) : A.tone.fill; };
@@ -66,7 +66,7 @@ export function place(view, page) {
 export const drawn = () => !A.scene || !A.el || A.el.hidden || A.dead || Boolean(A.model && A.R && A.R.build > 0.02);
 export function leave() { cancelAnimationFrame(A.raf); A.raf = 0; A.scene = null; A.el?.remove(); }
 export function update() {
-  const sc = A.scene; if (!sc || !A.el.isConnected) return; const off = sc.when ? !sc.when() : false; if (off !== A.el.hidden) { A.el.hidden = off; A.w = 0; } if (off) return; clearTimeout(A.ask); const key = sc.key(); A.mood = key == null ? '' : sc.mood?.() || ''; A.el.dataset.mood = A.tone?.neon ? A.mood : ''; if (key == null) A.ask = setTimeout(update, 500); A.el.classList.toggle('wait', key == null); if (key == null) return;
+  const sc = A.scene; if (!sc || !A.el.isConnected) return; const off = sc.when ? !sc.when() : false; if (off !== A.el.hidden) { A.el.hidden = off; A.w = 0; } if (off) return; clearTimeout(A.ask); const key = sc.key(); if (key == null) A.ask = setTimeout(update, 500); A.el.classList.toggle('wait', key == null); if (key == null) return;
   if (key !== A.key) build(sc, key); else { const was = marks(); sc.data?.(A.model, tools); if (marks() !== was) later(); } near(); if (A.focus) for (const p of A.model.parts) p.want = p.pick === A.focus ? 0 : 1; text(); if (A.fresh) { A.fresh = false; layout(true); wake(); } else if (A.resized()) layout(); lines();
 }
 // A model is put together in front of you whenever its page is opened, but not when only its numbers changed (A.came)

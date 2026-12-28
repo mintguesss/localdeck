@@ -31,7 +31,6 @@ export function reportView() {
         <div class="faint small">${new Date(r.peak.at).toLocaleString(getLang(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}${top ? ` · ${svcName(top[0])}` : ''}</div></div>
       <div><div class="k">${t('rep_busiest')}</div><div class="v">${r.busiest ? html`${t('on_day', { d: dayName(r.busiest.day) })} <span class="num">${r.busiest.hour}:00</span><small>${t('rep_avg_pct', { n: r.busiest.pct })}</small>` : '–'}</div></div>
       <div><div class="k">${t('rep_full')}</div><div class="v num">${full ? (r.nearlyFullMin / 60).toFixed(1) : r.nearlyFullMin}<small>${t(full ? 'unit_hours' : 'unit_min')}</small></div></div></div>
-    ${(r.peakHints || []).map((h) => html`<div class="row mt small hint">${pill('warning', t('peak_hint', { x: svcName(h.id), a: gb(h.setMB), b: gb(h.seenMB) }))}<button class="btn sm" data-peak="${h.id}">${t('peak_hint_go', { x: gb(h.suggestMB) })}</button></div>`)}
     <div class="mt" id="repChart"></div>
     <div class="grid g-2 mt">
       <div><h4 class="sub">${t('rep_who')}</h4><div class="scroll-x"><table><thead><tr><th>${t('owner')}</th><th style="min-width:90px"></th><th class="r">${t('rep_share')}</th><th class="r">${t('rep_gbh')}</th><th class="r">${t('rep_peak')}</th><th class="r">${t('rep_active')}</th></tr></thead><tbody>
@@ -44,7 +43,6 @@ export function reportView() {
         <div class="legend"><span class="faint small">0%</span><i class="ramp"></i><span class="faint small">100%</span><span class="faint small">${t('rep_heat_note')}</span></div></div></div>
     <div class="row mt"><span class="grow faint small">${t('rep_note', { n: r.coveragePct ?? 0 })}</span><button class="btn sm" id="repTbl">${repTable ? t('chart_view') : t('table_view')}</button><a class="btn sm" href="${ROOT}/api/gpu/report.csv?days=${repDays}&gpu=${r.gpu}" download style="${linkStyle}">CSV ↓</a></div>`);
   areaChart($('#repChart'), r.series, { table: repTable, label: t('report'), gap: r.stepMs * 1.5, long: repDays > 1 });
-  el.querySelectorAll('[data-peak]').forEach((b) => { b.onclick = async () => { b.disabled = true; const x = await api(`/api/services/${b.dataset.peak}/use-seen-peak`, { method: 'POST' }); toast(x.ok ? `✓ ${x.data.message}` : `✕ ${x.data.message || x.data.error}`, 5000); await reloadCfg(); loadReport(); }; });
   $('#repTbl').onclick = () => { repTable = !repTable; reportView(); };
 }
 
