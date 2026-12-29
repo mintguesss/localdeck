@@ -150,7 +150,7 @@ const models = {
 
 // ---------- projects: a shelf ----------
 const PLACE = ['active', 'maintenance', 'none', 'paused', 'done', 'archived'];
-const projects = {
+const next = {
   title: 'cl_t_projects', slim: 0.74, apart: false, cam: { yaw: -0.26, pitch: 0.16, fov: 0.2 }, room: () => [0.02, 0.27, 0.98, 0.86], narrow: [0.02, 0.06, 0.98, 0.84], when: () => !sub(),
   groups() { const most = Math.max(6, ...S.projects.map((p) => (p.weeks || []).reduce((a, b) => a + b, 0))); let room = wide() ? 26 : 9; return PLACE.map((k) => { const all = S.projects.filter((p) => stageOf(p) === k).sort((a, b) => Date.parse(b.git?.lastCommitAt || 0) - Date.parse(a.git?.lastCommitAt || 0)); const books = all.slice(0, Math.max(0, room)).map((p) => { const g = p.git || {}; return { id: p.id, name: p.name, pull: Boolean(g.ahead || g.behind), slip: Boolean((g.changed || 0) + (g.untracked || 0)), busy: Math.sqrt((p.weeks || []).reduce((a, b) => a + b, 0) / most), quiet: ['done', 'archived', 'paused'].includes(k) }; }); room -= books.length; return { id: k, n: all.length, books }; }).filter((g) => g.books.length); },
   key() { return S.projects?.length ? this.groups().map((g) => `${g.id}:${g.books.map((b) => `${b.id}${b.pull ? 1 : 0}${b.slip ? 1 : 0}${b.busy.toFixed(1)}`).join()}`).join('|') : null; },
@@ -211,4 +211,4 @@ const boot = {
 };
 
 lotsFrom(() => computer.drives(), () => sceneUpdate());
-export const SCENES = { overview, all, services, gpu, models, projects, computer, ai, maint, boot };
+export const SCENES = { overview, all, services, gpu, models, next, computer, ai, maint, boot };

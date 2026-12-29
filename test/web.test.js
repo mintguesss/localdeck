@@ -25,7 +25,7 @@ test('i18n: both languages have the same keys and placeholders', () => {
 
 test('i18n: every literal key used by the pages exists', () => {
   const en = strings().en; const missing = new Set();
-  for (const f of ['app.js', 'features.js', 'computer.js', 'signin.js', 'pages.js', 'projects.js', 'library.js', 'look-panel.js', 'agents.js', 'agent-tools.js', 'ask.js', 'find.js', 'all.js', 'rig/stage.js', 'rig/scenes.js']) {
+  for (const f of ['app.js', 'features.js', 'computer.js', 'signin.js', 'pages.js', 'projects.js', 'board.js', 'library.js', 'look-panel.js', 'agents.js', 'agent-tools.js', 'ask.js', 'find.js', 'all.js', 'rig/stage.js', 'rig/scenes.js']) {
     const code = fs.readFileSync(path.join(WEB, f), 'utf8');
     for (const m of code.matchAll(/\bt\('([\w-]+)'/g)) if (!(m[1] in en)) missing.add(`${f}: ${m[1]}`);
   }
@@ -40,6 +40,7 @@ test('i18n: keys built at run time exist too', () => {
   for (const s of ['pending', 'running', 'done', 'failed', 'skipped']) need.push(`step_${s}`);
   for (const d of [1, 7, 30]) need.push(`days_${d}`);
   for (const c of ['added', 'removed', 'changed']) need.push(`chg_${c}`);
+  for (const k of ['stage', 'recent', 'size', 'name']) need.push(`pb_by_${k}`); for (const k of ['all', 'need', 'todo', 'run']) need.push(`pb_k_${k}`);
   for (const p of ['high', 'mid', 'low']) need.push(`prio_${p}`);
   for (const c of ['rejected', 'silent', 'http', 'other', 'ended', 'both', 'half', 'full', 'read']) need.push(`peer_${c}`);
   for (const c of ['silent', 'old', 'self', 'bad', 'bad_url', 'no_url', 'need_code', 'demo', 'gone', 'first', 'done_both', 'done_half']) need.push(`link_${c}`); need.push('hs_link', 'hs_unlink', 'pair_wrong', 'login_locked', 'why_other', 'op_there', 'hs_update', 'hs_carry_take', 'hs_carry_undo', 'hs_ai_handoff', 'hs_ai_memo', 'hs_ai_skill', 'hs_ai_moved');

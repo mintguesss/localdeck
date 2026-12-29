@@ -29,3 +29,12 @@ test('kept for a while, and lent by a linked computer that has a sign-in', async
 test('private names stay out of the portfolio and the export', () => {
   const r = demoRepos(); const hidden = r.repos.filter((x) => x.private).map((x) => x.name); assert.ok(hidden.length >= 3); assert.ok(!demoWorks().some((w) => hidden.includes(w.name))); assert.ok(!/repos\.js|hub\.repos|ownRepos/.test(fs.readFileSync(new URL('../src/repofolio.js', import.meta.url), 'utf8')), 'the export does not know the list');
 });
+
+test('projects: of two looks at the same time, the older one does not put back what it saw first', async () => {
+  const { Hub } = await import('../src/hub.js'); const os = await import('node:os'); const path = await import('node:path'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-turn-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'thing')); fs.writeFileSync(path.join(dir, 'thing', 'go.mod'), 'module thing'); const go = [];
+    const h = { config: { projectRoots: [] }, projects: [], sizes: {}, weeks: {}, emit() {}, projectInputs: () => new Promise((r) => go.push(() => r({}))) }; const look = () => Hub.prototype.refreshProjects.call(h);
+    const first = look(); h.config = { projectRoots: [dir] }; const second = look(); go[1](); await second; assert.deepEqual(h.projects.map((p) => p.name), ['thing']); go[0](); await first; assert.deepEqual(h.projects.map((p) => p.name), ['thing']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

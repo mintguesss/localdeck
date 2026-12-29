@@ -7,7 +7,7 @@
 // "tab" of a topic: the tab it is all about, so it is the answer there.
 export const GROUPS = ['first', 'page', 'many', 'calm'];
 export const TOPICS = [
-  { id: 'start', g: 0, ic: 'home', tour: [['overview', '.top .tabs | .bottomnav'], ['overview', '.cl-stage .cl-pic | .hero-card'], ['overview', '#aiBar | #modeBar | #leadBox'], ['computer', '.card:has(#slowGo)'], ['services', '#svcCards article'], ['gpu', '.card:has(#schedBox) | .hero-card'], ['ai', '#tkQuota'], ['projects', '#pjSplit'], ['', '.top-right']] },
+  { id: 'start', g: 0, ic: 'home', tour: [['overview', '.top .tabs | .bottomnav'], ['overview', '.cl-stage .cl-pic | .hero-card'], ['overview', '#aiBar | #modeBar | #leadBox'], ['computer', '.card:has(#slowGo)'], ['services', '#svcCards article'], ['gpu', '.card:has(#schedBox) | .hero-card'], ['ai', '#tkQuota'], ['projects', '#pjBoard .pb-g'], ['', '.top-right']] },
   { id: 'phone', g: 0, ic: 'phone', tour: [['settings', '#pairing'], ['settings', '#pairGo'], [], []], more: 3 },
   { id: 'find', g: 0, ic: 'search', tour: [['', '#findBtn'], ['', '#findBox', 'find'], ['', '#findBox', 'type']] },
   { id: 'look', g: 0, ic: 'palette', tour: [['', '#lookBtn'], ['', '#lookPanel .lk-st', 'look'], ['', '#lookPanel .lk-p', 'look'], ['', '#lookPanel .lk-c', 'look']] },
@@ -16,7 +16,7 @@ export const TOPICS = [
   { id: 'p_services', g: 1, ic: 'server', page: 'services', tour: [['services', '.cl-stage .cl-pic', '', 'rig'], ['services', '#svcCards article'], ['services', '#svcCards .actions'], ['services', '#svcCards article .fold'], ['services', '#svcTools'], ['services', '#svcTips', '', '?'], ['services', '.card:has(#modeBox)']] },
   { id: 'p_gpu', g: 1, ic: 'chip', page: 'gpu', tour: [['gpu', '.cl-stage .cl-pic', '', 'rig'], ['gpu', '.hero-card'], ['gpu', '.card:has(#orderBox)'], ['gpu', '.card:has(#whenBox)'], ['gpu', '.card:has(#repBox)'], ['gpu', '.card:has(#oomBox)'], ['gpu', '.card:has(#weekBox)']] },
   { id: 'p_ai', g: 1, ic: 'chat', page: 'ai', tour: [['ai', '#view > .subtabs'], ['ai', '#tkQuota'], ['ai', '.card:has(#tkList)'], ['ai', '#wtNew'], ['ai/jobs', '#agAsk'], ['ai/jobs', '.card:has(#agJobs)'], ['ai/jobs', '.card:has(#agSch)'], ['ai/use', '.card:has(#aiNews)'], ['ai/keys', '.card:has(#agTools)']] },
-  { id: 'p_projects', g: 1, ic: 'folder', page: 'projects', tour: [['projects', '.cl-stage .cl-pic', '', 'rig'], ['projects', '#pjSplit .side'], ['projects', '#pjMain .wh'], ['projects', '#pjMain .fo-strip', '', 'repo'], ['projects/*', '#pjMain .d-a', '', 'project'], ['projects/*', '#pjMain .d-c .d-s', '', 'project'], ['projects/*', '#pjMain aside .d-s', '', 'project'], ['github', '#ghBoard'], ['folio', '#foHero', '', 'repo'], ['folio', '#foBar', '', 'repo'], ['models', '#moMain']], more: 2 },
+  { id: 'p_projects', g: 1, ic: 'folder', page: 'projects', tour: [['projects', '#pjBoard .pb-g'], ['projects', '#pjBar'], ['projects', '#pjBoard .pb-m', '', 'project'], ['next', '.cl-stage .cl-pic', '', 'rig'], ['next', '#pjNow .d-2'], ['next', '#pjNow .wh'], ['next', '#pjNow .fo-strip', '', 'repo'], ['projects/*', '#pjMain .d-a', '', 'project'], ['projects/*', '#pjMain .d-c .d-s', '', 'project'], ['projects/*', '#pjMain aside .d-s', '', 'project'], ['github', '#ghBoard'], ['folio', '#foHero', '', 'repo'], ['folio', '#foBar', '', 'repo'], ['models', '#moMain']], more: 2 },
   { id: 'p_all', g: 1, ic: 'link', page: 'all', tour: [['all', '#alCards'], ['all', '.card:has(#alNeed)'], ['all/projects', '#shMap'], ['all/projects', '#shOne'], ['all/batch', '#bqForm'], ['all/files', '.fbx-d'], ['all/work', '.card:has(#alTalk)'], ['all/setup', '.card:has(#alSetupB)']], linked: true },
   { id: 'link', g: 2, ic: 'link', tour: [[], ['settings', '#pairing'], ['settings', '#lkUrl'], ['settings', '#lkCode'], ['settings', '#linkForm [type=submit]'], ['', '#hostBtn']], more: 2 },
   { id: 'files', g: 2, ic: 'file', tab: 'all/files', tour: [[], ['all/files', '.fbx-d'], ['all/files', '.fbx-t .fbx-p'], ['all/files', '.fbx-l']], more: 2, linked: true },
@@ -29,7 +29,7 @@ export const TOPICS = [
 ];
 export const topicOf = (id) => TOPICS.find((x) => x.id === id) || TOPICS[0];
 // the tour of the page that is open, if it has one; "at" is the address with its tab
-export const topicOn = (view, at = '') => TOPICS.find((x) => x.tab && x.tab === at) || TOPICS.find((x) => x.page === ({ github: 'projects', folio: 'projects', models: 'projects' }[view] || view)) || null;
+export const topicOn = (view, at = '') => TOPICS.find((x) => x.tab && x.tab === at) || TOPICS.find((x) => x.page === ({ next: 'projects', github: 'projects', folio: 'projects', models: 'projects' }[view] || view)) || null;
 // Asked for on a tab, only what is about that tab is told, and the tour never
 // walks off to another one. The tab is the longest part of the address the topic knows.
 export function tabOf(x, at) {

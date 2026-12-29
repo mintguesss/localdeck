@@ -1,6 +1,6 @@
-// The Projects page: a list on the left, a place to work on the right. With
-// nothing picked, the right side answers "what should I do now": open to-dos
-// across all projects and the things that need a hand, with the button next to them.
+// One project: a list on the left to go to another, a place to work on the right.
+// All of them side by side are in board.js. "What to do now" is a page of its own:
+// open to-dos across all projects and what needs a hand, with the button next to it.
 import { t } from './i18n.js';
 import { folioPicture, folioStrip } from './folio.js';
 import { secret, trail, whereMap } from './github.js';
@@ -10,22 +10,27 @@ import { icon } from './icons.js';
 import { shortModel } from './story.js';
 import { rig } from './scene.js';
 import { hills } from './pictures.js';
+import { board, boardBack, boardBind, boardLeave, boardSkeleton, vscode } from './board.js';
 
 const listText = (l) => l.join(document.documentElement.lang === 'en' ? ', ' : '、');
-export const STAGES = ['active', 'maintenance', 'paused', 'done', 'archived']; const ORDER = ['active', 'maintenance', 'none', 'paused', 'done', 'archived'];
-const W = { sel: null, q: '', detail: {}, busy: null, ways: {}, pv: {}, tab: {} }; // what this page remembers
-const repoFor = (p) => S.repo?.byProject?.[p.id];
+export const STAGES = ['active', 'maintenance', 'paused', 'done', 'archived']; export const ORDER = ['active', 'maintenance', 'none', 'paused', 'done', 'archived'];
+export const W = { sel: null, q: '', detail: {}, busy: null, ways: {}, pv: {}, tab: {} }; // what this page remembers
+export const repoFor = (p) => S.repo?.byProject?.[p.id];
 // What the portfolio site says about a project. Only there when a site is set.
 const pfOf = (p) => (S.repo?.site && repoFor(p)?.on ? repoFor(p) : null); const hostOf = (u) => { try { const x = new URL(u); return x.host + x.pathname.replace(/\/+$/, ''); } catch { return u; } };
-const siteBad = (p) => (days(S.repo?.siteAt) < 3 ? pfOf(p)?.deployments?.find((d) => d.ok === false) : null); // an old look proves nothing
+export const siteBad = (p) => (days(S.repo?.siteAt) < 3 ? pfOf(p)?.deployments?.find((d) => d.ok === false) : null); // an old look proves nothing
 const pfState = (d) => (d.ok === false ? `${t('pf_down')}${d.status ? ` (${d.status})` : ''}` : t(d.ok ? 'pf_up' : 'pf_unknown'));
 const siteDot = (d) => html`<span class="li-d ${d.ok ? 'run' : d.ok === false ? 'warn' : ''}"></span>`;
 const out = (url, text) => html`<a href="${url}" target="_blank" rel="noopener">${text} ↗</a>`;
-const days = (at) => (at ? (Date.now() - Date.parse(at)) / 86400000 : Infinity);
+export const days = (at) => (at ? (Date.now() - Date.parse(at)) / 86400000 : Infinity);
 export function stageOf(p) { const s = S.groups?.[p.path] || repoFor(p)?.status; return STAGES.includes(s) ? s : p.git?.remote && days(p.git.lastCommitAt) < 30 ? 'active' : 'none'; }
 export const svcOf = (p) => S.cfg.services.filter((s) => s.project && String(s.project).replace(/[\\/]+$/, '').toLowerCase() === p.path.toLowerCase());
 export const homeOf = (name) => { const p = S.projects.find((x) => x.name === name); const s = p && svcOf(p)[0]; return s?.name && s.name.toLowerCase() !== name.toLowerCase() ? s.name : ''; };
-const todosOf = (p) => S.todos?.[p.id] || []; const openTodos = (p) => todosOf(p).filter((x) => !x.doneAt);
+const todosOf = (p) => S.todos?.[p.id] || []; export const openTodos = (p) => todosOf(p).filter((x) => !x.doneAt);
+// runs right now: one of its services, or a preview of it
+export const runs = (p) => svcOf(p).some((s) => S.st.statuses?.[s.id]?.up) || Boolean(pvLive(pvOf(p.id)));
+export const siteOf = (p) => svcOf(p).find((s) => s.url && S.st.statuses?.[s.id]?.up)?.url || repoFor(p)?.deployments?.find((x) => x.url)?.url;
+export const nowCount = () => needs().length + S.projects.reduce((n, p) => n + openTodos(p).length, 0);
 
 // A model name, marked when a newer one exists or it is on its way out.
 export function modelTag(m) { const v = S.land?.models?.[m]; const k = v && v.state !== 'current' ? (v.state === 'newer' ? 'old' : 'gone') : ''; return html`<span class="mt-m ${k}" title="${m}${k && v.to ? ` → ${v.to}` : ''}">${shortModel(m)}${k ? html` <b aria-label="${t(`mv_${v.state}`, { x: shortModel(v.to || ''), d: v.date || '' })}">↑</b>` : ''}</span>`; }
@@ -62,13 +67,13 @@ const todoRow = (p, x, tag) => html`<div class="todo ${x.doneAt ? 'past' : ''}">
 
 // ---------- the list ----------
 function listItem(p) {
-  const todo = openTodos(p); const g = p.git || {}; const run = svcOf(p).some((s) => S.st.statuses?.[s.id]?.up) || pvLive(pvOf(p.id));
+  const todo = openTodos(p); const g = p.git || {}; const run = runs(p);
   const sub = todo[0] ? todo[0].text : g.ahead ? t('ahead', { n: g.ahead }) : g.changed || g.untracked ? t('changed', { n: (g.changed || 0) + (g.untracked || 0) }) : repoFor(p)?.summary || g.lastCommitSubject || t('no_git');
   return html`<a class="li ${W.sel === p.id ? 'on' : ''}" href="#projects/${p.id}" ${W.sel === p.id ? raw('aria-current="true"') : ''}><span class="li-d ${run ? 'run' : g.ahead ? 'warn' : ''}" title="${run ? t('running_here') : ''}"></span><span class="li-n ellipsis">${p.name}${secret(p) ? html`<i class="pf-g" title="${t('gh_private')}">${icon('lock')}</i>` : p.git && !p.git.remote ? html`<i class="pf-g here" title="${t('wh_only')}">${icon('screen')}</i>` : ''}${pfOf(p) ? html`<i class="pf-g ${siteBad(p) ? 'bad' : ''}" title="${t(siteBad(p) ? 'pf_down' : 'pf_on')}">${icon('globe')}</i>` : ''}</span><span class="li-t">${todo.length ? html`<span class="cnt">${todo.length}</span>` : g.lastCommitAt ? ago(g.lastCommitAt) : ''}</span><span class="li-s ellipsis">${todo[0] ? '→ ' : ''}${sub}</span>${spark(p.weeks)}</a>`;
 }
 function drawList() {
   const q = W.q.trim().toLowerCase(); const l = S.projects.filter((p) => !q || `${p.name} ${repoFor(p)?.summary || ''} ${(p.stack || []).join(' ')} ${homeOf(p.name)}`.toLowerCase().includes(q));
-  paint($('#pjItems'), html`<a class="li all ${W.sel ? '' : 'on'}" href="#projects">${icon('list')}<span class="li-n">${t('pj_all')}</span><span class="li-t">${S.projects.length}</span></a>${ORDER.map((k) => { const m = l.filter((p) => stageOf(p) === k).sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt)); return m.length ? html`<h4>${t(`stg_${k}`)}</h4>${m.map(listItem)}` : ''; })}${l.length ? '' : html`<p class="muted">${t('pj_none')}</p>`}`);
+  paint($('#pjItems'), html`<a class="li all" href="#projects">${icon('back')}<span class="li-n">${t('pj_all')}</span><span class="li-t">${S.projects.length}</span></a>${ORDER.map((k) => { const m = l.filter((p) => stageOf(p) === k).sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt)); return m.length ? html`<h4>${t(`stg_${k}`)}</h4>${m.map(listItem)}` : ''; })}${l.length ? '' : html`<p class="muted">${t('pj_none')}</p>`}`);
 }
 
 // ---------- right side: all projects ----------
@@ -81,11 +86,11 @@ function portfolio(p) {
 function overview() {
   const nd = needs(); const td = S.projects.flatMap((p) => openTodos(p).map((x) => ({ p, x }))).sort((a, b) => ORDER.indexOf(stageOf(a.p)) - ORDER.indexOf(stageOf(b.p)));
   const recent = S.projects.filter((p) => p.git?.lastCommitAt).sort((a, b) => days(a.git.lastCommitAt) - days(b.git.lastCommitAt)).slice(0, 6); const sorted = [...S.projects].sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt));
-  return html`<header class="d-h"><div class="grow"><h1>${t('pj_now')}</h1><p>${t('pj_now_s', { n: S.projects.length, m: S.projects.filter((p) => stageOf(p) === 'active').length })}</p></div><a class="btn sm" href="#settings">${t('manage_sources')}</a></header>${whereMap()}${runningNow()}${folioStrip()}${rig() ? '' : range()}
-    <section class="d-s"><h3>${t('todos')}${td.length ? html` <span>${td.length}</span>` : ''}</h3>
+  return html`<header class="d-h"><div class="grow"><h1>${t('pj_now')}</h1><p>${t('pj_now_s', { n: S.projects.length, m: S.projects.filter((p) => stageOf(p) === 'active').length })}</p></div></header>${runningNow()}
+    <div class="d-2"><section class="d-s"><h3>${t('todos')}${td.length ? html` <span>${td.length}</span>` : ''}</h3>
       ${td.length ? td.slice(0, 12).map(({ p, x }) => todoRow(p, x, true)) : html`<p class="muted">${t('todos_empty')}</p>`}
       <form class="add" data-tadd=""><select name="p" aria-label="${t('project')}">${sorted.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form></section>
-    <section class="d-s"><h3>${t('needs_hand')}${nd.length ? html` <span>${nd.length}</span>` : ''}</h3>${nd.length ? html`${nd.slice(0, 8).map((x) => needRow(x))}${nd.length > 8 ? html`<p class="faint">${t('and_more', { n: nd.length - 8 })}</p>` : ''}` : html`<p class="muted">${t('needs_none')}</p>`}</section>
+    <section class="d-s"><h3>${t('needs_hand')}${nd.length ? html` <span>${nd.length}</span>` : ''}</h3>${nd.length ? html`${nd.slice(0, 8).map((x) => needRow(x))}${nd.length > 8 ? html`<p class="faint">${t('and_more', { n: nd.length - 8 })}</p>` : ''}` : html`<p class="muted">${t('needs_none')}</p>`}</section></div>${whereMap()}${folioStrip()}${rig() ? '' : range()}
     <section class="d-s"><h3>${t('pj_recent')}</h3>${recent.map((p) => html`<a class="rec plainlink" href="#projects/${p.id}"><b class="ellipsis">${p.name}</b><span class="ellipsis muted">${p.git.lastCommitSubject}</span>${rig() ? spark(p.weeks) : ''}<span class="faint">${ago(p.git.lastCommitAt)}</span></a>`)}</section>`;
 }
 
@@ -128,12 +133,12 @@ const runningNow = () => { const l = S.projects.filter((p) => pvLive(pvOf(p.id))
 // ---------- right side: one project ----------
 const FILE_KIND = { new: '+', changed: '±', deleted: '−', moved: '→', conflict: '!' };
 function one(p) {
-  const d = W.detail[p.id]; const g = p.git || {}; const r = repoFor(p); const sv = svcOf(p); const td = openTodos(p); const past = todosOf(p).filter((x) => x.doneAt); const full = (g.remote || '').match(/github\.com[:/]+([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]; const site = sv.find((s) => s.url && S.st.statuses?.[s.id]?.up)?.url || r?.deployments?.find((x) => x.url)?.url;
+  const d = W.detail[p.id]; const g = p.git || {}; const r = repoFor(p); const sv = svcOf(p); const td = openTodos(p); const past = todosOf(p).filter((x) => x.doneAt); const full = (g.remote || '').match(/github\.com[:/]+([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]; const site = siteOf(p);
   const ai = S.aiProjects?.find((x) => x.id === p.id)?.providers || []; const mine = (S.models?.groups || []).filter((m) => m.uses?.some((u) => u.project === p.name)); const s = p.size; const cats = s ? Object.entries(s.totals).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]) : []; const top = cats.slice(0, 3); const gh = d?.github; const nd = needs().filter((x) => x.p.id === p.id && x.act);
-  const files = d?.files || []; const vs = `vscode://file/${p.path.replace(/\\/g, '/').replace(/^\//, '')}`;
+  const files = d?.files || [];
   return html`<a class="backlink" href="#projects">${icon('back')} ${t('pj_all')}</a>
     <header class="d-h"><div class="grow"><h1>${p.name}</h1><p>${r?.summary || (homeOf(p.name) ? homeOf(p.name) : t('no_summary'))}</p></div><select class="stage" data-stage="${p.id}" aria-label="${t('move_to')}">${ORDER.filter((k) => k !== 'none' || stageOf(p) === 'none').map((k) => html`<option value="${k}" ${k === stageOf(p) ? raw('selected') : ''}>${t(`stg_${k}`)}</option>`)}</select></header>${trail(p)}
-    <div class="d-a">${previewButton(p, Boolean(site))}<button class="btn" data-ai="${p.id}">${icon('spark')} ${t('to_ai')}</button>${S.here ? html`<a class="btn" href="${encodeURI(vs)}">${icon('code')} VS Code</a><button class="btn" data-open="folder" data-p="${p.id}">${icon('folder')} ${t('open_folder')}</button><button class="btn" data-open="terminal" data-p="${p.id}">${icon('terminal')} ${t('open_terminal')}</button>` : ''}${site ? html`<a class="btn" href="${site}" target="_blank" rel="noopener">${icon('globe')} ${t('open_site')}</a>` : ''}${full ? html`<a class="btn" href="https://github.com/${full}" target="_blank" rel="noopener">${icon('branch')} GitHub</a>` : ''}</div>${previewCard(p)}
+    <div class="d-a">${previewButton(p, Boolean(site))}<button class="btn" data-ai="${p.id}">${icon('spark')} ${t('to_ai')}</button>${S.here ? html`<a class="btn" href="${vscode(p)}">${icon('code')} VS Code</a><button class="btn" data-open="folder" data-p="${p.id}">${icon('folder')} ${t('open_folder')}</button><button class="btn" data-open="terminal" data-p="${p.id}">${icon('terminal')} ${t('open_terminal')}</button>` : ''}${site ? html`<a class="btn" href="${site}" target="_blank" rel="noopener">${icon('globe')} ${t('open_site')}</a>` : ''}${full ? html`<a class="btn" href="https://github.com/${full}" target="_blank" rel="noopener">${icon('branch')} GitHub</a>` : ''}</div>${previewCard(p)}
     <div class="d-c"><div>
       <section class="d-s"><h3>${t('todos')}</h3>${td.map((x) => todoRow(p, x))}
         <form class="add" data-tadd="${p.id}"><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form>${past.length ? html`<div class="mt-xs">${past.slice(-5).map((x) => todoRow(p, x))}</div>` : ''}</section>
@@ -150,24 +155,31 @@ function one(p) {
 }
 
 // ---------- draw and bind ----------
-export const projectsSkeleton = () => html`<div class="split" id="pjSplit"><aside class="glass side"><label class="find">${icon('search')}<input id="pjFind" type="search" placeholder="${t('pj_find')}" aria-label="${t('pj_find')}" autocomplete="off"></label><nav id="pjItems" class="load" aria-label="${t('projects')}"></nav></aside><section class="glass detail load" id="pjMain"></section></div>`;
-export function projectsBind() {
+export const projectsSkeleton = () => html`<div id="pjPage"></div>`; export const nextSkeleton = () => html`<section class="glass detail load" id="pjNow"></section>`;
+const splitSkeleton = () => html`<div class="split" id="pjSplit"><aside class="glass side"><label class="find">${icon('search')}<input id="pjFind" type="search" placeholder="${t('pj_find')}" aria-label="${t('pj_find')}" autocomplete="off"></label><nav id="pjItems" class="load" aria-label="${t('projects')}"></nav></aside><section class="glass detail load" id="pjMain"></section></div>`;
+function splitBind() {
   const f = $('#pjFind'); f.value = W.q; f.oninput = () => { W.q = f.value; last.delete($('#pjItems')); drawList(); };
-  f.onkeydown = (e) => { if (e.key === 'Enter') { const a = $('#pjItems h4 + .li'); if (a) location.hash = a.getAttribute('href'); } };
+  f.onkeydown = (e) => { if (e.key === 'Enter') { const a = $('#pjItems h4 + .li'); if (a) location.hash = a.getAttribute('href'); } }; hands($('#pjSplit'));
+}
+const hands = (el) => { el.onclick = click; el.onsubmit = submit; el.onchange = change; };
+export function nextBind() { hands($('#pjNow')); more(); projects(); }
+export function projectsBind() { more(); projectsPick(); }
+function more() {
   api('/api/projects/todos').then((r) => { if (r.ok) { S.todos = r.data.todos; S.here = r.data.local; projects(); } });
   if (!S.land) api('/api/ai/landscape').then((r) => { if (r.ok) { S.land = r.data; projects(); } });
   if (!S.models) api('/api/models').then((r) => { if (r.ok) { S.models = r.data; projects(); } });
-  const main = $('#pjSplit'); main.onclick = click; main.onsubmit = submit; main.onchange = change; projectsPick();
 }
 export function projectsPick() {
   const id = decodeURIComponent((location.hash.split('/')[1] || '')); const p = S.projects.find((x) => x.id === id); W.sel = id && (p || !S.projects.length) ? id : null;
-  $('#pjSplit')?.classList.toggle('open', Boolean(W.sel)); last.delete($('#pjMain')); if (W.sel) load(W.sel); projects(); if (W.sel && innerWidth < 760) scrollTo(0, 0);
+  const el = $('#pjPage'); if (!el) return; const was = el.dataset.at; const at = W.sel ? 'one' : 'all'; const back = was === 'one' && at === 'all'; if (was === 'all' && at === 'one') boardLeave();
+  if (was !== at) { el.dataset.at = at; if (W.sel) { set(el, splitSkeleton()); splitBind(); } else { set(el, boardSkeleton()); boardBind(); } }
+  $('#pjSplit')?.classList.toggle('open', Boolean(W.sel)); if (W.sel) { last.delete($('#pjMain')); load(W.sel); } projects(); if (back) boardBack(); else if (W.sel && (was === 'all' || innerWidth < 760)) scrollTo(0, 0);
 }
 async function load(id) { watch(id); const r = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`); if (r.ok) { W.detail[id] = r.data; if (W.sel === id) projects(); } }
 export function projects() {
   if (!S.st) return; // drawn as soon as the first state is here
-  if (!$('#pjMain') || !S.projects.length) return; drawList();
-  const p = W.sel && S.projects.find((x) => x.id === W.sel); paint($('#pjMain'), p ? one(p) : overview());
+  if ($('#pjBoard')) return board(); if (!S.projects.length) return; if ($('#pjNow')) return void paint($('#pjNow'), overview());
+  if (!$('#pjMain')) return; const p = S.projects.find((x) => x.id === W.sel); if (!p) return projectsPick(); drawList(); paint($('#pjMain'), one(p));
 }
 const find = (id) => S.projects.find((x) => x.id === id);
 async function change(e) {
@@ -184,6 +196,7 @@ async function submit(e) {
   const f = e.target; if (!('tadd' in f.dataset)) return; e.preventDefault(); const inp = f.elements.text; if (!inp.value.trim()) return inp.focus();
   const pid = f.dataset.tadd || f.elements.p.value; const text = inp.value; inp.value = ''; inp.blur(); if (await tick(pid, { op: 'add', text })) $(`[data-tadd="${f.dataset.tadd}"] [name=text]`)?.focus(); // ready for the next one
 }
+export { click as projectsClick };
 async function click(e) {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset; const p = d.p && find(d.p);
   if (d.tdel) return tick(d.p, { op: 'remove', item: d.tdel });

@@ -70,6 +70,8 @@ web/ask.js               the assistant's panel, on every page
 web/opening.js           what is shown until the first true picture is there (drawn in index.html, before any script)
 web/github.js            where a project lives: the GitHub page, the map of the three places, the line on each project
 web/selfup.js            the switch for automatic updates, and the word that a new version is there
+web/board.js             all projects of this computer on one page, with what one can do on each card
+web/projects.js          one project, and the page with what to do now
 web/folio.js             the portfolio: its page, the strip on the projects page, the picture in a project
 web/guide.js             the guide: topics.js (what there is and what each step points at), movies.js (the films, drawn in SVG), tour.js (dims the page and lights one element after the other)
 ```

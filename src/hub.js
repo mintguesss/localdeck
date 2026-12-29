@@ -466,10 +466,11 @@ export class Hub extends EventEmitter {
   }
 
   async refreshProjects() {
+    const turn = this.projectTurn = (this.projectTurn || 0) + 1; // two may overlap: the older one must not put back what it saw first
     const list = discoverProjects(this.config, await this.projectInputs());
     const out = [];
     for (const p of list) out.push({ ...p, git: await gitInfo(p.path).catch(() => ({ isRepo: false })), size: this.sizes[p.path] || null });
-    this.projects = out;
+    if (turn < (this.projectSeen || 0)) return; this.projectSeen = turn; this.projects = out;
     // commits per week only change when there is a new commit (or the week turns)
     for (const p of out) { const k = `${p.git?.lastCommitAt}|${Math.floor(Date.now() / 86400000)}`; if (this.weeks[p.path]?.k !== k) this.weeks[p.path] = { k, n: await weekly(p.path).catch(() => []) }; p.weeks = this.weeks[p.path].n; }
     this.emit('projects', out);
