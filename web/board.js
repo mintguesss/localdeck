@@ -6,11 +6,14 @@ import { $, S, ago, bytes, html, raw, set } from './app.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
 import { secret } from './github.js';
-import { ORDER, STAGES, days, homeOf, needs, openTodos, paint, projectsClick, repoFor, runs, siteBad, siteOf, spark, stageOf, W } from './projects.js';
+import { aboutP, aboutText } from './inside.js';
+import { ORDER, STAGES, days, homeOf, needs, openTodos, paint, more, projectsClick, runs, siteBad, siteOf, spark, stageOf, W } from './projects.js';
 
 const SORTS = ['stage', 'recent', 'size', 'name']; const QUIET = ['paused', 'done', 'archived'];
 const B = { q: '', kind: '', sort: 'stage', y: 0, open: '' }; try { const s = localStorage.getItem('ld-pj-sort'); if (SORTS.includes(s)) B.sort = s; } catch { /* private window */ }
-export const boardLeave = () => { B.y = scrollY; shut(); }; export const boardBack = () => scrollTo(0, B.y);
+// from a card to its project and back: the board is where it was
+let left = false; export const fromBoard = () => left;
+addEventListener('hashchange', (e) => { if (/#board$/.test(e.oldURL)) { left = /#projects\/./.test(e.newURL); B.y = left ? scrollY : 0; } });
 
 const byRecent = (a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt);
 const SORT = { stage: byRecent, recent: byRecent, size: (a, b) => (b.size?.total || 0) - (a.size?.total || 0), name: (a, b) => a.name.localeCompare(b.name) };
@@ -25,24 +28,24 @@ function button(x) {
 }
 function card(p, nd) {
   const g = p.git || {}; const td = openTodos(p); const run = runs(p); const n = nd[0]; const small = QUIET.includes(stageOf(p)) && B.sort === 'stage' && !n && !td.length && !run;
-  const text = n ? n.text.replace(/^的\s*/, '') : td[0] ? td[0].text : g.lastCommitSubject || repoFor(p)?.summary || (p.group ? `${p.group}/` : t('no_git')); const more = n ? nd.length - 1 : td.length - 1;
+  const text = n ? n.text.replace(/^的\s*/, '') : td[0] ? td[0].text : g.lastCommitSubject || (p.group ? `${p.group}/` : t('no_git')); const more = n ? nd.length - 1 : td.length - 1;
   const when = B.sort === 'size' ? (p.size ? bytes(p.size.total) : '') : g.lastCommitAt ? ago(g.lastCommitAt) : '';
-  return html`<article class="pb ${n ? 'hand' : run ? 'run' : ''} ${small ? 'small' : ''}"><a class="pb-n" href="#projects/${p.id}" title="${homeOf(p.name) || p.path}"><b class="ellipsis">${p.name}</b>${secret(p) ? html`<i title="${t('gh_private')}">${icon('lock')}</i>` : p.git && !g.remote ? html`<i title="${t('wh_only')}">${icon('screen')}</i>` : ''}${siteBad(p) ? html`<i class="bad" title="${t('pf_down')}">${icon('globe')}</i>` : ''}${run ? html`<em>${t('running_here')}</em>` : ''}</a><span class="pb-w">${when}</span><button type="button" class="pb-m" data-pmenu="${p.id}" aria-haspopup="menu" aria-expanded="${B.open === p.id}" title="${t('pb_more')}" aria-label="${t('pb_more_x', { x: p.name })}"><i aria-hidden="true"></i></button>${small ? '' : html`<p class="pb-s ${!n && td[0] ? 'td' : ''}" title="${text}">${!n && td[0] ? icon('check') : ''}<span>${text}</span>${more > 0 ? html`<b class="faint">+${more}</b>` : ''}</p>${n ? button(n) || spark(p.weeks) : spark(p.weeks)}`}</article>`;
+  return html`<article class="pb ${n ? 'hand' : run ? 'run' : ''} ${small ? 'small' : ''}"><a class="pb-n" href="#projects/${p.id}" title="${homeOf(p.name) || p.path}"><b class="ellipsis">${p.name}</b>${secret(p) ? html`<i title="${t('gh_private')}">${icon('lock')}</i>` : p.git && !g.remote ? html`<i title="${t('wh_only')}">${icon('screen')}</i>` : ''}${siteBad(p) ? html`<i class="bad" title="${t('pf_down')}">${icon('globe')}</i>` : ''}${run ? html`<em>${t('running_here')}</em>` : ''}</a><span class="pb-w">${when}</span><button type="button" class="pb-m" data-pmenu="${p.id}" aria-haspopup="menu" aria-expanded="${B.open === p.id}" title="${t('pb_more')}" aria-label="${t('pb_more_x', { x: p.name })}"><i aria-hidden="true"></i></button><p class="pb-d" title="${aboutText(p)}">${aboutText(p)}</p>${small ? '' : html`<p class="pb-s ${!n && td[0] ? 'td' : ''}" title="${text}">${!n && td[0] ? icon('check') : ''}<span>${text}</span>${more > 0 ? html`<b class="faint">+${more}</b>` : ''}</p>${n ? button(n) || spark(p.weeks) : spark(p.weeks)}`}</article>`;
 }
 
-export const boardSkeleton = () => html`<div class="pbs" id="pjAll"><header class="pb-bar" id="pjBar"><label class="find">${icon('search')}<input id="pjFind" type="search" placeholder="${t('pj_find')}" aria-label="${t('pj_find')}" autocomplete="off"></label><nav class="fo-f" id="pjKinds" aria-label="${t('fo_kinds')}"></nav><span class="grow"></span><label class="pb-o"><span>${t('pb_sort')}</span><select id="pjSort">${SORTS.map((k) => html`<option value="${k}" ${k === B.sort ? raw('selected') : ''}>${t(`pb_by_${k}`)}</option>`)}</select></label><a class="btn sm" href="#settings">${t('manage_sources')}</a></header><div id="pjBoard" class="load"></div></div>`;
+export const boardSkeleton = () => html`<div class="pbs" id="pjAll"><header class="pb-bar" id="pjBar"><a class="btn sm" href="#projects">${icon('back')} ${t('pj_now')}</a><label class="find">${icon('search')}<input id="pjFind" type="search" placeholder="${t('pj_find')}" aria-label="${t('pj_find')}" autocomplete="off"></label><nav class="fo-f" id="pjKinds" aria-label="${t('fo_kinds')}"></nav><span class="grow"></span><label class="pb-o"><span>${t('pb_sort')}</span><select id="pjSort">${SORTS.map((k) => html`<option value="${k}" ${k === B.sort ? raw('selected') : ''}>${t(`pb_by_${k}`)}</option>`)}</select></label><a class="btn sm" href="#settings">${t('manage_sources')}</a></header><div id="pjBoard" class="load"></div></div>`;
 export function boardBind() {
   const f = $('#pjFind'); f.value = B.q; f.oninput = () => { B.q = f.value; board(); };
   f.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { const a = $('#pjBoard .pb-n'); if (a) location.hash = a.getAttribute('href'); } else if (e.key === 'Escape' && f.value) { e.preventDefault(); f.value = B.q = ''; board(); } };
   $('#pjSort').onchange = (e) => { B.sort = e.target.value; try { localStorage.setItem('ld-pj-sort', B.sort); } catch { /* private window */ } e.target.blur(); board(); };
-  $('#pjAll').onclick = (e) => { const k = e.target.closest('[data-pk]'); if (k) { B.kind = k.dataset.pk; return board(); } const m = e.target.closest('[data-pmenu]'); if (m) return B.open === m.dataset.pmenu ? shut(true) : menu(m); return projectsClick(e); };
+  $('#pjAll').onclick = (e) => { const k = e.target.closest('[data-pk]'); if (k) { B.kind = k.dataset.pk; return board(); } const m = e.target.closest('[data-pmenu]'); if (m) return B.open === m.dataset.pmenu ? shut(true) : menu(m); return projectsClick(e); }; more(); board(); if (left) scrollTo(0, B.y); left = false;
 }
 export function board() {
   const el = $('#pjBoard'); if (!el) return; if (!S.projects.length) { if (S.gotProjects) paint(el, html`<div class="glass detail"><h1>${t('pb_empty')}</h1><p class="muted">${t('pb_empty_s')}</p><p><a class="btn primary" href="#settings">${t('manage_sources')}</a></p></div>`); return; }
   const by = new Map(); for (const x of needs()) by.set(x.p.id, [...(by.get(x.p.id) || []), x]); const nd = (p) => by.get(p.id) || [];
   const kinds = { '': () => true, need: (p) => by.has(p.id), todo: (p) => openTodos(p).length > 0, run: runs }; const count = Object.fromEntries(Object.entries(kinds).map(([k, f]) => [k, S.projects.filter(f).length])); if (B.kind && !count[B.kind]) B.kind = '';
   paint($('#pjKinds'), html`${Object.keys(kinds).map((k) => (count[k] || !k ? html`<button type="button" class="${B.kind === k ? 'on' : ''}" data-pk="${k}" aria-pressed="${B.kind === k}">${t(k ? `pb_k_${k}` : 'pb_k_all')} <span>${count[k]}</span></button>` : ''))}`);
-  const q = B.q.trim().toLowerCase(); const l = S.projects.filter((p) => kinds[B.kind](p) && (!q || `${p.name} ${p.group || ''} ${repoFor(p)?.summary || ''} ${(p.stack || []).join(' ')} ${homeOf(p.name)}`.toLowerCase().includes(q))).sort(SORT[B.sort]);
+  const q = B.q.trim().toLowerCase(); const l = S.projects.filter((p) => kinds[B.kind](p) && (!q || `${p.name} ${p.group || ''} ${aboutP(p)} ${(p.stack || []).join(' ')} ${homeOf(p.name)}`.toLowerCase().includes(q))).sort(SORT[B.sort]);
   const grid = (m) => html`<div class="pb-g">${m.map((p) => card(p, nd(p)))}</div>`; const big = (p) => (nd(p).length ? 0 : openTodos(p).length || runs(p) ? 1 : 2);
   if (!l.length) return void paint(el, html`<p class="muted">${t('pj_none')}</p>`);
   // in a quiet group the few that still say something come first, so the one-line ones stay together

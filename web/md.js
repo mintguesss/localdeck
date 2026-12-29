@@ -30,6 +30,19 @@ export function md(text) {
   flush(); shut(); return out.join('');
 }
 
+// A README for reading in a narrow place, still Markdown.
+// Pictures, badges and HTML are left out and links keep their words; a table becomes a list.
+export function tidy(text, name = '') {
+  let code = false; const out = []; for (const l of String(text).replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
+    if (/^\s*```/.test(l)) { code = !code; out.push(l); continue; } if (code) { out.push(l); continue; }
+    let x = l.replace(/\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)|!\[[^\]]*\]\([^)]*\)/g, '').replace(/<\/?[a-z][^>]*>/gi, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^\s*>\s?(\[!\w+\])?/, '').replace(/\s+·\s*$/, '');
+    if (/^\s*\|?[\s:|-]*-{3,}[\s:|-]*\|[\s:|-]*$/.test(x)) { const head = out.at(-1); if (/^- /.test(head || '')) out.pop(); continue; } // the line under a table's head, and the head itself
+    if (/^\s*\|.*\|\s*$/.test(x)) { const c = x.trim().slice(1, -1).split('|').map((y) => y.trim()).filter(Boolean); if (!c.length) continue; x = `- ${c.length > 1 ? `**${c[0].replace(/\*\*/g, '')}**${c.slice(1).map((y) => ` · ${y}`).join('')}` : c[0]}`; }
+    if (l.trim() && !x.replace(/[\s·|/•-]/g, '')) continue; out.push(x);
+  }
+  if (code) out.push('```'); const s = out.join('\n').replace(/^\s+/, ''); const h = s.match(/^(?:#\s+)?(.+)\n/); return (h && h[1].trim().toLowerCase() === name.toLowerCase() ? s.slice(h[0].length) : s).trim();
+}
+
 // A patch, cut into files: [{ path, kind, lines: [{ c: '+' | '-' | ' ' | '@', t }] }]
 export function patchFiles(patch, max = 1200) {
   const out = []; let f = null; let n = 0;

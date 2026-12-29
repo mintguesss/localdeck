@@ -150,9 +150,9 @@ export function classifyDir(name, full) {
 export async function measure(root, { bigFileMB = 100 } = {}) {
   const totals = { node_modules: 0, venv: 0, models: 0, data: 0, git: 0, cache: 0, build: 0, other: 0 };
   const buckets = []; // { kind, path, bytes, newest }
-  const bigFiles = [];
+  const bigFiles = []; const top = {}; // folder right inside the project → bytes
   let files = 0;
-  async function walk(dir, kind, bucket) {
+  async function walk(dir, kind, bucket, first) {
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
@@ -161,10 +161,10 @@ export async function measure(root, { bigFileMB = 100 } = {}) {
       if (e.isDirectory()) {
         let k = kind; let b = bucket;
         if (!kind) { const c = classifyDir(e.name, full); if (c) { k = c; b = { kind: c, path: full, bytes: 0, newest: 0 }; buckets.push(b); } }
-        await walk(full, k, b);
+        await walk(full, k, b, first || e.name);
       } else if (e.isFile()) {
         let st; try { st = await fsp.lstat(full); } catch { continue; }
-        files++;
+        files++; if (first) top[first] = (top[first] || 0) + st.size;
         totals[kind || 'other'] += st.size;
         if (bucket) { bucket.bytes += st.size; if (st.mtimeMs > bucket.newest) bucket.newest = st.mtimeMs; }
         if (st.size >= bigFileMB * 1048576 && /\.(log|txt|out|err)$/i.test(e.name)) bigFiles.push({ path: full, bytes: st.size, mtime: st.mtimeMs });
@@ -174,5 +174,5 @@ export async function measure(root, { bigFileMB = 100 } = {}) {
   const started = Date.now();
   await walk(root, null, null);
   const total = Object.values(totals).reduce((a, b) => a + b, 0);
-  return { total, totals, files, ms: Date.now() - started, buckets: buckets.filter((b) => b.bytes > 50 * 1048576).sort((a, b) => b.bytes - a.bytes).slice(0, 12), bigLogs: bigFiles };
+  return { total, totals, files, top, ms: Date.now() - started, buckets: buckets.filter((b) => b.bytes > 50 * 1048576).sort((a, b) => b.bytes - a.bytes).slice(0, 12), bigLogs: bigFiles };
 }

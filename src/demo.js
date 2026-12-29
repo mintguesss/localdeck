@@ -16,6 +16,7 @@ import { groupModels } from './ai/model-use.js';
 import { demoJobs, demoOutbox, demoQuota, demoRecentList, demoSessionList, demoToolList } from './demo-agents.js';
 import { command, plan } from './agents/connect.js';
 
+import { ABOUT, demoFolder, demoInside } from './demo-inside.js';
 import { demoPicture, demoRepos, demoWorks } from './demo-folio.js';
 import { Repos } from './repos.js';
 const WIN = process.platform === 'win32'; const DEMO_ROOT = WIN ? 'D:\\projects' : '/home/demo/projects';
@@ -148,7 +149,7 @@ export class DemoHub extends Hub {
       P('dotfiles', null, 0.01 * GB, { git: 0.005 * GB, other: 0.005 * GB }, G('zsh prompt', 30, { remote: '' }), []),
     ];
     const META = { 'lecture-transcriber': ['folder', ['python', 'docker']], ComfyUI: ['service', ['python']], 'side-webapp': ['folder', ['node'], true], 'notes-api': ['editor:VS Code', ['go', 'docker']], 'old-experiment': ['folder', ['python', 'notebook']], dotfiles: ['manual', ['nix']] };
-    for (const p of this.projects) { const [source, stack, monorepo] = META[p.name] || ['folder', []]; Object.assign(p, { source, stack, monorepo: Boolean(monorepo) }); }
+    for (const p of this.projects) { const [source, stack, monorepo] = META[p.name] || ['folder', []]; Object.assign(p, { source, stack, monorepo: Boolean(monorepo), about: this.aboutOf(p) }); }
     const home = process.platform === 'win32' ? 'C:\\Users\\demo' : '/home/demo';
     this.recents = [{ path: path.join(DEMO_ROOT, 'notes-api'), tool: 'VS Code' }, { path: path.join(DEMO_ROOT, 'side-webapp'), tool: 'Cursor' }, { path: path.join(DEMO_ROOT, 'lecture-transcriber'), tool: 'Claude Code' }];
     this.suggested = [{ path: path.join(home, 'source', 'repos'), count: 4, why: 'common' }, { path: path.join(home, 'Documents', 'GitHub'), count: 2, why: 'recent' }];
@@ -180,6 +181,9 @@ export class DemoHub extends Hub {
     const L = { 'side-webapp': ['Pricing page', 'Fix the footer on phones', 'Stripe webhook retries', 'Dark mode colours'], 'lecture-transcriber': ['Speaker labels in the export', 'Faster start with a warm model', 'Notes keep their timestamps', 'Handle silence at the start'] }[p.name] || [g.lastCommitSubject || 'First version'];
     return { isRepo: Boolean(g.isRepo), files: g.changed ? [{ path: 'server/export.py', kind: 'changed' }, { path: 'web/labels.css', kind: 'new' }].slice(0, g.changed) : [], more: 0, commits: L.map((s, i) => ({ hash: `a1b2c${i}d`, at: at((g.lastCommitAt ? (now - Date.parse(g.lastCommitAt)) / 86400000 : 0) + i * 1.7), subject: s, waiting: i < (g.ahead || 0) })), github: g.remote ? { issues: p.name.length % 5, prs: p.name.length % 2, checks: p.name === 'notes-api' ? 'failure' : 'success' } : null };
   }
+  demoInside(p) { return demoInside(p); }
+  demoFolder(p, at) { return demoFolder(p, at); }
+  aboutOf(p) { const own = this.config.projectAbout?.[p.path]; const x = ABOUT[p.name]; return own ? { zh: own, en: own, own: true } : x ? { zh: x[0], en: x[1] } : null; }
   demoDid(p, what) { if (what === 'push') p.git.ahead = 0; else p.git.behind = 0; this.emit('projects', this.projects); }
   async inferSchedule() {}
   async scanAi() {}

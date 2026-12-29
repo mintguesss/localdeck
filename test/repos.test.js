@@ -34,7 +34,7 @@ test('projects: of two looks at the same time, the older one does not put back w
   const { Hub } = await import('../src/hub.js'); const os = await import('node:os'); const path = await import('node:path'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-turn-'));
   try {
     fs.mkdirSync(path.join(dir, 'thing')); fs.writeFileSync(path.join(dir, 'thing', 'go.mod'), 'module thing'); const go = [];
-    const h = { config: { projectRoots: [] }, projects: [], sizes: {}, weeks: {}, emit() {}, projectInputs: () => new Promise((r) => go.push(() => r({}))) }; const look = () => Hub.prototype.refreshProjects.call(h);
+    const h = { config: { projectRoots: [] }, projects: [], sizes: {}, weeks: {}, emit() {}, aboutOf() {}, projectInputs: () => new Promise((r) => go.push(() => r({}))) }; const look = () => Hub.prototype.refreshProjects.call(h);
     const first = look(); h.config = { projectRoots: [dir] }; const second = look(); go[1](); await second; assert.deepEqual(h.projects.map((p) => p.name), ['thing']); go[0](); await first; assert.deepEqual(h.projects.map((p) => p.name), ['thing']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

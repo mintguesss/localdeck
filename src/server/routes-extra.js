@@ -11,6 +11,7 @@ import { usageCsv } from '../gpu/usage.js';
 import { fitModel } from '../gpu/fit.js';
 import { explainLog, parseWindow } from '../ai/helpers.js';
 import { exportForRepofolio, repoOf } from '../repofolio.js';
+import { folderOf, insideOf } from '../inside.js';
 import { gitDetail, github, openHere, pull, push } from '../workbench.js';
 import { isDirectLocal, reachableUrl } from './pair.js';
 import { cleanName } from '../link.js';
@@ -214,6 +215,17 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
     if (b.op === 'stop') { const r = await hub.previews.stop(pr.id); hub.audit({ actor, action: 'preview-stop', service: pr.name, ok: r.ok }); return send(res, r.ok ? 200 : 400, r), true; }
     if (b.op === 'share') { const self = hub.state.tailscale?.self || {}; const r = await hub.previews.share(pr.id, { ip: (self.ips || []).find((x) => /^100\./.test(x)), name: self.dnsName }); if (r.ok) hub.audit({ actor, action: 'preview-share', service: pr.name, ok: true }); return send(res, r.ok ? 200 : 400, r), true; }
     const r = hub.demoPreview ? hub.demoPreview(pr, b.way) : await hub.previews.start(pr.id, pr.path, b.way, { install: Boolean(b.install) }); hub.audit({ actor, action: 'preview', service: pr.name, ok: r.ok, message: r.message }); return send(res, r.ok ? 200 : 400, r), true;
+  }
+
+  // what is inside a project: folders one level at a time, README, languages, commands
+  if (['/api/projects/inside', '/api/projects/folder'].includes(p) && req.method === 'GET') {
+    const pr = hub.projects.find((x) => x.id === url.searchParams.get('id')); if (!pr) return send(res, 404, { error: 'unknown project' }), true; const at = url.searchParams.get('at') || '';
+    const r = p.endsWith('/inside') ? await (hub.demoInside ? hub.demoInside(pr) : insideOf(pr)) : await (hub.demoFolder ? hub.demoFolder(pr, at) : folderOf(pr.path, at, { sizes: pr.size?.top })); return send(res, r ? 200 : 404, r || { error: 'no such folder' }), true;
+  }
+  // what it is, in the owner's own words ('' goes back to what the project says)
+  if (p === '/api/projects/about' && req.method === 'POST') {
+    const b = await body(req); const pr = hub.projects.find((x) => x.id === b.id); if (!pr) return send(res, 404, { error: 'unknown project' }), true; const text = String(b.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const r = await apply({ projectAbout: { [pr.path]: text || null } }); if (r.status === 200) pr.about = hub.aboutOf(pr); return send(res, r.status, r.status === 200 ? { ok: true, about: pr.about } : r.data), true;
   }
 
   // to-dos, details and actions for one project

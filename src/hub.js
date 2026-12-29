@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { isWindows } from './util/exec.js';
 import { readGpus, UtilSampler, gpusFromWindowsCounters, assignDevices, luidMap, EngineShare } from './collectors/gpu.js';
 import { answers, probe } from './collectors/health.js';
+import { aboutProject } from './about.js';
 import { Advisor } from './advice.js';
 import { Users } from './users.js';
 import { readServe, readSelf, readOnline, findTailscale } from './collectors/tailscale.js';
@@ -465,11 +466,13 @@ export class Hub extends EventEmitter {
     };
   }
 
+  // one line on what a project is: the owner's own words, or what the project says about itself
+  aboutOf(p) { const own = this.config.projectAbout?.[p.path]; if (own) return { zh: own, en: own, own: true }; try { return aboutProject(p.path); } catch { return null; } }
   async refreshProjects() {
     const turn = this.projectTurn = (this.projectTurn || 0) + 1; // two may overlap: the older one must not put back what it saw first
     const list = discoverProjects(this.config, await this.projectInputs());
     const out = [];
-    for (const p of list) out.push({ ...p, git: await gitInfo(p.path).catch(() => ({ isRepo: false })), size: this.sizes[p.path] || null });
+    for (const p of list) out.push({ ...p, about: this.aboutOf(p), git: await gitInfo(p.path).catch(() => ({ isRepo: false })), size: this.sizes[p.path] || null });
     if (turn < (this.projectSeen || 0)) return; this.projectSeen = turn; this.projects = out;
     // commits per week only change when there is a new commit (or the week turns)
     for (const p of out) { const k = `${p.git?.lastCommitAt}|${Math.floor(Date.now() / 86400000)}`; if (this.weeks[p.path]?.k !== k) this.weeks[p.path] = { k, n: await weekly(p.path).catch(() => []) }; p.weeks = this.weeks[p.path].n; }

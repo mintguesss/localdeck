@@ -23,7 +23,7 @@ const family = (k) => (k === 'type' ? 'find' : k); const top = () => { const d =
 async function panel(k = '') { if (T.up && family(T.up) !== family(k)) PANEL[T.up].off(); const had = T.up; T.up = k; if (!k || had === k) return; if (family(had) === family(k) && k !== 'type') return; const job = PANEL[k].on(); if (family(k) === 'find' && family(had) !== 'find') top(); await Promise.race([job, nap(1500)]); }
 
 // "projects/*" is the page of the first project in the list
-const where = (p) => (p.endsWith('/*') ? open().length > p.length - 1 && open().startsWith(p.slice(0, -1)) ? open() : `${p.slice(0, -1)}${$('#pjBoard a[href^="#projects/"], #pjItems a[href^="#projects/"]')?.hash.split('/')[1] || S.projects[0]?.id || ''}` : p);
+const where = (p) => (p.endsWith('/*') ? open().length > p.length - 1 && open().startsWith(p.slice(0, -1)) ? open() : `${p.slice(0, -1)}${$('#pjItems a[href^="#projects/"], #pjBoard a[href^="#projects/"]')?.hash.split('/')[1] || S.projects[0]?.id || ''}` : p);
 const open = () => location.hash.slice(1) || 'overview';
 // asked for on a page: only what is about the tab that is open; the other tabs are
 // offered at the end. "but": the steps that were just shown

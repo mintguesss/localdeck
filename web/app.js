@@ -3,7 +3,8 @@ import { loadReport, reportView, loadOom, oomView, loadModes, modeCard, modeBar,
 import { loginForm, pairFromLink, pairCard } from './signin.js';
 import { tipsBox } from './tips.js';
 import { aboutSvc, leadBox, linesAhead, nowBox, pulse, svcTiles, svcCards, svcLine, fold } from './pages.js';
-import { nextBind, nextBox, nextSkeleton, nowCount, projects, projectsBind, projectsPick, projectsSkeleton } from './projects.js';
+import { nextBox, projects, projectsBind, projectsPick, projectsSkeleton } from './projects.js';
+import { board as allCards, boardBind, boardSkeleton } from './board.js';
 import { folio, folioBind, folioPick, folioSkeleton, works } from './folio.js';
 import { AI_NAME, loadAgents, agentsBind, agentsPush, agentsSkeleton, aiBar, aiTabs, handOver, jobSkeleton, toolsBind, toolsSkeleton } from './agents.js';
 import { modelsView, modelsBind, modelsPick, modelsSkeleton, aiView, aiKeys, aiKeysSkeleton, aiSkeleton, maint } from './library.js';
@@ -95,13 +96,13 @@ applySize(); document.documentElement.addEventListener('ld-look', () => sceneLoo
 
 // ---------- app state ----------
 const S = { cfg: null, st: null, projects: [], gpu: null, maint: null, audit: [], chat: [], ai: null, view: 'overview', live: false, es: null, calls: null, keys: null, aiProjects: null, settings: null, repo: null, demo: false };
-const VIEWS = ['all', 'overview', 'computer', 'services', 'gpu', 'ai', 'projects', 'next', 'github', 'folio', 'models', 'settings', 'setup'];
+const VIEWS = ['all', 'overview', 'computer', 'services', 'gpu', 'ai', 'projects', 'board', 'github', 'folio', 'models', 'settings', 'setup'];
 // The menu: six places, and a seventh once computers are linked. Pages that belong together share one, with tabs of their own.
-const NAV = [['home', 'home'], ['computer', 'screen'], ['services', 'server'], ['gpu', 'chip'], ['ai', 'chat'], ['projects', 'folder'], ['all', 'link']]; const PLACE = { overview: 'home', next: 'projects', models: 'projects', github: 'projects', folio: 'projects' }; const placeOf = (v) => PLACE[v] || v;
+const NAV = [['home', 'home'], ['computer', 'screen'], ['services', 'server'], ['gpu', 'chip'], ['ai', 'chat'], ['projects', 'folder'], ['all', 'link']]; const PLACE = { overview: 'home', board: 'projects', models: 'projects', github: 'projects', folio: 'projects' }; const placeOf = (v) => PLACE[v] || v;
 const navName = (k) => t({ home: 'nav_home', gpu: 'nav_gpu', all: 'nav_all' }[k] || k); const together = () => Boolean(S.cfg.linked || AT);
 const tabsOf = (label, list) => html`<nav class="subtabs glass" aria-label="${label}">${list.map(([href, text, on]) => html`<a href="${href}" class="${on ? 'on' : ''}" ${on ? raw('aria-current="page"') : ''}>${text}</a>`)}</nav>`;
-let tabsAs = ''; const tabSig = () => [S.view, S.projects.length, S.st ? nowCount() : 0, repos()?.length, works().length, S.repo?.site].join(); const place = (ic, name, n) => html`${icon(ic)}${name}${n ? html` <span class="n">${n}</span>` : ''}`; // all of them here, what to do now, and the other places a project can be in
-const projectTabs = (cur) => { tabsAs = tabSig(); return tabsOf(t('projects'), [['#projects', place('screen', hereName(), S.projects.length), cur === 'projects'], ['#next', place('check', t('pj_now'), S.st ? nowCount() : 0), cur === 'next'], ['#github', place('branch', 'GitHub', repos()?.length), cur === 'github'], ...(S.repo?.site || cur === 'folio' ? [['#folio', place('globe', t('pf_t'), works().length), cur === 'folio']] : []), ['#models', t('models'), cur === 'models']]); };
+let tabsAs = ''; const tabSig = () => [S.view, S.projects.length, repos()?.length, works().length, S.repo?.site].join(); const place = (ic, name, n) => html`${icon(ic)}${name}${n ? html` <span class="n">${n}</span>` : ''}`; // the three places a project can be in
+const projectTabs = (cur) => { tabsAs = tabSig(); return tabsOf(t('projects'), [['#projects', place('screen', hereName(), S.projects.length), ['projects', 'board'].includes(cur)], ['#github', place('branch', 'GitHub', repos()?.length), cur === 'github'], ...(S.repo?.site || cur === 'folio' ? [['#folio', place('globe', t('pf_t'), works().length), cur === 'folio']] : []), ['#models', t('models'), cur === 'models']]); };
 // whether there is a portfolio is known a moment after the page: its tab is put in without drawing the page again
 function tabsLate() { const el = S.view === 'projects' || PLACE[S.view] === 'projects' ? $('#view > .subtabs') : null; if (!el || tabsAs === tabSig()) return; const box = document.createElement('div'); box.innerHTML = projectTabs(S.view).s; el.replaceWith(box.firstElementChild); }
 
@@ -178,7 +179,7 @@ function connect() {
   es.addEventListener('pulse', (e) => { S.pulse = JSON.parse(e.data); pulse(); });
   es.addEventListener('share', (e) => sharePush(JSON.parse(e.data)));
   es.addEventListener('ai', (e) => { const x = JSON.parse(e.data); agentsPush(x); askPush(x); batchPush(); });
-  es.addEventListener('projects', (e) => { S.projects = JSON.parse(e.data); if (['projects', 'next'].includes(S.view)) schedule(); });
+  es.addEventListener('projects', (e) => { S.projects = JSON.parse(e.data); if (['projects', 'board'].includes(S.view)) schedule(); });
   es.onerror = () => { setLive(false); if (es.readyState === 2 && S.es === es) setTimeout(() => { if (S.es === es && !document.hidden) connect(); }, 5000); }; // refused for good: ask again ourselves
 }
 // A browser allows six connections per address, and each open page holds one for
@@ -195,11 +196,11 @@ function setLive(on) {
 
 async function loadSide() {
   const jobs = [api('/api/gpu').then((r) => { if (r.ok) S.gpu = r.data; })];
-  const checks = Boolean($('#upChecks')); if (['projects', 'next', 'github'].includes(S.view) || checks || !S.projects.length) jobs.push(api('/api/projects').then((r) => { if (r.ok) { S.projects = r.data; S.gotProjects = true; } }));
+  const checks = Boolean($('#upChecks')); if (['projects', 'board', 'github'].includes(S.view) || checks || !S.projects.length) jobs.push(api('/api/projects').then((r) => { if (r.ok) { S.projects = r.data; S.gotProjects = true; } }));
   if (S.view === 'overview') jobs.push(api('/api/projects/todos').then((r) => { if (r.ok) { S.todos = r.data.todos; S.here = r.data.local; } }));
   if (PLACE[S.view] === 'projects' || S.view === 'projects') ghLoad(() => { tabsLate(); schedule(); });
   if (['github', 'folio', 'models'].includes(S.view)) jobs.push(api('/api/repofolio').then((r) => { if (r.ok) S.repo = r.data; }));
-  if (['projects', 'next'].includes(S.view) || (S.view === 'overview' && !S.repo)) jobs.push(api('/api/ai/projects').then((r) => { if (r.ok) S.aiProjects = r.data; }), api('/api/repofolio').then((r) => { if (r.ok) S.repo = r.data; }), api('/api/projects/groups').then((r) => { if (r.ok) S.groups = r.data; }));
+  if (['projects', 'board'].includes(S.view) || (S.view === 'overview' && !S.repo)) jobs.push(api('/api/ai/projects').then((r) => { if (r.ok) S.aiProjects = r.data; }), api('/api/repofolio').then((r) => { if (r.ok) S.repo = r.data; }), api('/api/projects/groups').then((r) => { if (r.ok) S.groups = r.data; }));
   if (checks) jobs.push(api('/api/maintenance').then((r) => { if (r.ok) S.maint = r.data; }), api('/api/audit').then((r) => { if (r.ok) S.audit = r.data; }));
   await Promise.allSettled(jobs); S.sided = true; tabsLate();
   schedule();
@@ -219,7 +220,7 @@ function route(anew = false) {
   if (v === 'maint') { window.history.replaceState(null, '', '#computer'); v = 'computer'; } if (v === 'assistant') { const back = $('#view')?.childElementCount && before ? before : 'overview'; window.history.replaceState(null, '', `#${back}`); openAsk(); if ($('#view')?.childElementCount) return; v = back; }
   S.view = VIEWS.includes(v) ? v : 'overview';
   document.querySelectorAll('.shell a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === placeOf(S.view)));
-  if (anew !== true && S.view === before && ((PICK[S.view] && ($('#view .split, #foPage, #pjPage') || (S.view === 'all' && allStay()))) || (rig() && partAt().page === S.page && $('#view').childElementCount))) { PICK[S.view]?.(); askTick(); return sceneUpdate(); }
+  if (anew !== true && S.view === before && ((PICK[S.view] && ($('#view .split, #foPage') || (S.view === 'all' && allStay()))) || (rig() && partAt().page === S.page && $('#view').childElementCount))) { PICK[S.view]?.(); askTick(); return sceneUpdate(); }
   const view = $('#view'); view.onclick = null; S.page = partAt().page;
   set(view, SKELETON[S.view]()); view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
   BIND[S.view]?.();
@@ -249,7 +250,7 @@ const SKELETON = {
     <section class="glass card"><h2>${t('services')}<span class="spacer"></span><a class="h-a" href="#services">${t('manage')} →</a></h2><div class="stiles" id="svcList"></div></section>
     <div class="grid two">
       <section class="glass card"><h2>${t('scheduler')}<span class="spacer"></span><span id="modePill"></span></h2><div id="schedBox"></div></section>
-      <section class="glass card"><h2>${t('next_t')}<span class="spacer"></span><a class="h-a" href="#next">${t('nx_all')} →</a></h2><div class="load" id="nextBox"></div></section>
+      <section class="glass card"><h2>${t('next_t')}<span class="spacer"></span><a class="h-a" href="#projects">${t('nx_all')} →</a></h2><div class="load" id="nextBox"></div></section>
       <section class="glass card" id="peersCard" hidden><h2>${t('machines')}<span class="spacer"></span><a class="btn sm" id="allLink" href="#all">${t('all_t')}</a></h2><div class="list" id="peersBox"></div></section>
       <section class="glass card" id="digestCard" hidden><h2>${t('digest')}</h2><div id="digestBox"></div></section>
     </div></div>`,
@@ -266,7 +267,7 @@ const SKELETON = {
     <section class="glass card"><h2>${t('windows')}</h2><div id="weekBox"></div><div id="nlBox" class="mt"></div><div id="winEditor" class="mt"></div><div id="sugBox" class="mt"></div></section>
     <section class="glass card">${fold('g-wl', t('workloads'), html`<div class="scroll-x" id="wlBox"></div>`)}${fold('g-proc', t('per_process'), html`<div class="scroll-x" id="procBox"></div>`)}${fold('g-lease', t('leases'), html`<div id="leaseBox"></div>`)}${fold('g-log', t('sched_log'), html`<div class="list" id="logBox"></div>`)}</section></div>`,
   projects: () => html`${projectTabs('projects')}${projectsSkeleton()}`,
-  next: () => html`${projectTabs('next')}${nextSkeleton()}`,
+  board: () => html`${projectTabs('board')}${boardSkeleton()}`,
   github: () => html`${projectTabs('github')}${ghSkeleton()}`,
   ai: () => { const [, a, b] = location.hash.split('/'); if (a === 'job' && b) return html`${aiTabs('jobs')}<div class="stack aip">${jobSkeleton()}</div>`; const tab = ['jobs', 'use', 'keys'].includes(a) ? a : 'talk'; return html`${aiTabs(tab)}<div class="stack aip">${tab === 'use' ? aiSkeleton() : tab === 'keys' ? html`${toolsSkeleton()}${aiKeysSkeleton()}` : agentsSkeleton(tab)}</div>`; },
   folio: () => html`${projectTabs('folio')}${folioSkeleton()}`,
@@ -292,7 +293,7 @@ const UPDATE = {
   computer() { computerUpdate(); maint(); },
   gpu() { vramHero(); schedBox(); orderBox(); history(); workloads(); procs(); week(); leases(); schedLog(); const sw = $('#enforceSw'); if (sw && S.gpu) sw.checked = Boolean(S.gpu.enforce); },
   projects() { projects(); tabsLate(); },
-  next() { projects(); tabsLate(); },
+  board() { allCards(); tabsLate(); },
   github() { ghView(); },
   folio() { folio(); },
   ai() {},
@@ -310,7 +311,7 @@ const BIND = {
   settings() { loadSettings(); selfSettings(); },
   models() { modelsBind(); loadModels(); },
   projects() { projectsBind(); },
-  next() { nextBind(); },
+  board() { boardBind(); },
   github() { ghBind(); },
   folio() { folioBind(); },
   gpu() {

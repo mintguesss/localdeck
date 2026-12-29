@@ -71,7 +71,8 @@ web/opening.js           what is shown until the first true picture is there (dr
 web/github.js            where a project lives: the GitHub page, the map of the three places, the line on each project
 web/selfup.js            the switch for automatic updates, and the word that a new version is there
 web/board.js             all projects of this computer on one page, with what one can do on each card
-web/projects.js          one project, and the page with what to do now
+web/projects.js          the projects page: the list, what to do now, one project
+web/inside.js            what is inside a project: its folders, README, languages and commands (read by src/inside.js)
 web/folio.js             the portfolio: its page, the strip on the projects page, the picture in a project
 web/guide.js             the guide: topics.js (what there is and what each step points at), movies.js (the films, drawn in SVG), tour.js (dims the page and lights one element after the other)
 ```

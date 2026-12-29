@@ -25,14 +25,16 @@ export const short = (s, max = 90) => { const x = String(s || '').replace(/\s+/g
 export function firstLine(text) {
   let code = false; for (const l of String(text).replace(/^\uFEFF/, '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
     if (/^\s*```/.test(l)) { code = !code; continue; } if (code || /^\s*(#|!|\||[-*+] |\d+\. |-{3,}|={3,}|\[!|\[?!\[)/.test(l)) continue;
-    const x = l.replace(/<[^>]+>/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`>]/g, '').trim(); if (x.length < (/[\u4e00-\u9fff]/.test(x) ? 6 : 12) || /^(english|繁體中文|简体中文|日本語)\b.{0,40}$/i.test(x) || /^[\s·|/•-]*$/.test(x)) continue; return short(x);
+    const x = l.replace(/<[^>]+>/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`>]/g, '').trim(); if (x.length < ((x.match(/[\u4e00-\u9fff]/g) || []).length > 3 ? 6 : 12) || /^(english|繁體中文|简体中文|日本語)\b.{0,40}$/i.test(x) || /^[\s·|/•-]*$/.test(x) || /^[\s·|/•-]*((english|繁體中文|繁体中文|简体中文|簡體中文|中文|日本語|한국어|español|français|deutsch|русский|português)[\s·|/•-]*){2,}$/i.test(x)) continue; return short(x);
   } return '';
 }
 const seen = new Map(); // folder → { at, v }
+// a plain web page says it in its head
+const headLine = (h) => short((h.match(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']{4,})/i)?.[1] || h.match(/<title[^>]*>([^<]{3,})/i)?.[1] || '').replace(/&amp;/g, '&').replace(/&[a-z#0-9]+;/gi, ' '));
 export function aboutProject(dir, now = Date.now()) {
-  if (!dir) return null; const old = seen.get(dir); if (old && now - old.at < 30 * 60000) return old.v; let pkg = ''; try { pkg = JSON.parse(read(path.join(dir, 'package.json'), 200000)).description || ''; } catch { /* none, or not JSON */ }
+  if (!dir) return null; const old = seen.get(dir); if (old && now - old.at < 30 * 60000) return old.v; let pkg = ''; try { pkg = JSON.parse(read(path.join(dir, 'package.json'), 200000)).description || ''; } catch { /* none, or not JSON */ } pkg ||= read(path.join(dir, 'pyproject.toml'), 20000).match(/^description\s*=\s*["'](.+?)["']\s*$/m)?.[1] || '';
   const zh = ['README.zh-TW.md', 'README.zh.md', 'README_zh.md'].map((f) => firstLine(read(path.join(dir, f)))).find(Boolean) || ''; const main = firstLine(read(path.join(dir, 'README.md'))); const cjk = /[\u4e00-\u9fff]/.test(main);
-  const v = { zh: zh || (cjk ? main : '') || short(pkg) || main, en: short(pkg) || main || zh }; const out = v.zh || v.en ? v : null; seen.set(dir, { at: now, v: out }); return out;
+  const v = { zh: zh || (cjk ? main : '') || short(pkg) || main, en: short(pkg) || main || zh }; if (!v.zh && !v.en) v.zh = v.en = headLine(read(path.join(dir, 'index.html'), 8000)); const out = v.zh || v.en ? v : null; seen.set(dir, { at: now, v: out }); return out;
 }
 export function aboutOf(s) {
   if (s.about) return { zh: s.about, en: s.aboutEn || s.about }; // aboutEn: the demo speaks both languages
