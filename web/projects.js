@@ -3,8 +3,8 @@
 // across all projects and the things that need a hand, with the button next to them.
 // All projects side by side are in board.js, what is inside one of them in inside.js.
 import { t } from './i18n.js';
-import { folioPicture, folioStrip } from './folio.js';
-import { secret, trail, whereMap } from './github.js';
+import { folioOf, folioStrip } from './folio.js';
+import { secret, whereMap } from './github.js';
 import { $, S, html, raw, set, ago, pill, toast, api, dialog, svcState, act, showLogExplain, bytes, PROVIDER_LABEL } from './app.js';
 import { handOver } from './agents.js';
 import { icon } from './icons.js';
@@ -12,11 +12,11 @@ import { shortModel } from './story.js';
 import { rig } from './scene.js';
 import { hills } from './pictures.js';
 import { board, fromBoard, vscode } from './board.js';
-import { aboutP, aboutText, folders, insideAsked, insideClick, insideLoad, madeOf, numbers, readme } from './inside.js';
+import { aboutP, aboutText, coverP, folders, glance, insideAsked, insideClick, insideLoad, madeOf, readme } from './inside.js';
 
 const listText = (l) => l.join(document.documentElement.lang === 'en' ? ', ' : '、');
 export const STAGES = ['active', 'maintenance', 'paused', 'done', 'archived']; export const ORDER = ['active', 'maintenance', 'none', 'paused', 'done', 'archived'];
-export const W = { sel: null, q: '', detail: {}, busy: null, ways: {}, pv: {}, tab: {} }; // what this page remembers
+export const W = { sel: null, q: '', detail: {}, busy: null, ways: {}, pv: {}, tab: {}, show: {} }; // what this page remembers
 export const repoFor = (p) => S.repo?.byProject?.[p.id];
 // What the portfolio site says about a project. Only there when a site is set.
 const pfOf = (p) => (S.repo?.site && repoFor(p)?.on ? repoFor(p) : null); const hostOf = (u) => { try { const x = new URL(u); return x.host + x.pathname.replace(/\/+$/, ''); } catch { return u; } };
@@ -68,9 +68,8 @@ const todoRow = (p, x, tag) => html`<div class="todo ${x.doneAt ? 'past' : ''}">
 
 // ---------- the list ----------
 function listItem(p) {
-  const todo = openTodos(p); const g = p.git || {}; const run = runs(p);
-  const sub = todo[0] ? todo[0].text : g.ahead ? t('ahead', { n: g.ahead }) : g.changed || g.untracked ? t('changed', { n: (g.changed || 0) + (g.untracked || 0) }) : aboutP(p) || g.lastCommitSubject || t('no_git');
-  return html`<a class="li ${W.sel === p.id ? 'on' : ''}" href="#projects/${p.id}" ${W.sel === p.id ? raw('aria-current="true"') : ''}><span class="li-d ${run ? 'run' : g.ahead ? 'warn' : ''}" title="${run ? t('running_here') : ''}"></span><span class="li-n ellipsis">${p.name}${secret(p) ? html`<i class="pf-g" title="${t('gh_private')}">${icon('lock')}</i>` : p.git && !p.git.remote ? html`<i class="pf-g here" title="${t('wh_only')}">${icon('screen')}</i>` : ''}${pfOf(p) ? html`<i class="pf-g ${siteBad(p) ? 'bad' : ''}" title="${t(siteBad(p) ? 'pf_down' : 'pf_on')}">${icon('globe')}</i>` : ''}</span><span class="li-t">${todo.length ? html`<span class="cnt">${todo.length}</span>` : g.lastCommitAt ? ago(g.lastCommitAt) : ''}</span><span class="li-s ellipsis">${todo[0] ? '→ ' : ''}${sub}</span>${spark(p.weeks)}</a>`;
+  const todo = openTodos(p); const g = p.git || {}; const run = runs(p); const sub = todo[0]?.text || (g.ahead ? t('ahead', { n: g.ahead }) : g.changed || g.untracked ? t('changed', { n: (g.changed || 0) + (g.untracked || 0) }) : aboutP(p) || g.lastCommitSubject || '');
+  return html`<a class="li pj ${W.sel === p.id ? 'on' : ''}" href="#projects/${p.id}" title="${sub}" ${W.sel === p.id ? raw('aria-current="true"') : ''}>${coverP(p, 'tiny')}<span class="li-n ellipsis">${p.name}${secret(p) ? html`<i class="pf-g" title="${t('gh_private')}">${icon('lock')}</i>` : ''}${siteBad(p) ? html`<i class="pf-g bad" title="${t('pf_down')}">${icon('globe')}</i>` : ''}</span><span class="li-t">${todo.length ? html`<span class="cnt">${todo.length}</span>` : ''}${run || g.ahead || g.behind ? html`<span class="li-d ${run ? 'run' : 'warn'}" title="${run ? t('running_here') : g.ahead ? t('ahead', { n: g.ahead }) : t('need_pull', { n: g.behind })}"></span>` : ''}</span></a>`;
 }
 function drawList() {
   const q = W.q.trim().toLowerCase(); const l = S.projects.filter((p) => !q || `${p.name} ${aboutP(p)} ${(p.stack || []).join(' ')} ${homeOf(p.name)}`.toLowerCase().includes(q));
@@ -80,9 +79,8 @@ function drawList() {
 // ---------- right side: all projects ----------
 const range = () => { const l = S.projects.filter((p) => p.weeks?.some(Boolean)).sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt)).slice(0, 8); return l.length > 1 ? html`<section class="d-s"><h3>${t('pi_weeks')}</h3>${hills(l)}</section>` : ''; };
 function portfolio(p) {
-  if (!S.repo?.site) return ''; const r = pfOf(p); const head = html`<h3>${t('pf_t')}</h3>`; if (!r) return html`<section class="d-s">${head}<p class="muted">${t(!p.git?.remote ? 'pf_no_remote' : secret(p) ? 'pf_private' : 'pf_off')}</p></section>`;
-  return html`<section class="d-s">${head}${folioPicture(p)}${(r.deployments || []).map((d) => html`<div class="svl">${siteDot(d)}<div class="grow"><b class="pf-u">${out(d.url, hostOf(d.url))}</b><div class="faint">${pfState(d)}</div></div></div>`)}
-    ${(r.about || r.summary) && (r.about || r.summary) !== aboutP(p) ? html`<blockquote class="pf-q">${r.about || r.summary}</blockquote>` : html`<p class="muted">${t('pf_same')}</p>`}<p class="pf-f">${out(r.page, t('pf_page'))} <span class="faint">${t('pf_at', { x: ago(S.repo.siteAt) })}</span></p></section>`;
+  if (!S.repo?.site) return ''; const r = pfOf(p); const head = html`<h3>${t('pf_t')}</h3>`; if (!r) return html`<section class="d-s">${head}<p class="muted">${t(!p.git?.remote ? 'pf_no_remote' : secret(p) ? 'pf_private' : 'pf_off')}</p></section>`; const say = r.about || r.summary;
+  return html`<section class="d-s">${head}${say && say !== aboutP(p) ? html`<blockquote class="pf-q">${say}</blockquote>` : ''}<p class="pf-f">${out(r.page, t('pf_page'))} <span class="faint">${t('pf_at', { x: ago(S.repo.siteAt) })}</span></p></section>`;
 }
 function overview() {
   const nd = needs(); const td = S.projects.flatMap((p) => openTodos(p).map((x) => ({ p, x }))).sort((a, b) => ORDER.indexOf(stageOf(a.p)) - ORDER.indexOf(stageOf(b.p)));
@@ -92,7 +90,7 @@ function overview() {
       ${td.length ? td.slice(0, 12).map(({ p, x }) => todoRow(p, x, true)) : html`<p class="muted">${t('todos_empty')}</p>`}
       <form class="add" data-tadd=""><select name="p" aria-label="${t('project')}">${sorted.map((p) => html`<option value="${p.id}">${p.name}</option>`)}</select><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form></section>
     <section class="d-s"><h3>${t('needs_hand')}${nd.length ? html` <span>${nd.length}</span>` : ''}</h3>${nd.length ? html`${nd.slice(0, 8).map((x) => needRow(x))}${nd.length > 8 ? html`<p class="faint">${t('and_more', { n: nd.length - 8 })}</p>` : ''}` : html`<p class="muted">${t('needs_none')}</p>`}</section>
-    <section class="d-s"><h3>${t('pj_recent')}</h3>${recent.map((p) => html`<a class="rec plainlink" href="#projects/${p.id}"><b class="ellipsis">${p.name}</b><span class="ellipsis muted">${p.git.lastCommitSubject}</span>${rig() ? spark(p.weeks) : ''}<span class="faint">${ago(p.git.lastCommitAt)}</span></a>`)}</section>`;
+    <section class="d-s"><h3>${t('pj_recent')}</h3><div class="cvrs">${recent.map((p) => html`<a href="#projects/${p.id}" title="${p.git.lastCommitSubject}">${coverP(p)}<b class="ellipsis">${p.name}</b><small>${ago(p.git.lastCommitAt)}</small></a>`)}</div></section>`;
 }
 
 // ---------- run it here ----------
@@ -134,26 +132,29 @@ const runningNow = () => { const l = S.projects.filter((p) => pvLive(pvOf(p.id))
 // ---------- right side: one project ----------
 const FILE_KIND = { new: '+', changed: '±', deleted: '−', moved: '→', conflict: '!' };
 function one(p) {
-  const d = W.detail[p.id]; const g = p.git || {}; const r = repoFor(p); const sv = svcOf(p); const td = openTodos(p); const past = todosOf(p).filter((x) => x.doneAt); const full = (g.remote || '').match(/github\.com[:/]+([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]; const site = siteOf(p);
+  const d = W.detail[p.id]; const g = p.git || {}; const sv = svcOf(p); const td = openTodos(p); const past = todosOf(p).filter((x) => x.doneAt); const full = (g.remote || '').match(/github\.com[:/]+([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]; const site = siteOf(p);
   const ai = S.aiProjects?.find((x) => x.id === p.id)?.providers || []; const mine = (S.models?.groups || []).filter((m) => m.uses?.some((u) => u.project === p.name)); const s = p.size; const cats = s ? Object.entries(s.totals).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]) : []; const top = cats.slice(0, 3); const gh = d?.github; const nd = needs().filter((x) => x.p.id === p.id && x.act);
-  const files = d?.files || [];
+  const files = d?.files || []; const w = folioOf(p); const live = pfOf(p)?.deployments?.[0]; const dk = (ic, text, attr, href) => (href ? html`<a class="dk" href="${href}" ${raw(attr)}><i>${icon(ic)}</i>${text}</a>` : html`<button type="button" class="dk" ${raw(attr)}><i>${icon(ic)}</i>${text}</button>`); const id = `data-p="${p.id}"`; const blank = 'target="_blank" rel="noopener"';
+  const about = readme(p); const tabs = [['files', 'folder', t('in_folders')], ...(about ? [['read', 'file', t('in_readme')]] : []), ...(g.isRepo ? [['past', 'clock', t('in_past')]] : []), ['made', 'chip', t('in_made_t')]]; const cur = tabs.some(([k]) => k === W.show[p.id]) ? W.show[p.id] : 'files';
+  const TAB = {
+    files: () => folders(p, files), read: () => about,
+    past: () => html`<section class="d-s">${p.weeks?.some(Boolean) ? html`<div class="ph-w">${spark(p.weeks, 'wide')}<div class="ends"><span>${t('weeks_ago', { n: p.weeks.length })}</span><span>${t('this_week')}</span></div></div>` : ''}${!d ? html`<div class="load" style="min-height:8rem"></div>` : html`<ol class="tl">${d.commits.map((c) => html`<li class="${c.waiting ? 'wait' : ''}"><span class="grow">${c.subject}${c.waiting ? html` <em>${t('not_pushed')}</em>` : ''}</span><time>${ago(c.at)}</time></li>`)}</ol>`}</section>`,
+    made: () => html`<div class="ph-m">${madeOf(p)}
+      ${ai.length || mine.length ? html`<section class="d-s"><h3>AI</h3>${ai.map((x) => html`<div class="aiu"><b>${x.id === 'local' ? t('local_models') : PROVIDER_LABEL[x.id] || x.id}</b> ${(x.models || []).slice(0, 4).map((m) => modelTag(m))}${x.where?.[0] ? html`<div class="faint ellipsis">${x.where[0].file}</div>` : ''}</div>`)}${mine.slice(0, 6).map((m) => html`<a class="ml plainlink" href="#models/${encodeURIComponent(m.name)}"><span class="ellipsis">${m.name}</span><span class="faint">${m.role ? t(`role_${m.role}`) : ''}</span></a>`)}</section>` : ''}
+      ${s ? html`<section class="d-s"><h3>${t('size')} <span>${bytes(s.total)}</span></h3><div class="mono">${top.map(([, v], i) => html`<i class="t${i}" style="flex:${v}"></i>`)}<i class="tr" style="flex:${Math.max(0, s.total - top.reduce((a, [, v]) => a + v, 0))}"></i></div><p class="muted">${listText(top.map(([k, v]) => `${t(`cat_${k}`)} ${bytes(v)}`))}</p></section>` : ''}
+      ${portfolio(p)}<section class="d-s"><h3>${t('in_where')}</h3><p class="faint path">${p.path}</p><button type="button" class="linkbtn faint" data-phide="${p.id}">${t('hide_this')}</button></section></div>`,
+  };
   return html`<a class="backlink ${W.from ? 'on' : ''}" href="${W.from ? '#board' : '#projects'}">${icon('back')} ${t(W.from ? 'pj_all' : 'pj_now')}</a>
-    <header class="d-h"><div class="grow"><h1>${p.name}</h1><p>${aboutText(p)} <button type="button" class="in-e" data-about="${p.id}" title="${t('in_say')}" aria-label="${t('in_say')}">${icon('edit')}</button></p></div><select class="stage" data-stage="${p.id}" aria-label="${t('move_to')}">${ORDER.filter((k) => k !== 'none' || stageOf(p) === 'none').map((k) => html`<option value="${k}" ${k === stageOf(p) ? raw('selected') : ''}>${t(`stg_${k}`)}</option>`)}</select></header>${trail(p)}
-    <div class="d-a">${previewButton(p, Boolean(site))}<button class="btn" data-ai="${p.id}">${icon('spark')} ${t('to_ai')}</button>${S.here ? html`<a class="btn" href="${vscode(p)}">${icon('code')} VS Code</a><button class="btn" data-open="folder" data-p="${p.id}">${icon('folder')} ${t('open_folder')}</button><button class="btn" data-open="terminal" data-p="${p.id}">${icon('terminal')} ${t('open_terminal')}</button>` : ''}${site ? html`<a class="btn" href="${site}" target="_blank" rel="noopener">${icon('globe')} ${t('open_site')}</a>` : ''}${full ? html`<a class="btn" href="https://github.com/${full}" target="_blank" rel="noopener">${icon('branch')} GitHub</a>` : ''}</div>${previewCard(p)}${numbers(p)}
+    <header class="ph"><div class="ph-c">${w ? html`<a href="#folio/${encodeURIComponent(w.id)}" aria-label="${t('pf_t')}: ${w.name}">${coverP(p, 'big')}</a>` : coverP(p, 'big')}${live ? html`<p class="ph-s" title="${pfState(live)}">${siteDot(live)}${out(live.url, hostOf(live.url))}${live.ok === false ? html` <b>${pfState(live)}</b>` : ''}</p>` : ''}</div>
+      <div class="ph-t"><div class="ph-n"><h1>${p.name}</h1><select class="stage" data-stage="${p.id}" aria-label="${t('move_to')}">${ORDER.filter((k) => k !== 'none' || stageOf(p) === 'none').map((k) => html`<option value="${k}" ${k === stageOf(p) ? raw('selected') : ''}>${t(`stg_${k}`)}</option>`)}</select></div><p class="ph-d">${aboutText(p)} <button type="button" class="in-e" data-about="${p.id}" title="${t('in_say')}" aria-label="${t('in_say')}">${icon('edit')}</button></p>
+        <div class="d-a">${previewButton(p, Boolean(site))}${dk('spark', t('to_ai'), `data-ai="${p.id}"`)}${S.here ? html`${dk('code', 'VS Code', '', vscode(p))}${dk('folder', t('open_folder'), `data-open="folder" ${id}`)}${dk('terminal', t('open_terminal'), `data-open="terminal" ${id}`)}` : ''}${site ? dk('globe', t('open_site'), blank, site) : ''}${full ? dk(secret(p) ? 'lock' : 'branch', 'GitHub', blank, `https://github.com/${full}`) : ''}</div>${glance(p)}</div></header>${previewCard(p)}
     <div class="d-c in"><section class="d-s" id="pjTodo"><h3>${t('todos')}</h3>${td.map((x) => todoRow(p, x))}
         <form class="add" data-tadd="${p.id}"><input name="text" maxlength="300" placeholder="${t('todo_ph')}" aria-label="${t('todo_ph')}" autocomplete="off"><button class="btn sm primary">${t('add')}</button></form>${past.length ? html`<div class="mt-xs">${past.slice(-5).map((x) => todoRow(p, x))}</div>` : ''}</section>
-    <div>${folders(p, files)}${readme(p)}
-      <section class="d-s"><h3>${t('commits')}</h3>${!g.isRepo ? html`<p class="muted">${t('fd_no_git')}</p>` : !d ? html`<div class="load" style="min-height:8rem"></div>` : html`<ol class="tl">${d.commits.map((c) => html`<li class="${c.waiting ? 'wait' : ''}"><span class="grow">${c.subject}${c.waiting ? html` <em>${t('not_pushed')}</em>` : ''}</span><time>${ago(c.at)}</time></li>`)}</ol>`}</section></div>
+    <div><nav class="ph-tabs" aria-label="${p.name}">${tabs.map(([k, ic, text]) => html`<button type="button" class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}" data-show="${k}" data-p="${p.id}">${icon(ic)}${text}</button>`)}</nav>${TAB[cur]()}</div>
     <aside>
       ${g.isRepo ? html`<section class="d-s"><h3>${t('sync')}</h3>${nd.length ? nd.map((x) => needRow(x, false)) : ''}${files.length ? html`<p>${t('unfinished', { n: files.length + (d.more || 0) })}</p><ul class="files">${files.slice(0, 7).map((f) => html`<li class="${f.kind}"><i>${FILE_KIND[f.kind]}</i><span class="ellipsis" title="${f.path}">${f.path}</span></li>`)}</ul>${files.length > 7 ? html`<p class="faint">${t('and_more', { n: files.length - 7 + (d.more || 0) })}</p>` : ''}` : !nd.length ? html`<p class="okline">${icon('check')} ${g.remote ? t('all_synced') : t('only_here')}</p>` : ''}
         ${gh ? html`<p class="ghl">${gh.checks ? html`<span class="${['failure', 'error'].includes(gh.checks) ? 'bad' : 'fine'}">${t(`checks_${['failure', 'error'].includes(gh.checks) ? 'bad' : gh.checks === 'success' ? 'ok' : 'run'}`)}</span>` : ''}<a href="https://github.com/${full}/issues" target="_blank" rel="noopener">${t('n_issues', { n: gh.issues })}</a><a href="https://github.com/${full}/pulls" target="_blank" rel="noopener">${t('n_prs', { n: gh.prs })}</a></p>` : ''}</section>` : ''}
-      ${sv.length ? html`<section class="d-s"><h3>${t('services')}</h3>${sv.map((x) => { const k = svcState(x); const up = S.st.statuses?.[x.id]?.up; return html`<div class="svl"><span class="li-d ${up ? 'run' : ''}"></span><div class="grow"><b>${x.name || x.id}</b><div class="faint">${k.label}${x.ports?.length ? ` · ${x.ports.join(', ')}` : ''}</div></div>${x.self ? '' : html`<button class="btn sm" data-act="${up ? 'restart' : 'start'}" data-id="${x.id}">${t(up ? 'restart' : 'start')}</button>`}</div>`; })}</section>` : ''}
-      ${madeOf(p)}
-      ${portfolio(p)}
-      ${p.weeks?.some(Boolean) ? html`<section class="d-s"><h3>${t('activity')}</h3>${spark(p.weeks, 'wide')}<div class="ends"><span>${t('weeks_ago', { n: p.weeks.length })}</span><span>${t('this_week')}</span></div></section>` : ''}
-      ${s ? html`<section class="d-s"><h3>${t('size')} <span>${bytes(s.total)}</span></h3><div class="mono">${top.map(([, v], i) => html`<i class="t${i}" style="flex:${v}"></i>`)}<i class="tr" style="flex:${Math.max(0, s.total - top.reduce((a, [, v]) => a + v, 0))}"></i></div><p class="muted">${listText(top.map(([k, v]) => `${t(`cat_${k}`)} ${bytes(v)}`))}</p></section>` : ''}
-      ${ai.length || mine.length ? html`<section class="d-s"><h3>AI</h3>${ai.map((x) => html`<div class="aiu"><b>${x.id === 'local' ? t('local_models') : PROVIDER_LABEL[x.id] || x.id}</b> ${(x.models || []).slice(0, 4).map((m) => modelTag(m))}${x.where?.[0] ? html`<div class="faint ellipsis">${x.where[0].file}</div>` : ''}</div>`)}${mine.slice(0, 6).map((m) => html`<a class="ml plainlink" href="#models/${encodeURIComponent(m.name)}"><span class="ellipsis">${m.name}</span><span class="faint">${m.role ? t(`role_${m.role}`) : ''}</span></a>`)}</section>` : ''}
-      <section class="d-s"><p class="faint path">${p.path}</p><button class="linkbtn faint" data-phide="${p.id}">${t('hide_this')}</button></section></aside></div>`;
+      ${sv.length ? html`<section class="d-s"><h3>${t('services')}</h3>${sv.map((x) => { const k = svcState(x); const up = S.st.statuses?.[x.id]?.up; return html`<div class="svl"><span class="li-d ${up ? 'run' : ''}"></span><div class="grow"><b>${x.name || x.id}</b><div class="faint">${k.label}${x.ports?.length ? ` · ${x.ports.join(', ')}` : ''}</div></div>${x.self ? '' : html`<button class="btn sm" data-act="${up ? 'restart' : 'start'}" data-id="${x.id}">${t(up ? 'restart' : 'start')}</button>`}</div>`; })}</section>` : ''}</aside></div>`;
 }
 
 // ---------- draw and bind ----------
@@ -196,7 +197,7 @@ async function submit(e) {
 export { click as projectsClick };
 async function click(e) {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset; const p = d.p && find(d.p);
-  if (insideClick(d)) return; if (d.tdel) return tick(d.p, { op: 'remove', item: d.tdel });
+  if (d.show) { W.show[d.p] = d.show; projects(); return $(`.ph-tabs [data-show="${d.show}"]`)?.focus({ preventScroll: true }); } if (insideClick(d)) return; if (d.tdel) return tick(d.p, { op: 'remove', item: d.tdel });
   if (d.ai) return handOver({ kind: 'ask', project: d.ai }); if (d.aitodo) return handOver({ kind: 'todo', project: d.p, item: d.aitodo }); if (d.aisvc) return handOver({ kind: 'service', service: d.aisvc });
   if (d.act) return act(d.id, d.act);
   if (d.log) return showLogExplain(d.log);

@@ -28,7 +28,6 @@ export function folioStrip() {
 }
 // beside one project: what the public sees of it
 export const folioOf = (p) => works().find((w) => w.local === p.id) || works().find((w) => w.fullName === S.repo?.byProject?.[p.id]?.fullName) || null;
-export const folioPicture = (p) => { const w = folioOf(p); return w?.picture && !W.gone.has(w.id) ? html`<a class="fo-one" href="#folio/${encodeURIComponent(w.id)}" aria-label="${t('pf_t')}: ${w.name}">${picture(w, 'big')}</a>` : ''; };
 
 export const folioSkeleton = () => html`<div class="fo" id="foPage"><header class="gh-h fo-lead" id="foLead"></header><section class="glass fo-hero load" id="foHero"></section><nav class="fo-f" id="foBar" aria-label="${t('fo_kinds')}"></nav><div class="fo-g all load" id="foGrid"></div></div>`;
 export function folioBind() { $('#foPage').onclick = (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; W.cat = W.cat === b.dataset.cat ? '' : b.dataset.cat; folio(); }; folioPick(); }

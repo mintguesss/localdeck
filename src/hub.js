@@ -467,7 +467,7 @@ export class Hub extends EventEmitter {
   }
 
   // one line on what a project is: the owner's own words, or what the project says about itself
-  aboutOf(p) { const own = this.config.projectAbout?.[p.path]; if (own) return { zh: own, en: own, own: true }; try { return aboutProject(p.path); } catch { return null; } }
+  aboutOf(p) { const own = this.config.projectAbout?.[p.path]; const cover = this.config.projectCover?.[p.path]; let a = null; if (own) a = { zh: own, en: own, own: true }; else try { a = aboutProject(p.path); } catch { /* nothing to read */ } return cover ? { ...a, cover } : a; }
   async refreshProjects() {
     const turn = this.projectTurn = (this.projectTurn || 0) + 1; // two may overlap: the older one must not put back what it saw first
     const list = discoverProjects(this.config, await this.projectInputs());

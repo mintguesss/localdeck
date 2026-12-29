@@ -183,7 +183,7 @@ export class DemoHub extends Hub {
   }
   demoInside(p) { return demoInside(p); }
   demoFolder(p, at) { return demoFolder(p, at); }
-  aboutOf(p) { const own = this.config.projectAbout?.[p.path]; const x = ABOUT[p.name]; return own ? { zh: own, en: own, own: true } : x ? { zh: x[0], en: x[1] } : null; }
+  aboutOf(p) { const own = this.config.projectAbout?.[p.path]; const x = ABOUT[p.name]; const cover = this.config.projectCover?.[p.path]; const a = own ? { zh: own, en: own, own: true } : x ? { zh: x[0], en: x[1] } : null; return cover ? { ...a, cover } : a; }
   demoDid(p, what) { if (what === 'push') p.git.ahead = 0; else p.git.behind = 0; this.emit('projects', this.projects); }
   async inferSchedule() {}
   async scanAi() {}

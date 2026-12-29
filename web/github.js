@@ -35,13 +35,6 @@ export function whereMap() {
   const l = S.projects; const g = repos(); const w = works(); const lone = l.filter((p) => whereOf(p) === 'here').length; const both = g ? g.filter(localOf).length : 0; const hidden = g ? g.filter((r) => r.private).length : 0; const shown = g ? g.filter(workOf).length : w.length; const join = (n, text) => html`<span class="wh-l">${n ? html`<em>${t(text, { n })}</em>` : ''}</span>`;
   return html`<nav class="wh ${S.repo?.site ? '' : 'two'}" aria-label="${t('wh_map')}">${place('#projects', 'screen', hereName(), l.length, lone ? t('wh_here_n', { n: lone }) : t('wh_here_s'), true)}${join(both, 'wh_both')}${place('#github', 'branch', 'GitHub', g ? g.length : null, !S.gh ? t('gh_wait') : g ? (hidden ? t('wh_gh_s', { n: hidden }) : t('wh_gh_0')) : t('wh_gh_no'))}${S.repo?.site ? html`${join(shown, 'wh_shown')}${place('#folio', 'globe', t('pf_t'), w.length || null, t('wh_pf_s'))}` : ''}</nav>`;
 }
-// the same for one project, in one line
-export function trail(p) {
-  const k = whereOf(p); const r = ghOf(p); const w = folioOf(p); const f = fullOf(p); const hidden = r?.private; const step = (ic, name, text, on, href) => { const x = html`${icon(ic)}<b>${name}</b><span>${text}</span>`; return href ? html`<a class="tr-n ${on ? 'on' : ''}" href="${href}" ${href[0] === '#' ? '' : raw('target="_blank" rel="noopener"')}>${x}</a>` : html`<span class="tr-n ${on ? 'on' : ''}">${x}</span>`; };
-  const gh = { own: () => t(hidden ? 'gh_private' : 'gh_public'), maybe: () => t('tr_yes'), other: () => t('tr_other', { x: f.split('/')[0] }), else: () => t('tr_else'), here: () => t('tr_none') }[k]();
-  return html`<div class="wt" aria-label="${t('wh_map')}">${step('screen', hereName(), t('tr_yes'), true)}<i></i>${step(hidden ? 'lock' : 'branch', 'GitHub', gh, ['own', 'maybe', 'other'].includes(k), f ? `https://github.com/${f}` : '')}${S.repo?.site ? html`<i></i>${step('globe', t('pf_t'), t(w ? 'tr_yes' : hidden ? 'tr_hidden' : 'tr_none_pf'), Boolean(w), w ? `#folio/${encodeURIComponent(w.id)}` : '')}` : ''}</div>`;
-}
-
 // ---------- the page ----------
 export const ghSkeleton = () => html`<div class="gh" id="ghPage"><header class="gh-h" id="ghHead"></header><div class="gh-b load" id="ghBoard"></div></div>`;
 export function ghBind() {

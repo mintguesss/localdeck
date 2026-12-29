@@ -1,13 +1,12 @@
-// All projects of this computer on one page, side by side and as wide as the
-// window. What needs a hand has its button on the card; everything else one can
-// do with a project is behind the ⋯ of its card, so nothing has to be opened
-// first. Finished and put away ones take one line each.
+// All projects of this computer as a wall of covers. The ones being worked on are
+// large, the others small. What needs a hand has its button on the cover; everything
+// else one can do with a project is behind the ⋯, so nothing has to be opened first.
 import { $, S, ago, bytes, html, raw, set } from './app.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
 import { secret } from './github.js';
-import { aboutP, aboutText } from './inside.js';
-import { ORDER, STAGES, days, homeOf, needs, openTodos, paint, more, projectsClick, runs, siteBad, siteOf, spark, stageOf, W } from './projects.js';
+import { aboutP, aboutText, coverP } from './inside.js';
+import { ORDER, STAGES, days, homeOf, needs, openTodos, paint, more, projectsClick, runs, siteBad, siteOf, stageOf, W } from './projects.js';
 
 const SORTS = ['stage', 'recent', 'size', 'name']; const QUIET = ['paused', 'done', 'archived'];
 const B = { q: '', kind: '', sort: 'stage', y: 0, open: '' }; try { const s = localStorage.getItem('ld-pj-sort'); if (SORTS.includes(s)) B.sort = s; } catch { /* private window */ }
@@ -20,20 +19,19 @@ const SORT = { stage: byRecent, recent: byRecent, size: (a, b) => (b.size?.total
 const github = (p) => (p.git?.remote || '').match(/github\.com[:/]+([^/]+\/[^/]+?)(?:\.git)?\/?$/i)?.[1];
 export const vscode = (p) => encodeURI(`vscode://file/${p.path.replace(/\\/g, '/').replace(/^\//, '')}`);
 
-function button(x) {
-  const busy = x.act && W.busy === x.p.id + x.act;
-  if (x.act) return html`<button type="button" class="btn sm" data-do="${x.act}" data-p="${x.p.id}" ${busy ? raw('disabled') : ''}>${busy ? t('working') : x.label}</button>`;
-  if (x.log) return html`<button type="button" class="btn sm" data-log="${x.log}">${x.label}</button>`; if (x.url) return html`<a class="btn sm" href="${x.url}" target="_blank" rel="noopener">${x.label}</a>`;
-  return x.stage ? html`<button type="button" class="btn sm" data-stage-to="${x.stage}" data-p="${x.p.id}">${x.label}</button>` : '';
+// on the cover: the one thing to do, or that it runs, or how many to-dos wait
+const PIC = { push: 'up', pull: 'down' };
+function hand(x, more) {
+  const busy = x.act && W.busy === x.p.id + x.act; const say = html`${icon(PIC[x.act] || x.ic)}${busy ? t('working') : x.label || t('pb_look')}${more ? html` <small>+${more}</small>` : ''}`; const why = raw(`title="${html`${x.text}`.s}"`);
+  if (x.act) return html`<button type="button" class="pb-h2" ${why} data-do="${x.act}" data-p="${x.p.id}" ${busy ? raw('disabled') : ''}>${say}</button>`; if (x.log) return html`<button type="button" class="pb-h2" ${why} data-log="${x.log}">${say}</button>`;
+  if (x.url) return html`<a class="pb-h2" ${why} href="${x.url}" target="_blank" rel="noopener">${say}</a>`; return x.stage ? html`<button type="button" class="pb-h2" ${why} data-stage-to="${x.stage}" data-p="${x.p.id}">${say}</button>` : html`<a class="pb-h2" ${why} href="#projects/${x.p.id}">${say}</a>`;
 }
 function card(p, nd) {
-  const g = p.git || {}; const td = openTodos(p); const run = runs(p); const n = nd[0]; const small = QUIET.includes(stageOf(p)) && B.sort === 'stage' && !n && !td.length && !run;
-  const text = n ? n.text.replace(/^的\s*/, '') : td[0] ? td[0].text : g.lastCommitSubject || (p.group ? `${p.group}/` : t('no_git')); const more = n ? nd.length - 1 : td.length - 1;
-  const when = B.sort === 'size' ? (p.size ? bytes(p.size.total) : '') : g.lastCommitAt ? ago(g.lastCommitAt) : '';
-  return html`<article class="pb ${n ? 'hand' : run ? 'run' : ''} ${small ? 'small' : ''}"><a class="pb-n" href="#projects/${p.id}" title="${homeOf(p.name) || p.path}"><b class="ellipsis">${p.name}</b>${secret(p) ? html`<i title="${t('gh_private')}">${icon('lock')}</i>` : p.git && !g.remote ? html`<i title="${t('wh_only')}">${icon('screen')}</i>` : ''}${siteBad(p) ? html`<i class="bad" title="${t('pf_down')}">${icon('globe')}</i>` : ''}${run ? html`<em>${t('running_here')}</em>` : ''}</a><span class="pb-w">${when}</span><button type="button" class="pb-m" data-pmenu="${p.id}" aria-haspopup="menu" aria-expanded="${B.open === p.id}" title="${t('pb_more')}" aria-label="${t('pb_more_x', { x: p.name })}"><i aria-hidden="true"></i></button><p class="pb-d" title="${aboutText(p)}">${aboutText(p)}</p>${small ? '' : html`<p class="pb-s ${!n && td[0] ? 'td' : ''}" title="${text}">${!n && td[0] ? icon('check') : ''}<span>${text}</span>${more > 0 ? html`<b class="faint">+${more}</b>` : ''}</p>${n ? button(n) || spark(p.weeks) : spark(p.weeks)}`}</article>`;
+  const g = p.git || {}; const td = openTodos(p); const n = nd[0]; const when = B.sort === 'size' ? (p.size ? bytes(p.size.total) : '') : B.sort === 'recent' && g.lastCommitAt ? ago(g.lastCommitAt) : '';
+  return html`<article class="pb"><a class="pb-n" href="#projects/${p.id}" title="${homeOf(p.name) || p.path}">${coverP(p)}<b><span class="ellipsis">${p.name}</span>${secret(p) ? html`<i title="${t('gh_private')}">${icon('lock')}</i>` : ''}${when ? html`<small>${when}</small>` : ''}</b></a><p class="pb-d" title="${aboutText(p)}">${aboutText(p)}</p><div class="pb-x">${runs(p) ? html`<span class="pb-r"><i class="li-d run"></i>${t('running_here')}</span>` : ''}${n ? hand(n, nd.length - 1) : ''}${td.length ? html`<a class="pb-c2" href="#projects/${p.id}" title="${td[0].text}">${icon('check')}${td.length}</a>` : ''}</div><button type="button" class="pb-m" data-pmenu="${p.id}" aria-haspopup="menu" aria-expanded="${B.open === p.id}" title="${t('pb_more')}" aria-label="${t('pb_more_x', { x: p.name })}"><i aria-hidden="true"></i></button></article>`;
 }
 
-export const boardSkeleton = () => html`<div class="pbs" id="pjAll"><header class="pb-bar" id="pjBar"><a class="btn sm" href="#projects">${icon('back')} ${t('pj_now')}</a><label class="find">${icon('search')}<input id="pjFind" type="search" placeholder="${t('pj_find')}" aria-label="${t('pj_find')}" autocomplete="off"></label><nav class="fo-f" id="pjKinds" aria-label="${t('fo_kinds')}"></nav><span class="grow"></span><label class="pb-o"><span>${t('pb_sort')}</span><select id="pjSort">${SORTS.map((k) => html`<option value="${k}" ${k === B.sort ? raw('selected') : ''}>${t(`pb_by_${k}`)}</option>`)}</select></label><a class="btn sm" href="#settings">${t('manage_sources')}</a></header><div id="pjBoard" class="load"></div></div>`;
+export const boardSkeleton = () => html`<div class="pbs" id="pjAll"><header class="pb-bar" id="pjBar"><a class="pb-g2" href="#projects" title="${t('pj_now')}" aria-label="${t('pj_now')}">${icon('back')}</a><h1>${t('pj_all')}</h1><label class="find">${icon('search')}<input id="pjFind" type="search" placeholder="${t('pj_find')}" aria-label="${t('pj_find')}" autocomplete="off"></label><nav class="fo-f" id="pjKinds" aria-label="${t('fo_kinds')}"></nav><span class="grow"></span><label class="pb-o"><span>${t('pb_sort')}</span><select id="pjSort">${SORTS.map((k) => html`<option value="${k}" ${k === B.sort ? raw('selected') : ''}>${t(`pb_by_${k}`)}</option>`)}</select></label><a class="pb-g2" href="#settings" title="${t('manage_sources')}" aria-label="${t('manage_sources')}">${icon('gear')}</a></header><div id="pjBoard" class="load"></div></div>`;
 export function boardBind() {
   const f = $('#pjFind'); f.value = B.q; f.oninput = () => { B.q = f.value; board(); };
   f.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { const a = $('#pjBoard .pb-n'); if (a) location.hash = a.getAttribute('href'); } else if (e.key === 'Escape' && f.value) { e.preventDefault(); f.value = B.q = ''; board(); } };
@@ -46,10 +44,10 @@ export function board() {
   const kinds = { '': () => true, need: (p) => by.has(p.id), todo: (p) => openTodos(p).length > 0, run: runs }; const count = Object.fromEntries(Object.entries(kinds).map(([k, f]) => [k, S.projects.filter(f).length])); if (B.kind && !count[B.kind]) B.kind = '';
   paint($('#pjKinds'), html`${Object.keys(kinds).map((k) => (count[k] || !k ? html`<button type="button" class="${B.kind === k ? 'on' : ''}" data-pk="${k}" aria-pressed="${B.kind === k}">${t(k ? `pb_k_${k}` : 'pb_k_all')} <span>${count[k]}</span></button>` : ''))}`);
   const q = B.q.trim().toLowerCase(); const l = S.projects.filter((p) => kinds[B.kind](p) && (!q || `${p.name} ${p.group || ''} ${aboutP(p)} ${(p.stack || []).join(' ')} ${homeOf(p.name)}`.toLowerCase().includes(q))).sort(SORT[B.sort]);
-  const grid = (m) => html`<div class="pb-g">${m.map((p) => card(p, nd(p)))}</div>`; const big = (p) => (nd(p).length ? 0 : openTodos(p).length || runs(p) ? 1 : 2);
+  const grid = (m) => html`<div class="pb-g">${m.map((p) => card(p, nd(p)))}</div>`; const big = (p) => (nd(p).length ? 0 : openTodos(p).length || runs(p) ? 1 : 2); const part = (k) => { const m = l.filter((p) => stageOf(p) === k); if (QUIET.includes(k)) m.sort((a, b) => big(a) - big(b)); return m.length ? html`<section class="pb-c ${k === 'active' ? 'big' : ''}" style="--n:${m.length}"><h2>${t(`stg_${k}`)} <span class="num">${m.length}</span></h2>${grid(m)}</section>` : ''; };
   if (!l.length) return void paint(el, html`<p class="muted">${t('pj_none')}</p>`);
-  // in a quiet group the few that still say something come first, so the one-line ones stay together
-  paint(el, B.sort !== 'stage' ? grid(l) : html`${ORDER.map((k) => { const m = l.filter((p) => stageOf(p) === k); if (QUIET.includes(k)) m.sort((a, b) => big(a) - big(b)); return m.length ? html`<section class="pb-c"><h2>${t(`stg_${k}`)} <span class="num">${m.length}</span>${k === 'none' ? html`<small>${t('pb_none_s')}</small>` : ''}</h2>${grid(m)}</section>` : ''; })}`);
+  // the ones being worked on large, the other groups small and next to each other
+  paint(el, B.sort !== 'stage' ? html`<section class="pb-c big">${grid(l)}</section>` : html`${part('active')}<div class="pb-q">${ORDER.filter((k) => k !== 'active').map(part)}</div>`);
 }
 
 // ---------- what one can do with a project, right from its card ----------

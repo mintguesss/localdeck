@@ -224,8 +224,8 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   }
   // what it is, in the owner's own words ('' goes back to what the project says)
   if (p === '/api/projects/about' && req.method === 'POST') {
-    const b = await body(req); const pr = hub.projects.find((x) => x.id === b.id); if (!pr) return send(res, 404, { error: 'unknown project' }), true; const text = String(b.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
-    const r = await apply({ projectAbout: { [pr.path]: text || null } }); if (r.status === 200) pr.about = hub.aboutOf(pr); return send(res, r.status, r.status === 200 ? { ok: true, about: pr.about } : r.data), true;
+    const b = await body(req); const pr = hub.projects.find((x) => x.id === b.id); if (!pr) return send(res, 404, { error: 'unknown project' }), true; const patch = {}; if (b.text !== undefined) patch.projectAbout = { [pr.path]: String(b.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) || null }; if (b.cover !== undefined) { if (!/^[a-z]{0,20}$/.test(b.cover)) return send(res, 400, { error: 'unknown cover' }), true; patch.projectCover = { [pr.path]: b.cover || null }; } if (!Object.keys(patch).length) return send(res, 200, { ok: true, about: pr.about }), true;
+    const r = await apply(patch); if (r.status === 200) pr.about = hub.aboutOf(pr); return send(res, r.status, r.status === 200 ? { ok: true, about: pr.about } : r.data), true;
   }
 
   // to-dos, details and actions for one project
