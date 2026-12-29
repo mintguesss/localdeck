@@ -18,7 +18,7 @@ export const DEFAULTS = {
   ignoreProjects: [],             // hidden project folders
   projectCover: {},               // folder -> the drawing on its cover, when the owner picked one
   projectAbout: {},               // folder -> what it is, in the owner's own words
-  projectGroups: {},              // folder -> active | maintenance | done | paused | archived, set on the projects page
+  projectGroups: {},              // folder -> active | maintenance | none | done | paused | archived, set on the projects page
   // other places projects come from; autoRoots: with no roots set, scan suggested folders
   projectSources: { editors: true, services: true, autoRoots: true },
   // how often each part refreshes (unset = default; older keys tickSeconds,

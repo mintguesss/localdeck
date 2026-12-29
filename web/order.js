@@ -80,10 +80,12 @@ export function orderBind(box, redraw) {
     D.from = D.to = D.rows.findIndex((r) => r.el === el); D.gap = D.rows.length > 1 ? D.rows[1].top - D.rows[0].top - D.rows[0].h : 0; D.y = e.clientY + scrollY; D.id = el.dataset.id;
     el.classList.add('hold'); el.parentElement.classList.add('moving'); g.setPointerCapture(e.pointerId);
   });
-  box.addEventListener('pointermove', (e) => { if (D.id) shift(e.clientY + scrollY); });
-  box.addEventListener('pointerup', () => drop(true)); box.addEventListener('pointercancel', () => drop(false));
+  const aside = (e) => { const r = $('#orderBox .od')?.getBoundingClientRect(); return !r || e.clientX < r.left - 60 || e.clientX > r.right + 60; }; // let go beside the list: it stays as it was
+  box.addEventListener('pointermove', (e) => { if (D.id) shift(aside(e) ? D.y : e.clientY + scrollY); });
+  box.addEventListener('pointerup', (e) => drop(!aside(e))); box.addEventListener('pointercancel', () => drop(false));
+  if (!D.out) { D.out = true; addEventListener('keydown', (e) => { if (e.key === 'Escape' && D.id) { e.preventDefault(); drop(false); } }, true); addEventListener('blur', () => drop(false)); }
   box.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && D.id) return drop(false); const inp = e.target.closest('.od-r input');
+    const inp = e.target.closest('.od-r input');
     if (inp) { if (e.key === 'Enter') inp.blur(); if (e.key === 'Escape') { inp.value = inp.defaultValue; inp.blur(); } return; }
     if (!e.target.closest('.od-g') || !['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); if (D.saving || D.id) return;
     const l = ids(); const id = e.target.closest('.od-r').dataset.id; const i = l.indexOf(id); const to = i + (e.key === 'ArrowUp' ? -1 : 1); if (to >= 0 && to < l.length) save({ order: moved(l, i, to) }, id);

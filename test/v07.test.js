@@ -122,7 +122,7 @@ test('projects: moving one to another group is saved, and can go back to automat
   const post = async (body) => { const r = await fetch(`http://127.0.0.1:${server.address().port}/api/projects/group`, { method: 'POST', headers: { authorization: 'Bearer t', 'x-localdeck': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { s: r.status, j: await r.json() }; };
   try {
     assert.deepEqual((await post({ path: pr, group: 'done' })).j.groups, { [pr]: 'done' }); assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).projectGroups[pr], 'done');
-    assert.equal((await post({ path: pr, group: 'nope' })).s, 400); assert.equal((await post({ path: path.join(dir, 'other'), group: 'done' })).s, 404); assert.deepEqual((await post({ path: pr, group: '' })).j.groups, {});
+    assert.deepEqual((await post({ path: pr, group: 'none' })).j.groups, { [pr]: 'none' }, 'not sorted is a choice too: it stays, however recent the project is'); assert.equal((await post({ path: pr, group: 'nope' })).s, 400); assert.equal((await post({ path: path.join(dir, 'other'), group: 'done' })).s, 404); assert.deepEqual((await post({ path: pr, group: '' })).j.groups, {});
   } finally { server.closeAllConnections?.(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

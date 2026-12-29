@@ -72,8 +72,10 @@ function ago(ts) {
 const ICON = { good: '●', warning: '▲', serious: '◆', critical: '✕', idle: '○' };
 const pill = (kind, label) => html`<span class="pill ${kind}"><span class="ic" aria-hidden="true">${ICON[kind]}</span>${label}</span>`;
 
-function toast(msg, ms = 3500) {
+// also: a button in the notice, to take back what was just done
+function toast(msg, ms = 3500, also = null) {
   const el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  if (also) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm'; b.textContent = also.label; b.onclick = () => { el.classList.remove('show'); also.run(); }; el.append(b); }
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), ms);
 }
 

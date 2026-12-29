@@ -12,6 +12,7 @@ import { shortModel } from './story.js';
 import { rig } from './scene.js';
 import { hills } from './pictures.js';
 import { board, fromBoard, vscode } from './board.js';
+import { moving } from './move.js';
 import { aboutP, aboutText, coverP, folders, glance, insideAsked, insideClick, insideLoad, madeOf, readme } from './inside.js';
 
 const listText = (l) => l.join(document.documentElement.lang === 'en' ? ', ' : '、');
@@ -25,7 +26,7 @@ const pfState = (d) => (d.ok === false ? `${t('pf_down')}${d.status ? ` (${d.sta
 const siteDot = (d) => html`<span class="li-d ${d.ok ? 'run' : d.ok === false ? 'warn' : ''}"></span>`;
 const out = (url, text) => html`<a href="${url}" target="_blank" rel="noopener">${text} ↗</a>`;
 export const days = (at) => (at ? (Date.now() - Date.parse(at)) / 86400000 : Infinity);
-export function stageOf(p) { const s = S.groups?.[p.path] || repoFor(p)?.status; return STAGES.includes(s) ? s : p.git?.remote && days(p.git.lastCommitAt) < 30 ? 'active' : 'none'; }
+export function stageOf(p) { const s = S.groups?.[p.path] || repoFor(p)?.status; if (s === 'none') return s; return STAGES.includes(s) ? s : p.git?.remote && days(p.git.lastCommitAt) < 30 ? 'active' : 'none'; }
 export const svcOf = (p) => S.cfg.services.filter((s) => s.project && String(s.project).replace(/[\\/]+$/, '').toLowerCase() === p.path.toLowerCase());
 export const homeOf = (name) => { const p = S.projects.find((x) => x.name === name); const s = p && svcOf(p)[0]; return s?.name && s.name.toLowerCase() !== name.toLowerCase() ? s.name : ''; };
 const todosOf = (p) => S.todos?.[p.id] || []; export const openTodos = (p) => todosOf(p).filter((x) => !x.doneAt);
@@ -73,7 +74,7 @@ function listItem(p) {
 }
 function drawList() {
   const q = W.q.trim().toLowerCase(); const l = S.projects.filter((p) => !q || `${p.name} ${aboutP(p)} ${(p.stack || []).join(' ')} ${homeOf(p.name)}`.toLowerCase().includes(q));
-  paint($('#pjItems'), html`<a class="li all ${W.sel ? '' : 'on'}" href="#projects">${icon('check')}<span class="li-n">${t('pj_now')}</span><span></span></a><a class="li all" id="pjToAll" href="#board">${icon('grid')}<span class="li-n">${t('pj_all')}</span><span class="li-t">${S.projects.length}</span></a>${ORDER.map((k) => { const m = l.filter((p) => stageOf(p) === k).sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt)); return m.length ? html`<h4>${t(`stg_${k}`)}</h4>${m.map(listItem)}` : ''; })}${l.length ? '' : html`<p class="muted">${t('pj_none')}</p>`}`);
+  paint($('#pjItems'), html`<a class="li all ${W.sel ? '' : 'on'}" href="#projects">${icon('check')}<span class="li-n">${t('pj_now')}</span><span></span></a><a class="li all" id="pjToAll" href="#board">${icon('grid')}<span class="li-n">${t('pj_all')}</span><span class="li-t">${S.projects.length}</span></a>${ORDER.map((k) => { const m = l.filter((p) => stageOf(p) === k).sort((a, b) => days(a.git?.lastCommitAt) - days(b.git?.lastCommitAt)); return m.length ? html`<div class="li-z" data-zone="${k}"><h4>${t(`stg_${k}`)}</h4>${m.map(listItem)}</div>` : ''; })}${l.length ? '' : html`<p class="muted">${t('pj_none')}</p>`}`);
 }
 
 // ---------- right side: all projects ----------
@@ -175,7 +176,7 @@ export function projectsPick() {
 }
 async function load(id) { watch(id); const p = find(id); if (p) insideLoad(p); const r = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`); if (r.ok) { W.detail[id] = r.data; if (W.sel === id) projects(); } }
 export function projects() {
-  if (!S.st) return; // drawn as soon as the first state is here
+  if (!S.st || moving()) return; // drawn as soon as the first state is here
   if ($('#pjBoard')) return board(); if (!$('#pjMain') || !S.projects.length) return; drawList();
   const p = W.sel && S.projects.find((x) => x.id === W.sel); if (p && !insideAsked(p)) insideLoad(p); paint($('#pjMain'), p ? one(p) : overview());
 }
@@ -189,7 +190,11 @@ export async function tick(pid, { op, item, text }) {
   const r = await api('/api/projects/todo', { method: 'POST', body: { id: pid, op, item, text } }); if (!r.ok) { toast(`✕ ${r.data.message || r.data.error}`, 5000); return false; }
   S.todos = { ...S.todos, [pid]: r.data.todos }; projects(); return true;
 }
-async function stage(p, k) { const r = await api('/api/projects/group', { method: 'POST', body: { path: p.path, group: k === 'none' ? '' : k } }); if (!r.ok) return toast(`✕ ${r.data.error}`, 5000); S.groups = r.data.groups; toast(t('moved_to', { x: p.name, y: t(`stg_${k}`) })); projects(); }
+// k: a group, or '' for "as before anyone chose one", which is what undoing the first move means
+export async function stage(p, k, undone = false) {
+  const was = S.groups?.[p.path] || ''; const r = await api('/api/projects/group', { method: 'POST', body: { path: p.path, group: k } }); if (!r.ok) { projects(); return toast(`✕ ${r.data.error}`, 5000); }
+  S.groups = r.data.groups; projects(); toast(t('moved_to', { x: p.name, y: t(`stg_${stageOf(p)}`) }), undone ? 3500 : 8000, undone ? null : { label: t('taken_undo'), run: () => stage(p, was, true) });
+}
 async function submit(e) {
   const f = e.target; if (!('tadd' in f.dataset)) return; e.preventDefault(); const inp = f.elements.text; if (!inp.value.trim()) return inp.focus();
   const pid = f.dataset.tadd || f.elements.p.value; const text = inp.value; inp.value = ''; inp.blur(); if (await tick(pid, { op: 'add', text })) $(`[data-tadd="${f.dataset.tadd}"] [name=text]`)?.focus(); // ready for the next one

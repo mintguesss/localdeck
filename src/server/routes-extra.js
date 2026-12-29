@@ -246,7 +246,7 @@ export async function extraRoutes({ req, res, p, url, hub, config, send, body, a
   if (p === '/api/projects/group' && req.method === 'POST') {
     const b = await body(req); const d = cleanPath(b.path); const pr = hub.projects.find((x) => path.resolve(x.path).toLowerCase() === d.toLowerCase());
     if (!pr) return send(res, 404, { error: 'unknown project' }), true;
-    if (b.group && !['active', 'maintenance', 'done', 'paused', 'archived'].includes(b.group)) return send(res, 400, { error: 'unknown group' }), true;
+    if (b.group && !['active', 'maintenance', 'none', 'done', 'paused', 'archived'].includes(b.group)) return send(res, 400, { error: 'unknown group' }), true;
     const r = await apply({ projectGroups: { [pr.path]: b.group || null } });
     return send(res, r.status, r.status === 200 ? { ok: true, groups: config.projectGroups || {} } : r.data), true;
   }

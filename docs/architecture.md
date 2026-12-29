@@ -73,6 +73,7 @@ web/selfup.js            the switch for automatic updates, and the word that a n
 web/board.js             all projects of this computer on one page, with what one can do on each card
 web/projects.js          the projects page: the list, what to do now, one project
 web/inside.js            what is inside a project: its folders, README, languages and commands (read by src/inside.js)
+web/move.js              picking a project up and putting it into another group
 web/covers.js            the cover of a project: its picture, or a drawing chosen by what is said about it
 web/folio.js             the portfolio: its page, the strip on the projects page, the picture in a project
 web/guide.js             the guide: topics.js (what there is and what each step points at), movies.js (the films, drawn in SVG), tour.js (dims the page and lights one element after the other)

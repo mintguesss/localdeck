@@ -65,16 +65,24 @@ const isFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
 function overlay(on) {
   let el = $('#dropTo'); if (!on) { el?.remove(); return; } const l = targets(); const key = JSON.stringify([l, W.you]); if (el?.dataset.key === key) return;
   if (!el) { el = document.createElement('div'); el.id = 'dropTo'; el.className = 'dropto'; document.body.append(el); el.addEventListener('dragenter', () => {}); Promise.all([learn(), ...l.filter((x) => x.ok && !x.spot).map((x) => ask(baseOf(x.name), '').then((d) => { if (d.ok) W.d[x.name] = d; }))]).then(() => { if ($('#dropTo')) overlay(true); }); } el.dataset.key = key;
-  set(el, l.length ? html`<b>${l.length > 1 ? t('sf_drop') : t('sf_drop_one', { x: l[0].name })}</b><div class="dt-l">${l.map((x) => html`<div class="dt-c ${x.ok ? '' : 'off'}" data-dropto="${x.name}">${icon(PC_ICON[x.kind] || 'screen')}<b>${x.name}</b><span>${x.ok ? (x.spot ? t('sf_lands', { p: spotOf(x.spot) }) : t('sf_drop_here')) : t('sf_e_silent')}</span></div>`)}</div>` : html`<b>${t('sf_drop_none')}</b><p>${t('sf_drop_none_s')}</p>`);
+  set(el, l.length ? html`<b>${l.length > 1 ? t('sf_drop') : t('sf_drop_one', { x: l[0].name })}</b><div class="dt-l">${l.map((x) => html`<div class="dt-c ${x.ok ? '' : 'off'}" data-dropto="${x.name}">${icon(PC_ICON[x.kind] || 'screen')}<b>${x.name}</b><span>${x.ok ? (x.spot ? t('sf_lands', { p: spotOf(x.spot) }) : t('sf_drop_here')) : t('sf_e_silent')}</span></div>`)}</div><p>${t('sf_drop_off')}</p>` : html`<b>${t('sf_drop_none')}</b><p>${t('sf_drop_none_s')}</p>`);
+}
+// letting go is quickly done by mistake, and what has arrived cannot be called back
+function sure(files, to) {
+  const spot = W.d[to]?.spot; const more = files.length - 6; const all = files.reduce((n, f) => n + f.size, 0);
+  const said = dialog(html`<h3>${t(files.length > 1 ? 'sf_sure_n' : 'sf_sure', { n: files.length, x: to })}</h3><ul class="sf-l">${files.slice(0, 6).map((f) => html`<li><b class="ellipsis">${f.name}</b><span>${bytes(f.size)}</span></li>`)}${more > 0 ? html`<li><span>${t('sf_sure_more', { n: more, s: bytes(all) })}</span></li>` : ''}</ul>${spot ? html`<p class="muted">${t('sf_lands', { p: spotOf(spot) })}</p>` : ''}`, [{ label: t('cancel'), value: false }, { label: t('sf_send'), value: true, cls: 'primary' }]);
+  $('#dlg .primary')?.focus(); return said;
 }
 export function dropBind() {
-  if (W.bound) return; W.bound = true; if (S.cfg?.linked || AT) setTimeout(learn, 2500); /* so the first drag already leaves out the one you sit at */ const near = (e) => e.target.closest?.('[data-dropto]') || (targets().length === 1 ? $('#dropTo [data-dropto]') : null); const own = (e) => e.target.closest?.('input[type=file], dialog'); const light = (c) => document.querySelectorAll('.dt-c').forEach((x) => x.classList.toggle('on', x === c));
-  addEventListener('dragenter', (e) => { if (!isFiles(e) || own(e) || !S.cfg) return; e.preventDefault(); overlay(true); light(near(e)); });
+  // a picture of the page itself is not a file to send: those are not dragged at all
+  let ours = false; if (W.bound) return; W.bound = true; addEventListener('dragstart', (e) => { const el = e.target; ours = true; if (isFiles(e) || el.matches?.('img') || el.querySelector?.('img, .cvr')) { e.preventDefault(); ours = false; } }); for (const k of ['dragend', 'pointerdown', 'pointermove']) addEventListener(k, () => { ours = false; }, { passive: true });
+  if (S.cfg?.linked || AT) setTimeout(learn, 2500); /* so the first drag already leaves out the one you sit at */ const near = (e) => e.target.closest?.('[data-dropto]') || null; const own = (e) => ours || e.target.closest?.('input[type=file]:not([data-sfpick])'); const asking = () => document.querySelector('dialog[open]'); /* a file let go on a question goes nowhere */ const light = (c) => document.querySelectorAll('.dt-c').forEach((x) => x.classList.toggle('on', x === c));
+  addEventListener('dragenter', (e) => { if (!isFiles(e) || own(e) || !S.cfg) return; e.preventDefault(); if (asking()) return; overlay(true); light(near(e)); });
   addEventListener('dragover', (e) => { if (!isFiles(e) || own(e)) return; e.preventDefault(); const c = near(e); e.dataTransfer.dropEffect = c && !c.classList.contains('off') ? 'copy' : 'none'; light(c); });
   addEventListener('dragleave', (e) => { if (!e.relatedTarget) overlay(false); });
-  addEventListener('drop', (e) => {
+  addEventListener('drop', async (e) => {
     if (!isFiles(e) || own(e)) return; e.preventDefault(); const c = near(e); const items = [...(e.dataTransfer.items || [])].map((x) => x.webkitGetAsEntry?.()); const files = [...e.dataTransfer.files].filter((f, i) => !items[i]?.isDirectory); const to = c && !c.classList.contains('off') ? c.dataset.dropto : ''; overlay(false); if (!to) return;
-    if (S.demo) return toast(t('link_demo')); if (items.some((x) => x?.isDirectory)) toast(t('sf_no_dir'), 7000); if (files.length) sendFiles(files, to);
+    if (S.demo) return toast(t('link_demo')); if (items.some((x) => x?.isDirectory)) toast(t('sf_no_dir'), 7000); if (files.length && await sure(files, to)) sendFiles(files, to);
   });
 }
 // told by the server: a file came
