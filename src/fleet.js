@@ -24,7 +24,7 @@ export function brief(hub) {
     ai: (hub.aiSessionList?.() || []).filter((s) => !s.job).map(({ key, ai, title, state, needs, where, since, project, folder, own, hand }) => ({ key, ai, title, state, needs, where, since, project, folder, own, hand })),
     tools: (hub.toolbox?.list || []).filter((x) => hub.toolbox.usable(x.id)).map((x) => x.id), quota: hub.aiQuota?.all?.() || {}, outbox: hub.outbox?.list?.() || [], todos,
     projects: (hub.projects || []).filter((p) => p.git?.isRepo).map((p) => ({ id: p.id, name: p.name, key: repoKey(p.git.remote), branch: p.git.branch || '', head: p.git.head || '', upstream: Boolean(p.git.upstream), ahead: p.git.ahead || 0, behind: p.git.behind || 0, dirty: (p.git.changed || 0) + (p.git.untracked || 0), work: p.git.work || null, lastCommitAt: p.git.lastCommitAt || null, lastCommitSubject: p.git.lastCommitSubject || '' })),
-    update: hub.updater?.last || null, self: hub.autoUp?.info() || null, carried: hub.carried?.list?.() || [],
+    update: hub.updater?.last || null, self: hub.autoUp?.info() || null, carried: hub.carried?.list?.() || [], guests: hub.guests?.list() || [],
   };
 }
 

@@ -1,10 +1,10 @@
 // What stands on the stage of each page, and which numbers move it. A scene says
 // how to build its model (`key` changes when it has to be built anew), sets the
 // levels from what the page already knows, and writes its labels.
-import { S, html, gb, big, one, bytes, curGpu, svcName, seriesColor, svcState } from '../app.js';
+import { S, html, ago, gb, big, one, bytes, curGpu, svcName, seriesColor, svcState } from '../app.js';
 import { t } from '../i18n.js';
 import { alertText } from '../signin.js';
-import { kindOf, needsOf } from '../compare.js';
+import { guestsOf, kindOf, needsOf } from '../compare.js';
 import { rowsNow } from '../all.js';
 import { FOLDER } from '../pages.js';
 import { needs, stageOf } from '../projects.js';
@@ -15,7 +15,7 @@ import { partName } from '../ask.js';
 import { goTo } from '../machines.js';
 import { sceneUpdate } from '../scene.js';
 import { bootFace, bootGo, bootList, bootOn, bootSays, bootSum } from '../startup.js';
-import { bubble, cabinet, cable, card, cubes, dominoes, laptop, monitor, nas, plugs, shelf, sign, tank, tower, town, tray } from './things.js';
+import { bubble, cabinet, cable, card, cubes, dominoes, laptop, monitor, nas, phone, plugs, shelf, sign, tank, tower, town, tray } from './things.js';
 
 const pct = (v) => Math.round(v ?? 0); const portable = () => S.cfg?.battery ?? /laptop|mobile/i.test(S.st?.gpu?.name || '');
 // a level from 0 to 1 on every part with that name; amber and red when it is nearly full
@@ -30,7 +30,7 @@ const users = (l) => (l.length ? html`<ul>${l.map(([n, v]) => html`<li><span cla
 const label = (name, value, unit, { sub = '', by = [], full = null } = {}) => html`<h3>${name}</h3><p class="cl-v num">${value}<small>${unit}</small></p>${full == null ? '' : html`<div class="cl-r" role="img" aria-label="${Math.round(full * 100)}%"><i style="width:${Math.min(100, full * 100).toFixed(1)}%"></i></div>`}${sub ? html`<p class="cl-s">${sub}</p>` : ''}${users(by)}`;
 
 // the few words a part carries itself on a phone
-const tiny = (name, v, dot = '') => html`${dot ? html`<i class="cl-dot" style="background:${dot}"></i>` : ''}<span>${name}</span><b class="num">${v}</b>`; const share = (v) => `${Math.round(v * 100)}%`;
+const tiny = (name, v, dot = '', full = parseFloat(v) / 100) => html`<span class="cl-m">${dot ? html`<i class="cl-dot" style="background:${dot}"></i>` : ''}<span>${name}</span><b class="num">${v}</b>${dot || !(full >= 0) ? '' : html`<u style="--v:${Math.min(1, full).toFixed(2)}"></u>`}</span>`; const share = (v) => `${Math.round(v * 100)}%`;
 
 // ---------- this computer, taken apart ----------
 const vramBy = () => { const g = curGpu(); const st = S.st; if (!g) return []; const l = S.cfg.services.map((s) => [svcName(s.id), st.vramByGpu?.[g.index] ?? st.statuses?.[s.id]?.vramByGpu?.[g.index] ?? st.statuses?.[s.id]?.vramMB ?? 0, s.id]).filter((x) => x[1] > 0); const o = st.unclaimedByGpu ? st.unclaimedByGpu[g.index] : st.unclaimedVramMB; if (o > 200) l.push([t('other'), o, '']); return l.sort((a, b) => b[1] - a[1]); };
@@ -65,6 +65,8 @@ const warn = (v, a = 0.88, b = 0.95) => (v >= b ? 'bad' : v >= a ? 'warn' : '');
 // ---------- all computers ----------
 // one that runs an older LocalDeck still says the basics, so it is not left blank
 const rows = () => rowsNow().map((r) => { if (r.version) return r; const p = (S.st?.peers || []).find((x) => x.name === r.name); return p?.ok ? { ...r, gpu: p.gpu, cpuPct: p.cpuPct, memPct: p.memPct, battery: p.battery, live: true } : r; });
+// the phones and tablets it is open on stand beside the computers
+const guests = () => guestsOf(rows(), wide() ? 3 : rows().length > 2 ? 1 : 2); const guestAt = (pick) => { const m = /^g(\d+):/.exec(pick || ''); return m ? guests()[Number(m[1])] : null; }; const nameOf = (g) => g.name || t(g.kind === 'tablet' ? 'gs_tablet' : 'gs_phone');
 const ramOf = (r) => (r.mem ? 1 - r.mem.freeMB / r.mem.totalMB : r.memPct != null ? r.memPct / 100 : null);
 // what a computer shows on its own screen
 function face(r) {
@@ -73,13 +75,13 @@ function face(r) {
 }
 const all = {
   // one's own computer opens here, another one is switched to
-  tip(p) { const r = rows()[Number(p.pick.split(':')[0])]; return r ? (r.here ? t('pn_open', { x: r.name }) : t('pn_switch', { x: r.name })) : ''; }, click(p) { const r = rows()[Number(p.pick.split(':')[0])]; if (r) { if (r.here) location.hash = '#overview'; else goTo(r.name); } },
+  tip(p) { const g = guestAt(p.pick); if (g) return `${nameOf(g)} · ${g.now ? t('gs_now') : t('gs_was', { x: ago(g.at) })}`; const r = rows()[Number(p.pick.split(':')[0])]; return r ? (r.here ? t('pn_open', { x: r.name }) : t('pn_switch', { x: r.name })) : ''; }, click(p) { const r = rows()[Number(p.pick.split(':')[0])]; if (r) { if (r.here) location.hash = '#overview'; else goTo(r.name); } },
   title: 'all_t', when: () => !sub(), apart: false, slim: 0.4, sheen: 0.42, tight: true,
   // on a phone the screens are too small for more than a name: what they say stands under each computer
-  caps() { return wide() ? [] : rows().map((r, i) => { const g = r.gpu; const mem = ramOf(r); const on = r.ok || r.live; return { id: String(i), spot: `pc${i}`, html: html`<b>${r.name}</b>${on ? '' : html`<span>${t('cl_off')}</span>`}${on && g?.totalMB ? html`<span class="num">${t('vram')} ${share(g.usedMB / g.totalMB)}</span>` : ''}${on && mem != null ? html`<span class="num">${t('ram')} ${share(mem)}</span>` : ''}` }; }); }, room() { return rows().length > 2 ? [0.01, 0.27, 0.99, 0.97] : [0.01, 0.06, 0.99, 0.97]; }, cam: { yaw: 0, pitch: 0.2, fov: 0.24 }, narrow: [0.02, 0.05, 0.98, 0.95],
-  key() { const l = rows(); return l.length ? l.map((r) => `${r.name}:${kindOf(r)}:${(r.disks || []).length}`).join('|') : null; },
+  caps() { const gs = guests().map((g, i) => ({ id: `g${i}`, spot: `g${i}`, kind: g.now ? 'live' : '', html: html`<b>${nameOf(g)}</b><span>${g.now ? t('gs_now') : ago(g.at)}</span>` })); return wide() ? gs : [...rows().map((r, i) => { const g = r.gpu; const mem = ramOf(r); const on = r.ok || r.live; return { id: String(i), spot: `pc${i}`, html: html`<b>${r.name}</b>${on ? '' : html`<span>${t('cl_off')}</span>`}${on && g?.totalMB ? html`<span class="num">${t('vram')} ${share(g.usedMB / g.totalMB)}</span>` : ''}${on && mem != null ? html`<span class="num">${t('ram')} ${share(mem)}</span>` : ''}` }; }), ...gs]; }, room() { return rows().length > 2 ? [0.01, 0.27, 0.99, 0.97] : [0.01, 0.06, 0.99, 0.97]; }, cam: { yaw: 0, pitch: 0.2, fov: 0.24 }, narrow: [0.02, 0.05, 0.98, 0.95],
+  key() { const l = rows(); return l.length ? l.map((r) => `${r.name}:${kindOf(r)}:${(r.disks || []).length}`).join('|') + guests().map((g) => `|${g.id}${g.kind}${g.now}`).join('') : null; },
   build(m) {
-    const l = rows(); const width = { tower: 9.6, laptop: 4.9, nas: 6.3 }; const gap = l.length === 2 ? 7.4 : 1.6; const total = l.reduce((a, r) => a + width[kindOf(r)], 0) + gap * (l.length - 1); let x = -total / 2; const feet = []; this.mids = [];
+    const l = rows(); const width = { tower: 9.6, laptop: 4.9, nas: 6.3 }; const gap = l.length === 2 ? 7.4 : 1.6; const gs = guests(); const pair = l.length === 2; const wideOf = (g) => (g.kind === 'tablet' ? 3.4 : 2.1); const extra = pair ? 0 : gs.reduce((a, g) => a + wideOf(g) + 0.7, 0); const total = l.reduce((a, r) => a + width[kindOf(r)], 0) + gap * (l.length - 1) + extra; let x = -total / 2; const feet = []; this.mids = [];
     l.forEach((r, i) => {
       const k = kindOf(r); const w = width[k]; const c = x + w / 2; const p = `${i}:`; const lean = l.length < 3 ? -Math.sign(c) * 0.3 : -c * 0.028; const right = c > 0.1 && l.length === 2;
       if (k === 'tower') { const s = right ? -1 : 1; tower(m, { at: [c - s * 2.75, 0, -0.9], prefix: p, disks: (r.disks || []).map((d) => d.name), gpu: Boolean(r.gpu) }); monitor(m, { at: [c + s * 2.05, 0, 0.7], prefix: p, yaw: lean * 0.7, w: 5.5, h: 3.2 }); feet.push([c + s * 2.6, 0.6]); }
@@ -87,13 +89,15 @@ const all = {
       m.spots[`pc${i}`] = [c, 0, 1.2]; if (!i) this.gap = c + w / 2 + gap / 2; x += w + gap;
     });
     for (let i = 0; i + 1 < feet.length; i++) { const [a, b] = [feet[i], feet[i + 1]]; const mid = (a[0] + b[0]) / 2; cable(m, [[a[0], 0.06, a[1]], [a[0] + (mid - a[0]) * 0.5, 0.06, a[1] + 1.5], [mid, 0.06, 1.35], [b[0] + (mid - b[0]) * 0.5, 0.06, b[1] + 1.2], [b[0], 0.06, b[1]]]); this.mids.push(mid); }
+    // two computers leave room between them; otherwise the devices stand at the end of the row
+    let gx = pair ? this.gap - gs.reduce((a, g) => a + wideOf(g), 0) / 2 : x - gap + 0.7; gs.forEach((g, i) => { const w = wideOf(g); const c = gx + w / 2; phone(m, { at: [c, 0, pair ? 2.3 : 1.1], prefix: `g${i}:`, tablet: g.kind === 'tablet', on: g.now, yaw: pair ? 0 : -c * 0.02 }); m.spots[`g${i}`] = [c, 0, pair ? 3.1 : 1.9]; gx += w + (pair ? 0 : 0.7); });
   },
   data(m, tools) { rows().forEach((r, i) => { const p = `${i}:`; const g = r.gpu; if (g) level(m, `${p}gpu`, g.usedMB / g.totalMB, tools); const mem = ramOf(r); if (mem != null) spread(m, m.parts.filter((q) => q.id.startsWith(`${p}ram`)).map((q) => q.id), mem, tools); (r.disks || []).forEach((d, k) => level(m, `${p}disk${k}`, d.usedGB / (d.usedGB + d.freeGB || 1), tools, { warn: 0.9, bad: 0.96 })); }); },
   // the middle sits between the two, wherever they are on the screen
   follow(el, at) { const m = el.querySelector('.cl-mid'); const two = rows().length === 2 && el.classList.contains('wide'); m.style.left = two ? `${Math.round(at([this.gap, 2, 0.5])[0])}px` : ''; },
   load() { const l = rows(); return { cpu: (l.find((r) => r.here)?.cpuPct ?? 0) / 100, gpu: (l.find((r) => r.here)?.gpu?.utilPct ?? 0) / 100 }; },
   after(el) { el.classList.toggle('many', rows().length > 2); },
-  screens() { return Object.fromEntries(rows().flatMap((r, i) => [[`${i}:`, face(r)], [`${i}:lcd`, r.cpuPct != null ? lcd(r.cpuPct) : null]]).filter((x) => x[1])); },
+  screens() { return Object.fromEntries(rows().flatMap((r, i) => [[`${i}:`, face(r)], [`${i}:lcd`, r.cpuPct != null ? lcd(r.cpuPct) : null]]).filter((x) => x[1]).concat(guests().map((g, i) => [`g${i}:`, html`<div class="cl-ph ${g.now ? 'on' : ''}"><i></i><i></i><i></i><i></i></div>`]))); },
   mid() {
     const l = rows(); if (!l.length) return ''; const nd = needsOf(l); const off = l.filter((r) => !r.ok && r.code !== 'old'); const old = l.filter((r) => r.code === 'old'); const up = l.reduce((a, r) => a + (r.services?.up || 0), 0); const of = l.reduce((a, r) => a + (r.services?.total || 0), 0); const talk = l.reduce((a, r) => a + (r.ai || []).length, 0); const todo = l.reduce((a, r) => a + (r.todos || []).length, 0); const bad = nd.some((x) => x.rank < 3 && x.kind !== 'ai');
     const word = (x) => (x.kind === 'ai' ? x.s.title || x.s.folder : x.kind === 'down' ? x.s.name : alertText(x.a).title);

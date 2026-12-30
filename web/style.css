@@ -595,3 +595,6 @@ pre.log.words { word-break: normal; overflow-wrap: anywhere; } #hoText { max-hei
 .top { min-width: 0; } .brand { flex: 0 1 auto; min-width: 0; } .brand img, .top-right, .top-right > * { flex: none; } .hostb { min-width: 0; }
 @media (max-width: 860px) { #view > .stack { gap: calc(1.25rem + var(--spread, 0px)); } #view > .subtabs { margin-bottom: calc(1rem + var(--spread, 0px)); } #view .gh-h, .fo-hero { margin-bottom: calc(1.1rem + var(--spread, 0px)); } .gh-c { padding-top: calc(.9rem + var(--spread, 0px)); } .shell { overflow-x: clip; } }
 @media (max-width: 520px) { .top { padding-inline: .6rem; } .top-right { gap: .1rem; } .top-right .btn.sm { padding: .5rem .6rem; } .hero-num { font-size: 2.1rem; } .stats3 .v { font-size: 1.35rem; } }
+
+/* the phones and tablets a computer is open on */
+.al-g { display: inline-flex; align-items: center; gap: .35rem; font-size: .9375rem; color: var(--text-2); } .al-g svg { flex: none; width: 1.15rem; height: 1.15rem; } .al-g b { font-weight: 600; color: var(--text); } .al-g.on svg { color: var(--good); } :root[data-style] .rg-c.al-gs .al-g b { font-size: 1rem; font-weight: 600; line-height: 1.4; } .rg-c.al-gs .al-g { display: flex; margin-top: .25rem; }

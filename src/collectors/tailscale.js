@@ -35,6 +35,12 @@ export async function readOnline(exe, host) {
   } catch { return {}; }
 }
 
+// Every device on the tailnet by its addresses: what it is called and what it runs.
+export function parseDevices(j) {
+  const m = new Map(); for (const x of [j?.Self, ...Object.values(j?.Peer || {})]) if (x) for (const ip of x.TailscaleIPs || []) m.set(ip, { name: String(x.DNSName || x.HostName || '').split('.')[0].slice(0, 40), os: String(x.OS || '') }); return m;
+}
+export async function readDevices(exe) { const r = await run(exe, ['status', '--json'], { timeout: 8000 }); try { return parseDevices(JSON.parse(r.stdout)); } catch { return null; } }
+
 export async function readSelf(exe) {
   const r = await run(exe, ['status', '--json', '--self'], { timeout: 8000 });
   try {

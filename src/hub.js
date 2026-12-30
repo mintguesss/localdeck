@@ -9,7 +9,8 @@ import { answers, probe } from './collectors/health.js';
 import { aboutProject } from './about.js';
 import { Advisor } from './advice.js';
 import { Users } from './users.js';
-import { readServe, readSelf, readOnline, findTailscale } from './collectors/tailscale.js';
+import { Guests } from './guests.js';
+import { readServe, readSelf, readOnline, readDevices, findTailscale } from './collectors/tailscale.js';
 import { discoverProjects, gitInfo, measure, normRoot, scanRoot } from './collectors/projects.js';
 import { editorRecents, suggestRoots } from './collectors/sources.js';
 import { resolveStatus, startService, stopService, setAutostart } from './services.js';
@@ -121,6 +122,7 @@ export class Hub extends EventEmitter {
     this.crashes = dropMisreads(this.loadJson('crashes.json', {})); this.fell = new Set(); // id -> [{ at, restarted, message }]
     this.acting = new Map(); this.startedAt = new Map(); this.userStopped = new Set(); this.advisor = new Advisor({ load: () => this.loadJson('advice.json', null), save: (d) => this.saveJson('advice.json', d) });
     this.users = new Users({ load: () => this.loadJson('users.json', null), save: (d) => this.saveJson('users.json', d) });
+    this.guests = new Guests({ load: () => this.loadJson('guests.json', null), save: (d) => this.saveJson('guests.json', d), look: () => readDevices(this.tsExe) });
     this.links = new Links({ config, name: () => this.config.ui?.name || (config.demo ? 'demo-box' : os.hostname()), save: (peers) => saveConfig(this.config, { peers }), poll: () => this.pollPeers(), audit: (e) => this.audit(e) });
     this.via = new Via(); this.fleet = new Fleet({ hub: this, via: this.via }); this.repos = new Repos({ linked: () => this.fleet.linked, call: (p, q) => this.via.call(p, q, { ms: 9000 }) }); this.updater = new Updater(); this.restart = null; // set by the command line: end, and be started again
     this.autoUp = new AutoUpdate({ demo: Boolean(config.demo), updater: this.updater, on: () => config.update?.auto === true, busy: () => atWork(this), again: () => Boolean(this.restart) && supervised({ processes: this.snap?.processes }), restart: () => this.restart?.(), audit: (e) => this.audit(e), version: this.fleet.version, logger: this.logger }); this.state.version = this.fleet.version; this.state.build = buildOf(this.updater.root, this.fleet.version);

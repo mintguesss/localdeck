@@ -59,6 +59,7 @@ src/look.js              checks a saved look, keeps the background picture (web/
 web/rig/                 the rig style: kit.js (modelling), things.js (the models), gl.js (WebGL2: light, haze, mirror, finishes), stage.js (camera, labels, colours, when to draw), scenes.js (which numbers move what), panels.js (what opens beside a part one goes up to), rig.css
 src/workbench.js         to-dos, commits, push / fast-forward pull and openers for the Projects page
 src/ai/model-use.js      groups weight files into models and finds which project uses each
+src/guests.js            the phones and tablets it is open on, by address and tailnet name
 src/server/pair.js       one-time codes and QR links that sign in another device
 src/server/http.js       JSON API, SSE, auth, static UI; routes-agents.js for AI jobs; routes-extra.js adds services CRUD, discovery,
                          AI calls/keys/projects, settings, peers, digest, export

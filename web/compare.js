@@ -19,6 +19,12 @@ export function sameProjects(rows) {
 export const kindOf = (r) => (r.battery || /laptop|mobile/i.test(r.gpu?.name || '') ? 'laptop' : r.mem && !r.gpu && (r.disks || []).length > 1 ? 'nas' : 'tower');
 
 // One list of what needs a hand, across all of them, the pressing first.
+// The phones and tablets LocalDeck is open on, wherever they signed in: each one
+// once, the ones that are open first. A computer that is off knows nothing new.
+export function guestsOf(rows, max = 3) {
+  const m = new Map(); for (const r of rows) for (const g of r.guests || []) { const x = { ...g, now: Boolean(g.now && r.ok), on: r.name }; const k = g.name || g.id; const was = m.get(k); if (!was || x.now > was.now || (x.now === was.now && x.at > was.at)) m.set(k, x); }
+  return [...m.values()].sort((a, b) => b.now - a.now || b.at - a.at).slice(0, max);
+}
 export function needsOf(rows) {
   const out = [];
   for (const r of rows) {

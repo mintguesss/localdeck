@@ -7,7 +7,7 @@ import { t, getLang } from './i18n.js';
 import { icon } from './icons.js';
 import { paint } from './projects.js';
 import { alertText } from './signin.js';
-import { older, kindOf, needsOf, sameProjects } from './compare.js';
+import { older, guestsOf, kindOf, needsOf, sameProjects } from './compare.js';
 import { goTo } from './machines.js';
 import { rig, sceneUpdate } from './scene.js';
 import { ACROSS, acrossClick, handBtn, setupBind, waitBind, waitList } from './across.js';
@@ -63,9 +63,12 @@ function node(r, shared) {
   const m = r.mem; const g = r.gpu; const known = Boolean(r.version); const talk = (r.ai || []).length; const wait = (r.ai || []).filter((x) => x.state === 'waiting').length; const u = W.up[r.name]; const kind = r.ok ? (r.alerts?.length || r.services?.down.length ? 'warning' : 'good') : r.code === 'old' ? 'warning' : 'critical'; const n = shared.filter((p) => p.on.some((o) => o.c === r.name)).length; const low = (r.disks || []).filter((d) => d.freeGB / (d.usedGB + d.freeGB || 1) < 0.1);
   return html`<section class="ln-n ${kind} ${r.ok ? '' : 'off'}"><div class="ln-w"><span class="ln-d">${icon(PC_ICON[kindOf(r)])}<i></i></span></div><h3>${r.name}</h3><p class="ln-s">${r.here ? t('al_here') : r.ok ? t('ln_on') : t(`peer_${r.code}`, { x: '' })}${!r.ok && r.at ? html`<br>${t('al_old', { x: ago(r.at) })}` : ''}</p>
     ${known ? html`<div class="lts">${g ? lights(t('vram'), g.usedMB / g.totalMB, `${gb(g.usedMB)} / ${gb(g.totalMB)}`, 0.92, 0.97) : ''}${m ? lights(t('ram'), 1 - m.freeMB / m.totalMB, `${gb(m.totalMB - m.freeMB)} / ${gb(m.totalMB)}`) : ''}${r.cpuPct != null ? lights('CPU', r.cpuPct / 100, `${r.cpuPct}%`) : ''}${(r.disks || []).slice(0, 3).map((d) => lights(`${t('disk')} ${d.name}`, d.usedGB / (d.usedGB + d.freeGB || 1), `${t('free')} ${Math.round(d.freeGB)} GB`))}</div>
-      <ul class="ln-l">${low.map((d) => html`<li class="warn">${t('ln_low', { d: d.name, n: Math.round(d.freeGB) })}</li>`)}${r.services?.total ? html`<li class="${r.services.up < r.services.total ? 'warn' : ''}">${t('ln_sv', { n: r.services.up, m: r.services.total })}</li>` : ''}${talk ? html`<li class="${wait ? 'warn' : ''}">${t('al_talks', { n: talk })}${wait ? ` · ${t('rg_wait', { n: wait })}` : ''}</li>` : ''}${n ? html`<li>${t('ln_sh', { n })}</li>` : ''}</ul>` : ''}
+      <ul class="ln-l">${low.map((d) => html`<li class="warn">${t('ln_low', { d: d.name, n: Math.round(d.freeGB) })}</li>`)}${r.services?.total ? html`<li class="${r.services.up < r.services.total ? 'warn' : ''}">${t('ln_sv', { n: r.services.up, m: r.services.total })}</li>` : ''}${talk ? html`<li class="${wait ? 'warn' : ''}">${t('al_talks', { n: talk })}${wait ? ` · ${t('rg_wait', { n: wait })}` : ''}</li>` : ''}${n ? html`<li>${t('ln_sh', { n })}</li>` : ''}${guestLine(r).map((x) => html`<li>${x}</li>`)}</ul>` : ''}
     <footer class="row">${r.here ? '' : html`<button class="btn sm primary" data-go="${r.name}">${t('sw_go')}</button>`}${upd(r, u)}</footer>${auto(r)}</section>`;
 }
+
+// the phones and tablets it is open on, by name
+const guestLine = (r) => guestsOf([r]).map((g) => html`<span class="al-g ${g.now ? 'on' : ''}">${icon(g.kind)}<b>${g.name || t(`gs_${g.kind}`)}</b> ${g.now ? t('gs_now') : t('gs_was', { x: ago(g.at) })}</span>`);
 
 // the same as a plate of gauges, for the rig style: what its model does not show already
 const cells = (n, on, bad = 0) => html`<div class="rg-dots" aria-hidden="true">${Array.from({ length: Math.min(n, 24) }, (_, i) => html`<i class="${i < on ? 'on' : i < on + bad ? 'no' : ''}"></i>`)}</div>`;
@@ -74,7 +77,7 @@ function plate(r) {
   return html`<section class="glass card al-k rg-pc ${kind} ${r.ok ? '' : 'off'}"><header class="row"><i class="hm-d ${kind}"></i><b class="mc-n">${r.name}</b><span class="faint small">${r.here ? t('al_here') : ''}</span><span class="grow"></span>${r.here ? '' : html`<button class="btn sm" data-go="${r.name}">${t('sw_go')}</button>`}</header>
     ${r.ok ? '' : html`<p class="small muted">${t(`peer_${r.code}`, { x: '' })}${r.at ? html` ${t('al_old', { x: ago(r.at) })}` : ''}</p>`}
     <div class="rg-g">${m ? html`<div class="rg-c rg-n"><span>${t('ram')}</span><b class="num">${Math.round((m.totalMB - m.freeMB) / 1024)}<small>/ ${Math.round(m.totalMB / 1024)} GB</small></b></div>` : ''}${(r.disks || []).map((d) => { const v = d.usedGB / (d.usedGB + d.freeGB || 1); return html`<div class="rg-c ${v > 0.96 ? 'bad' : v > 0.9 ? 'warn' : ''}"><span>${t('disk')} ${d.name}</span><b class="num">${Math.round(d.usedGB)}<small>/ ${Math.round(d.usedGB + d.freeGB)} GB</small></b><div class="rg-m" role="img" aria-label="${Math.round(v * 100)}%"><i style="width:${(v * 100).toFixed(1)}%"></i></div></div>`; })}
-      ${sv?.total ? html`<div class="rg-c"><span>${t('services')}</span><b class="num">${sv.up}<small>/ ${sv.total}</small></b>${cells(sv.total, sv.up, sv.total - sv.up)}</div>` : ''}${ai.length ? html`<div class="rg-c"><span>${t('cl_talks')}</span><b class="num">${ai.length}<small>${wait ? t('rg_wait', { n: wait }) : busy ? t('rg_busy', { n: busy }) : t('rg_idle')}</small></b><div class="rg-dots" aria-hidden="true">${ai.slice(0, 24).map((x) => html`<i class="${x.state === 'waiting' ? 'ask' : x.state === 'busy' ? 'on' : ''}"></i>`)}</div></div>` : ''}</div>
+      ${sv?.total ? html`<div class="rg-c"><span>${t('services')}</span><b class="num">${sv.up}<small>/ ${sv.total}</small></b>${cells(sv.total, sv.up, sv.total - sv.up)}</div>` : ''}${ai.length ? html`<div class="rg-c"><span>${t('cl_talks')}</span><b class="num">${ai.length}<small>${wait ? t('rg_wait', { n: wait }) : busy ? t('rg_busy', { n: busy }) : t('rg_idle')}</small></b><div class="rg-dots" aria-hidden="true">${ai.slice(0, 24).map((x) => html`<i class="${x.state === 'waiting' ? 'ask' : x.state === 'busy' ? 'on' : ''}"></i>`)}</div></div>` : ''}${r.guests?.length ? html`<div class="rg-c al-gs"><span>${t('gs_t')}</span>${guestLine(r)}</div>` : ''}</div>
     <footer class="row al-v"><span class="faint small">LocalDeck ${r.version || '–'}</span><span class="grow"></span>${upd(r, u)}</footer>${auto(r)}</section>`;
 }
 

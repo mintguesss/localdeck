@@ -62,7 +62,7 @@ export function relook() { if (!A.el) return; colours(); if (A.scene && A.R) { A
 const tools = { ink: (v) => ink(v), get tone() { return A.tone; } };
 const sceneOf = (view) => (view === 'computer' ? { '': 'maint', home: 'maint', startup: 'boot' }[location.hash.split('/')[1] || ''] || view : view);
 export function place(view, page) {
-  const name = sceneOf(page); const sc = SCENES[name]; if (!sc) return leave(); if (!A.el) make(); A.came ||= !A.scene || A.name !== name; A.scene = sc; A.name = name; A.key = ''; A.hot = ''; A.focus = ''; A.pan.hidden = true; A.chart = ''; A.el.dataset.scene = name; A.el.setAttribute('aria-label', t(sc.title)); A.el.style.setProperty('--slim', sc.slim || 0.6); A.el.className = `cl-stage ${A.dead ? 'flat' : ''}`; for (const k of ['.cl-tags', '.cl-caps', '.cl-pins', '.cl-screens', '.cl-mid', '.cl-lines']) A.el.querySelector(k).replaceChildren(); A.tagEl = new Map(); A.capEl = new Map(); A.tags = []; A.caps = []; const tabs = view.querySelector(':scope > .subtabs'); if (tabs) tabs.after(A.el); else view.prepend(A.el); update();
+  const name = sceneOf(page); const sc = SCENES[name]; if (!sc) return leave(); if (!A.el) make(); A.came ||= !A.scene || A.name !== name; A.scene = sc; A.name = name; A.key = ''; A.hot = ''; A.focus = ''; A.pan.hidden = true; A.chart = ''; A.el.dataset.scene = name; A.el.setAttribute('aria-label', t(sc.title)); A.el.style.setProperty('--slim', sc.slim || 0.6); A.calm = false; A.el.className = `cl-stage moving ${A.dead ? 'flat' : ''}`; for (const k of ['.cl-tags', '.cl-caps', '.cl-pins', '.cl-screens', '.cl-mid', '.cl-lines']) A.el.querySelector(k).replaceChildren(); A.tagEl = new Map(); A.capEl = new Map(); A.tags = []; A.caps = []; const tabs = view.querySelector(':scope > .subtabs'); if (tabs) tabs.after(A.el); else view.prepend(A.el); update();
 }
 export const drawn = () => !A.scene || !A.el || A.el.hidden || A.dead || Boolean(A.model && A.R && A.R.build > 0.02);
 export function leave() { cancelAnimationFrame(A.raf); A.raf = 0; A.scene = null; A.el?.remove(); }
@@ -106,7 +106,7 @@ function text() {
 // and its number (`pin` text of a tag). Below stands the same in full, so a screen reader skips these.
 function pinText(el) {
   const box = el.querySelector('.cl-pins'); const l = A.wide ? [] : A.tags.filter((x) => x.tiny); const ids = new Set(l.map((x) => x.id)); for (const e of [...box.children]) if (!ids.has(e.dataset.pin)) e.remove();
-  for (const x of l) { let e = box.querySelector(`[data-pin="${CSS.escape(x.id)}"]`); if (!e) { e = document.createElement('div'); e.dataset.pin = x.id; box.append(e); } e.className = `cl-pin ${x.kind || ''}`; paint(e, x.tiny); }
+  for (const x of l) { let e = box.querySelector(`[data-pin="${CSS.escape(x.id)}"]`); if (!e) { e = document.createElement('div'); e.dataset.pin = x.id; box.append(e); } e.className = `cl-pin ${x.kind || ''}`; e.style.setProperty('--i', l.indexOf(x)); paint(e, x.tiny); }
   const more = l.length ? 34 : A.tight && A.caps.length ? A.tall + 6 : 0; if (more !== A.more2) { A.more2 = more; A.pic.style.setProperty('--more', `${more}px`); }
 }
 // the part of the picture that everything with this pick covers
@@ -114,12 +114,18 @@ function areaOf(x) {
   let [l, tp, r, b] = [1e9, 1e9, -1e9, -1e9]; const parts = x.on ? A.model.parts.filter((p) => x.on.test(p.id)) : A.model.all(x.pick); for (const p of parts) for (let i = 0; i < 8; i++) { const [u, v] = A.R.screen(A.R.spot(p, [p.box[i & 1][0], p.box[(i >> 1) & 1][1], p.box[i >> 2][2]]), A.vp); l = Math.min(l, u * A.w); r = Math.max(r, u * A.w); tp = Math.min(tp, v * A.h); b = Math.max(b, v * A.h); } return parts.length ? [l, tp, r, b] : null;
 }
 function pins() {
-  const box = A.el.querySelector('.cl-pins'); if (!box.children.length || A.wide || A.focus) return ''; const whole = !A.goal && A.scene.apart !== false; let out = '';
+  const box = A.el.querySelector('.cl-pins'); if (!box.children.length || A.wide || A.focus) return ''; if (!A.calm) return ''; const whole = !A.goal && A.scene.apart !== false; let out = '';
   const l = [...box.children].map((e) => { const x = A.tags.find((q) => q.id === e.dataset.pin); const a = x && areaOf(x); e.hidden = !a; if (!a) return null; // a laptop shows one drive, however many it has
     const [w, h] = [e.offsetWidth, e.offsetHeight]; const c = [(a[0] + a[2]) / 2, (a[1] + a[3]) / 2];
     return { e, w, h, c, x: whole ? (x.side === 'l' ? 0 : A.w - w) : c[0] - w / 2, y: whole ? c[1] - h / 2 : x.at === 'down' ? a[3] + 3 : a[1] - h - 3, whole, side: x.side }; }).filter(Boolean); for (const q of l) { q.x0 = Math.max(0, Math.min(A.w - q.w, q.x)); q.y0 = Math.max(0, Math.min(A.h - q.h, q.y)); }
   settle(l, A.w, A.h).forEach((q) => { const tr = `translate(${Math.round(q.x)}px, ${Math.round(q.y)}px)`; if (q.e.style.transform !== tr) q.e.style.transform = tr; const off = !q.whole && Math.hypot(q.x - q.x0, q.y - q.y0) > 12; if (q.whole || off) { const x1 = off ? Math.max(q.x, Math.min(q.x + q.w, q.c[0])) : q.side === 'l' ? q.w + 3 : A.w - q.w - 3; out += `<g><path d="M${x1} ${(off ? (q.c[1] > q.y ? q.y + q.h : q.y) : q.y + q.h / 2).toFixed(1)}L${q.c[0].toFixed(1)} ${q.c[1].toFixed(1)}"/><circle cx="${q.c[0].toFixed(1)}" cy="${q.c[1].toFixed(1)}" r="2.5"/></g>`; } });
-  return A.R.build < 1 ? '' : out;
+  return out;
+}
+// The words on a model wait until its parts have arrived and stand still. While it is
+// put together, taken apart or turned they are gone, instead of running after the parts.
+function words(R) {
+  const calm = R.build === 1 && R.apart === A.goal && !A.move && !A.home2 && !(A.drag?.far > 4) && Math.abs(A.vyaw) <= 0.0004; if (calm === A.calm) return;
+  A.calm = calm; if (calm) lines(); A.el.classList.toggle('moving', !calm);
 }
 
 // ---------- where everything goes ----------
@@ -185,7 +191,7 @@ function tick(now) {
   if (R.build < 1) { R.build = Math.min(1, R.build + dt / 1.1); shaped = true; } const goal = A.goal; if (R.build > 0.72 && R.apart !== goal) { const step = still() ? 1 : dt / 0.95; R.apart = goal > R.apart ? Math.min(goal, R.apart + step) : Math.max(goal, R.apart - step); shaped = true; }
   if (A.drag) { turned = A.drag.moved; A.drag.moved = false; } else if (Math.abs(A.vyaw) > 0.0004) { spinBy(A.vyaw, 0); A.vyaw *= 0.9; turned = true; } if (A.home2) { const c = R.cam; const e = 1 - Math.exp(-dt * 9); c.yaw += (A.home[0] - c.yaw) * e; c.pitch += (A.home[1] - c.pitch) * e; turned = true; if (Math.abs(A.home[0] - c.yaw) < 0.002) A.home2 = false; }
   if (A.move) { const m = A.move; m.t = still() ? 1 : Math.min(1, m.t + dt / 0.95); const e = m.t < 0.5 ? 4 * m.t ** 3 : 1 - (-2 * m.t + 2) ** 3 / 2; const mix = (a, b) => a + (b - a) * e; Object.assign(R.cam, { at: m.from.at.map((v, i) => mix(v, m.to.at[i])), dist: mix(m.from.dist, m.to.dist), shift: m.from.shift.map((v, i) => mix(v, m.to.shift[i])), yaw: mix(m.from.yaw, m.to.yaw), pitch: mix(m.from.pitch, m.to.pitch), blur: mix(m.from.blur, m.to.blur) }); if (m.t >= 1) { A.move = null; A.sized = ''; } turned = true; }
-  const veil = A.focus ? 1 : 0; if ((R.veil || 0) !== veil) { const s = still() ? 1 : dt / 0.6; R.veil = veil ? Math.min(1, (R.veil || 0) + s) : Math.max(0, R.veil - s); turned = true; }
+  words(R); const veil = A.focus ? 1 : 0; if ((R.veil || 0) !== veil) { const s = still() ? 1 : dt / 0.6; R.veil = veil ? Math.min(1, (R.veil || 0) + s) : Math.max(0, R.veil - s); turned = true; }
   for (const p of A.model.parts) if ((p.dim || 0) !== (p.want || 0)) { const s = still() ? 1 : dt / 0.6; p.dim = p.want ? Math.min(1, (p.dim || 0) + s) : Math.max(0, p.dim - s); turned = true; }
   const rest = now - A.touched > 120000; const flows = !still() && !rest && A.tone.neon; if (flows) hues(dt, 0.045 + load() * 0.3); const turns = !still() && !rest && R.vao.live.n > 0 && spin(dt); const live = turns || flows;
   if (R.round === 0) { A.since = now; A.more = true; }

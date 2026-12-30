@@ -115,6 +115,7 @@ export function createServer({ hub, config, assistant, logger = console, rebuild
     const p = url.pathname;
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
+    if (!config.demo && hub.guests && /^\/(api|at)\//.test(p) && isAuthed(req, config.auth.token)) hub.guests.saw(from(req), req.headers['user-agent'], res).catch(() => {});
     try {
       if (p === '/metrics' || p === '/api/widget') {
         if (!isReadAuthed(req, url, config)) return send(res, 401, { error: 'read token required: ?key=<readToken> or Authorization: Bearer' });

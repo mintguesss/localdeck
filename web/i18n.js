@@ -5113,3 +5113,7 @@ Object.assign(STRINGS.en, {
   od_w3: 'Services that say they are busy', od_w3_s: 'These do: {x}',
   od_not: 'Pressing Start in LocalDeck never pushes anything out. When there is too little room it tells you first, and you decide.',
 });
+
+// ---- 0.28: phones and tablets that LocalDeck is open on ----
+Object.assign(STRINGS['zh-TW'], { gs_t: '手機和平板', gs_phone: '手機', gs_tablet: '平板', gs_now: '開著', gs_was: '上次 {x}' });
+Object.assign(STRINGS.en, { gs_t: 'Phones and tablets', gs_phone: 'Phone', gs_tablet: 'Tablet', gs_now: 'open now', gs_was: 'last {x}' });
