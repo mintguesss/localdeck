@@ -129,7 +129,8 @@ async function send(q) {
   const r = await api('/api/assistant', { method: 'POST', body: { messages: A.chat.map(({ role, content }) => ({ role, content })), where: where === A.skip ? '' : where, project: where === A.skip ? '' : openProject() } }).catch((e) => ({ ok: false, data: { error: e.message } })); A.busy = false;
   const bad = !r.ok || r.data.error; const why = r.data.code || (r.status === 503 ? 'none' : ''); const f = r.data.more || {}; const said = has(`ak_e_${why}`) ? t(`ak_e_${why}`, { x: A.info?.provider === 'ollama' ? 'Ollama' : A.info?.provider || '', m: f.model || '', a: gb(f.needMB), b: gb(f.freeMB) }) : ''; A.chat.push(bad ? { role: 'assistant', bad: true, content: said || t('ak_e_failed'), more: why === 'gpu_short' ? '' : String(r.data.error || r.status || '').slice(0, 260) } : { role: 'assistant', content: r.data.reply || t('ak_empty'), proposals: r.data.proposals || [] }); keep(); if (!isOpen()) A.news = true; draw(); dot();
 }
-async function choices() { if (!A.tools) { const a = await api('/api/agents').catch(() => null); A.tools = a?.ok ? a.data.tools.filter(isReady) : []; } draw(); }
+// asked again each time: what could not be reached a moment ago may be there now
+async function choices() { const a = await api('/api/agents').catch(() => null); if (a?.ok) A.tools = a.data.tools.filter(isReady); draw(); }
 // another one answers from now on; only ever on this click, because it may count towards a plan
 async function use(b) {
   b.disabled = true; const r = await api('/api/settings', { method: 'POST', body: { ai: { provider: b.dataset.with } } }); if (!r.ok) { b.disabled = false; return toast(`✕ ${r.data.error}`, 6000); }

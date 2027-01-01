@@ -77,6 +77,14 @@ test('AI tools: time runs out, and stopping works', async () => {
   assert.deepEqual(Object.keys(cleanEnv({ LOCALDECK_X: '1', CLAUDE_CODE_ENTRYPOINT: 'y', PATH: 'p', A: '1' }, ['A'])).sort(), ['NO_COLOR', 'PATH']);
 });
 
+test('AI tools: one that is too slow to say whether it is signed in is not taken for signed out, and is asked again soon', async () => {
+  const h = tmp('slow'); const f = path.join(h, 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '');
+  let slow = true; let yes = true; let n = 0; const t = new Toolbox({ home: h, env: { PATH: path.join(h, 'bin') }, exec: async (_, a) => { if (a.includes('--version')) return { ok: true, stdout: '2.1.353' }; n++; return slow ? { ok: false, stdout: '', killed: true } : { ok: yes, stdout: JSON.stringify({ loggedIn: yes }) }; } });
+  const now = async (o) => (await t.look(o)).find((x) => x.id === 'claude').signedIn; const later = (ms) => { t.at -= ms; };
+  assert.equal(await now(), null); assert.equal(t.usable('claude'), true); await now(); assert.equal(n, 1, 'not at once'); slow = false; later(31000); assert.equal(await now(), true); later(31000); await now(); assert.equal(n, 2, 'an answer is kept');
+  slow = true; assert.equal(await now({ force: true }), true, 'what was known stays'); slow = false; yes = false; later(31000); assert.equal(await now(), false); assert.equal(t.usable('claude'), false);
+});
+
 test('AI tools: found on the path, in its usual place, inside an editor, or not at all', async () => {
   const h = tmp('home'); const exe = process.platform === 'win32' ? '.exe' : ''; const put = (...p) => { const f = path.join(h, ...p) + exe; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); return f; }; const env = { PATH: path.join(h, 'bin') }; const c = agentOf('claude');
   assert.equal(locate(c, { home: h, env }), null); put('.vscode', 'extensions', 'anthropic.claude-code-2.1.9-x', 'resources', 'native-binary', 'claude'); const newer = put('.vscode', 'extensions', 'anthropic.claude-code-2.1.340-x', 'resources', 'native-binary', 'claude');

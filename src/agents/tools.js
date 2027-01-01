@@ -176,11 +176,13 @@ export class Toolbox {
   find(id) { const a = agentOf(id); return a ? locate(a, { home: this.home, env: this.env }) : null; }
   async look({ force = false } = {}) {
     if (this.busy) return this.busy; if (!force && this.list.length && Date.now() - this.at < this.keepMs) return this.list;
-    this.busy = Promise.all(AGENTS.map(async (a) => {
+    let soon = false; this.busy = Promise.all(AGENTS.map(async (a) => {
       const f = this.find(a.id); const row = { id: a.id, name: a.name, by: a.by, found: Boolean(f), from: f?.from || null, version: null, signedIn: null, models: a.models, tests: a.tests, install: process.platform === 'win32' ? a.install.win32 : a.install.other, login: a.login, docs: a.docs, note: a.note || null };
-      if (f) { const [v, s] = await Promise.all([this.exec(f.file, [...f.pre, '--version'], { timeout: 15000 }).catch(() => null), a.signedIn(f, this.exec, { home: this.home, env: this.env }).catch(() => null)]); row.version = v?.stdout?.match(/\d+\.\d+[\w.-]*/)?.[0] || null; row.signedIn = s; }
+      // stopped before it answered, on a busy computer: that is no "no", so what was known stays
+      let cut = false; const ask = async (...x) => { const r = await this.exec(...x); if (r?.killed) cut = true; return r; };
+      if (f) { const [v, s] = await Promise.all([this.exec(f.file, [...f.pre, '--version'], { timeout: 15000 }).catch(() => null), a.signedIn(f, ask, { home: this.home, env: this.env }).catch(() => null)]); row.version = v?.stdout?.match(/\d+\.\d+[\w.-]*/)?.[0] || null; row.signedIn = cut ? this.list.find((x) => x.id === a.id)?.signedIn ?? null : s; if (cut) soon = true; }
       return row;
-    })).then((l) => { this.list = l; this.at = Date.now(); this.busy = null; return l; }, (e) => { this.busy = null; throw e; });
+    })).then((l) => { this.list = l; this.at = Date.now() - (soon ? this.keepMs - 30000 : 0); this.busy = null; return l; }, (e) => { this.busy = null; throw e; });
     return this.busy;
   }
   usable(id) { const t = this.list.find((x) => x.id === id); return Boolean(t?.found && t.signedIn !== false); }
